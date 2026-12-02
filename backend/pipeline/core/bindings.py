@@ -22,6 +22,7 @@ from fastapi import HTTPException
 from tiers import require_tier
 
 from access import (
+    get_project_access,
     require_digest_deleter,
     require_digest_editor,
     require_project_full,
@@ -309,6 +310,12 @@ async def _load_owned_schedule(schedule_id: str, user: dict) -> dict:
     row = await _guard_row(
         "pipeline_schedules", schedule_id, not_found="Schedule not found",
     )
+    # INVARIANT(security): a caller with no access to the schedule's project
+    # gets the same 404 as for an invented id.
+    # Why: require_project_full's own 404 says «Project not found», which told
+    # a live schedule id from an invented one.
+    if await get_project_access(row.get("project_id", ""), user) is None:
+        raise HTTPException(status_code=404, detail="Schedule not found")
     await require_project_full(row.get("project_id", ""), user)
     return row
 

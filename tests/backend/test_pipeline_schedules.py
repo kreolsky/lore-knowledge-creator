@@ -192,6 +192,26 @@ async def test_non_member_cannot_create(
     )
     assert resp.status_code == 404, resp.text
 
+    # A live schedule id answers a non-member exactly as an invented one.
+    sid = (await client.post(
+        "/api/pipeline-schedules",
+        json={
+            "project_id": pid, "pipeline": "extractor", "interval_s": 3600,
+            "params": await _seed_extract_param_docs(test_db, pid),
+        },
+        cookies={"lore_session": admin_user[1]},
+    )).json()["schedule_id"]
+    for method, body in (("PATCH", {"enabled": False}), ("DELETE", None)):
+        live, fake = [
+            await client.request(
+                method, f"/api/pipeline-schedules/{target}", json=body,
+                cookies={"lore_session": regular_user[1]},
+            )
+            for target in (sid, "nosuchschedule0")
+        ]
+        assert (live.status_code, live.json()) == (fake.status_code, fake.json()) \
+            == (404, {"detail": "Schedule not found"}), (method, live.text)
+
 
 async def test_patch_pauses_and_delete_soft_deletes(
     client, test_db, admin_user, project_with_doc,

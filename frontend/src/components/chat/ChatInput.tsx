@@ -1,7 +1,7 @@
-/** Chat input area — a top row [Persona ▾ (memory state on its icon)] [Hide] [Analyse] … token gauge, then the composer: textarea with send, stop, mic + model / reasoning selectors + auto-apply. Above it, the context-length nudge strip. Chat-store slices: streaming, dshRunning, inboxQueue, liveSend, discardQueued, activeSessionId, pendingInputFocus, pendingImages, pendingImageMeta, pressingImages, removePendingImage, clearPendingImages, pendingFiles, removePendingFile, clearPendingFiles, draft, setDraft, models, defaultModel, sessions, updateSession, createSession, sendMessage, stopGeneration, setSessionMode, setChatUnindexed, startGhostChat, contextWindows, contextNudge, answerContextNudge, ghost overrides. App-store slices: currentProject, currentDocument, currentReference, documents, accessLevel. */
+/** Chat input area — a top row [Persona ▾ (memory state on its icon)] [Hide] [Continue] … token gauge, then the composer: textarea with send, stop, mic + model / reasoning selectors + auto-apply. Above it, the context-length nudge strip. Chat-store slices: streaming, dshRunning, inboxQueue, liveSend, discardQueued, activeSessionId, pendingInputFocus, pendingImages, pendingImageMeta, pressingImages, removePendingImage, clearPendingImages, pendingFiles, removePendingFile, clearPendingFiles, draft, setDraft, models, defaultModel, sessions, updateSession, createSession, sendMessage, stopGeneration, setSessionMode, setChatUnindexed, startGhostChat, contextWindows, contextNudge, answerContextNudge, ghost overrides. App-store slices: currentProject, currentDocument, currentReference, documents, accessLevel. */
 
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
-import { Brain, Eye, EyeOff, ScrollText, Sparkles } from 'lucide-react';
+import { Brain, Eye, EyeOff, MessageSquareShare, ScrollText } from 'lucide-react';
 import { Button, Dropdown, FieldCheckbox, IconButton } from '../ui';
 import { ChatComposer } from './ChatComposer';
 import { ContextNudgeBanner } from './ContextNudgeBanner';
@@ -218,13 +218,6 @@ export function ChatInput() {
   const handleNudgeContinue = useCallback(() => {
     void answerContextNudge(nudgeCrossed);
   }, [answerContextNudge, nudgeCrossed]);
-  // "New chat" answers first (the row is addressed by activeSessionId, which
-  // startGhostChat clears), then opens the ghost — the answer PATCH runs on,
-  // the old chat keeps its level and a failure rolls it back with a toast.
-  const handleNudgeNewChat = useCallback(() => {
-    void answerContextNudge(nudgeCrossed);
-    startGhostChat();
-  }, [answerContextNudge, nudgeCrossed, startGhostChat]);
 
   // WHY: the shared attachment budget over the turn's PRESSED images (source =
   // GET /chat/models → maxAttachmentMb). Send is disabled and an in-composer error
@@ -376,9 +369,12 @@ export function ChatInput() {
     textareaRef.current?.focus();
   }, [activeSessionId, setSessionMode, setGhostSystemPrompt]);
 
-  // "Analyse in a new chat": open a fresh ghost,
+  // "Continue in a new chat": open a fresh ghost,
   // then prefill its composer with a request naming THIS chat by title +
-  // chat_id, so the agent reads it via read_my_chat without searching. Why
+  // chat_id, so the agent reads it via read_my_chat without searching. WHY a
+  // read and not a dsh compaction: read_my_chat serves the dialogue text alone
+  // (tool runs never reach a message row's content), so the new chat starts
+  // light, at the price of one ordinary turn and no extra summarizer call. Why
   // capture title/id BEFORE startGhostChat: it clears activeSessionId — after
   // it the session row is no longer resolvable. appendDraft, never setDraft:
   // the draft is ONE shared field across chats and appendDraft is the
@@ -388,12 +384,22 @@ export function ChatInput() {
   // disabled button still reaches onClick. Plain handler, not useCallback: it
   // uses `t`, which is a new function every render (i18n rule — never in a
   // callback dep array).
-  const handleAnalyseInNewChat = () => {
+  const handleContinueInNewChat = () => {
     if (!activeSession || activeSession.unindexed) return;
     const title = activeSession.title || t('newChat');
     const id = activeSession.session_id;
     startGhostChat();
-    appendDraft(useChatStore.getState, t('analyseChatPrompt', { title, id }));
+    appendDraft(useChatStore.getState, t('continueChatPrompt', { title, id }));
+  };
+  // The nudge's primary answers first (the row is addressed by
+  // activeSessionId, which startGhostChat clears), then opens the ghost — the
+  // answer PATCH runs on, the old chat keeps its level and a failure rolls it
+  // back with a toast. An unindexed chat cannot be read back, so its primary
+  // stays a plain new chat.
+  const handleNudgeNewChat = () => {
+    void answerContextNudge(nudgeCrossed);
+    if (activeSession?.unindexed) startGhostChat();
+    else handleContinueInNewChat();
   };
 
   const handleModelSelect = useCallback((model: string) => {
@@ -404,8 +410,8 @@ export function ChatInput() {
   // AI-only slots forwarded to the shared ChatComposer. The composer owns the
   // resize handle, textarea fill, attachment chips, mic, and send/stop buttons.
   // WHY one row for ghost and chat alike: Persona and Hide keep their positions
-  // across ghost → chat; Analyse appears at the END once there is a chat to
-  // analyse, so nothing shifts under the cursor.
+  // across ghost → chat; Continue appears at the END once there is a chat to
+  // continue, so nothing shifts under the cursor.
   const topControls = (
     <>
       <div className="flex justify-between items-center gap-3 mb-px flex-wrap">
@@ -443,10 +449,10 @@ export function ChatInput() {
           {activeSessionId && (
             <IconButton
               disabled={!!activeSession?.unindexed}
-              title={activeSession?.unindexed ? t('analyseChatHiddenHint') : t('analyseInNewChat')}
-              onClick={handleAnalyseInNewChat}
+              title={activeSession?.unindexed ? t('continueChatHiddenHint') : t('continueInNewChat')}
+              onClick={handleContinueInNewChat}
             >
-              <Sparkles size={14} />
+              <MessageSquareShare size={14} />
             </IconButton>
           )}
         </div>
@@ -493,12 +499,12 @@ export function ChatInput() {
       )}
 
       {/* Context-length nudge: the copy names what
-          carries over — the memory-ON persona's chats are saved and recalled
-          into the next chats on their own; without one, a new chat starts
-          from scratch. */}
+          carries over — an indexed chat is continued (the new chat reads this
+          one); an unindexed one falls back to the memory copy. */}
       {nudgeDue && (
         <ContextNudgeBanner
           memoryOn={!!effectiveSystemPromptId && memoryPersonas.has(effectiveSystemPromptId)}
+          canContinue={!activeSession?.unindexed}
           onNewChat={handleNudgeNewChat}
           onContinue={handleNudgeContinue}
         />

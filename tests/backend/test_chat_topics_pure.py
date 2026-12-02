@@ -32,13 +32,56 @@ def test_second_window_stitches_by_title_and_drops_stale_unfrozen_labels():
     second = _parsed('[{"title": "Томаты", "synopsis": "new", "kind": "bug", "turns": [1]}, '
                      '{"title": "Аквариум", "synopsis": "a", "turns": [0]}]', chat[2:])
     toc = merge_window(toc, chat, ["m2", "m3"], second, freeze=False)
+    # the continued topic: both synopses (the later one alone only over SYNOPSIS_JOIN_MAX), the
+    # later kind replaces only `other` / `smalltalk`, the later `none` never an outcome
     assert [(t["title"], t["synopsis"], t["message_ids"], t["frozen"]) for t in toc["topics"]] == [
-        ("Томаты", "s", ["m0", "m1", "m3"], False),
+        ("Томаты", "s new", ["m0", "m1", "m3"], False),
         ("Аквариум", "a", ["m2"], False),
     ]
-    # the continued topic: the later kind replaces only `other`, the later `none` never an outcome
     assert (toc["topics"][0]["kind"], toc["topics"][0]["outcome"]) == ("bug", "open")
     assert _parsed("no array here", chat[:1]) == []
+
+
+# TEST-WHY: pure-logic-edge — two synopses of one continued topic: equal after folding keeps the earlier, different ones are joined, and a join over SYNOPSIS_JOIN_MAX keeps the later alone (how the topic ended) — the memory block must not carry a topic's story twice nor grow without bound.
+def test_joined_synopses_keep_both_unless_equal_or_too_long():
+    from jobs.tasks.chat_topics_answer import SYNOPSIS_JOIN_MAX
+
+    chat = [_ex(m) for m in ("m0", "m1")]
+
+    def joined(earlier: str, later: str) -> str:
+        return _parsed(json.dumps([{"title": "T", "synopsis": earlier, "turns": [0]},
+                                   {"title": "T", "synopsis": later, "turns": [1]}]), chat)[0]["synopsis"]
+
+    assert joined("Решили  Postgres", "решили postgres") == "Решили  Postgres"
+    assert joined("s", "new") == "s new"
+    assert joined("x" * (SYNOPSIS_JOIN_MAX - 2), "y") == "x" * (SYNOPSIS_JOIN_MAX - 2) + " y"
+    assert joined("x" * SYNOPSIS_JOIN_MAX, "как кончилось") == "как кончилось"
+    assert joined("", "later") == "later"
+
+
+# TEST-WHY: pure-logic-edge — a fact is stored only with an exchange of its OWN topic inside the window: one pointing at another topic's exchange, outside the window, or malformed is dropped, never re-pointed — the agent opens that message before relying on the fact.
+def test_a_fact_is_kept_only_with_its_turn_inside_its_topic():
+    chat = [_ex(m) for m in ("m0", "m1", "m2", "m3")]
+    text = json.dumps([
+        {"title": "A", "turns": [0, 1], "facts": [
+            {"text": "Выбрали  Postgres", "turn": 1},
+            {"text": "чужой обмен", "turn": 2},
+            {"text": "за окном", "turn": 7},
+            {"text": True, "turn": 0},
+            {"text": "   ", "turn": 0},
+            {"text": "x" * 201, "turn": 0},
+            {"text": "не тот тип номера", "turn": "0"},
+            {"text": "bool — не обмен", "turn": True},
+            "нет текста"]},
+        {"title": "B", "turns": [2]},
+        {"title": "C", "turns": [3], "facts": [{"text": "хорошо", "turn": 3}]},
+    ])
+    topics, marks_returned, marks_kept, facts_returned, facts_kept = parse_topics(text, chat)
+    assert (facts_returned, facts_kept) == (10, 2)
+    assert topics[0]["facts"] == [{"text": "Выбрали Postgres", "message_id": "m1"}]
+    assert topics[2]["facts"] == [{"text": "хорошо", "message_id": "m3"}]
+    assert "facts" not in topics[1]
+    assert (marks_returned, marks_kept) == (0, 0)
 
 
 # TEST-WHY: pure-logic-edge — INVARIANT(security) in verified_marks: only a whole, in-limits quote the USER wrote in the topic's own exchanges is stored; another topic's words, quoted assistant lines and invented quotes are dropped.
@@ -48,7 +91,7 @@ def test_a_mark_is_kept_only_with_the_users_own_words():
     def kept(mark: dict) -> list[dict]:
         text = json.dumps([{"title": "A", "turns": [0], "marks": [mark]},
                            {"title": "B", "turns": [1]}])
-        topics, returned, n = parse_topics(text, chat)
+        topics, returned, n, _, _ = parse_topics(text, chat)
         assert (returned, n) == (1, len(topics[0]["marks"]))
         return topics[0]["marks"]
 
@@ -78,6 +121,31 @@ def test_a_mark_does_not_outlive_the_exchange_it_quotes():
     toc = merge_window(toc, chat, ["m1"], again, freeze=False)
     assert [(t["title"], [m["quote"] for m in t["marks"]]) for t in toc["topics"]] == [
         ("T", ["первое"]), ("U", [])]
+
+
+# TEST-WHY: pure-logic-edge — a joined topic cut back to its frozen exchanges drops the fact of the cut exchange too, or the re-labelled exchange brings the fact back twice; facts of two windows unite by folded text, each pointing at its own exchange.
+def test_a_fact_does_not_outlive_its_unfrozen_exchange():
+    def found(chat: list[dict], facts: list[dict]) -> list[dict]:
+        return _parsed(json.dumps([{"title": "T", "turns": [0], "facts": facts}]), chat)
+
+    chat = [_ex(m) for m in ("m0", "m1", "m2")]
+    empty = {"frozen_ids": [], "labelled_ids": [], "topics": []}
+    toc = merge_window(empty, chat, ["m0"], found(chat[:1], [{"text": "выбрали  Postgres", "turn": 0}]), freeze=True)
+    toc = merge_window(toc, chat, ["m1"], found(
+        chat[1:2], [{"text": "ВЫБРАЛИ postgres", "turn": 0}, {"text": "срок — пятница", "turn": 0}]), freeze=False)
+    # the same text folded is one fact; the other stays, each with its own exchange
+    assert [(f["text"], f["message_id"]) for f in toc["topics"][0]["facts"]] == [
+        ("выбрали Postgres", "m0"), ("срок — пятница", "m1")]
+    toc = merge_window(toc, chat, ["m1"], _parsed('[{"title": "U", "turns": [0]}]', chat[1:]), freeze=False)
+    # m1 is labelled again: T keeps only frozen m0, and m1's fact with it
+    assert [(t["title"], [(f["text"], f["message_id"]) for f in t.get("facts") or []])
+            for t in toc["topics"]] == [("T", [("выбрали Postgres", "m0")]), ("U", [])]
+    continued = _parsed(json.dumps([{"title": "T", "turns": [0, 1], "facts": [
+        {"text": "СРОК — пятница", "turn": 0}, {"text": "бюджет 12", "turn": 1}]}]), chat[1:])
+    toc = merge_window(toc, chat, ["m2"], continued, freeze=False)
+    assert [(f["text"], f["message_id"]) for f in toc["topics"][0]["facts"]] == [
+        ("выбрали Postgres", "m0"), ("СРОК — пятница", "m1"), ("бюджет 12", "m2")]
+    assert toc["topics"][0]["message_ids"] == ["m0", "m1", "m2"]
 
 
 class _RowsDB:

@@ -19,7 +19,7 @@
 # toc of an older TOC_VERSION is re-labelled whole, after every due tail, and
 # stays readable until its replacement is complete. The model is the one the
 # chat ran on. The prompt and the exchange rendering are the bench's
-# chunk-v4 exactly as measured (scripts/chat-topics-bench/bench.py) — editing
+# chunk-v8 exactly as measured (scripts/chat-topics-bench/bench.py) — editing
 # either un-measures the labeller.
 """
 from __future__ import annotations
@@ -75,8 +75,9 @@ CHAT_TOPICS_RUN_CALLS = 6
 # Passes per run when posts collapse onto it mid-run (the call budget above is
 # shared across them); past it, the hourly sweep takes over.
 CHAT_TOPICS_RERUNS = 3
-# The bench's rendering limits and answer budget (bench.py run_chunk).
-USER_CLIP, ASSISTANT_CLIP, ANSWER_MAX_TOKENS = 1500, 400, 8000
+# The bench's rendering limits and answer budget (bench.py run_chunk): the assistant
+# text as (head, tail) — an answer's end carries how the topic ended.
+USER_CLIP, ASSISTANT_CLIP, ANSWER_MAX_TOKENS = 1500, (400, 200), 8000
 
 _PROMPT = (Path(__file__).resolve().parents[2] / "configs" / "chat_topics_prompt.md"
            ).read_text(encoding="utf-8").rstrip("\n") + "\n\n"
@@ -102,6 +103,15 @@ def clip(text: str, limit: int) -> str:
     """The bench's clip: whitespace collapsed, cut at `limit` with an ellipsis."""
     text = re.sub(r"\s+", " ", text or "").strip()
     return text if len(text) <= limit else text[:limit] + "…"
+
+
+def clip_ends(text: str, head: int, tail: int) -> str:
+    """The bench's clip of a long answer: whitespace collapsed, whole up to head + tail,
+    else the first `head` characters, ` … `, the last `tail`."""
+    text = re.sub(r"\s+", " ", text or "").strip()
+    if len(text) <= head + tail:
+        return text
+    return text[:head] + " … " + text[-tail:]
 
 
 # ─── who and what is labelled ────────────────────────────────────────────────
@@ -229,8 +239,8 @@ async def chat_exchanges(db, chat_id: str) -> list[dict]:
     exchanges, _ = group_exchanges(rows)
     return [{"id": ex["id"], "hash": ex["hash"],
              "user": clip(ex["user"].get("content") or "", USER_CLIP),
-             "asst": clip("\n".join(a["content"] for a in ex["answers"] if a.get("content")),
-                          ASSISTANT_CLIP),
+             "asst": clip_ends("\n".join(a["content"] for a in ex["answers"] if a.get("content")),
+                               *ASSISTANT_CLIP),
              "said": own_words(ex["user"].get("content") or "")}
             for ex in exchanges]
 
@@ -245,12 +255,15 @@ async def _ask(model: str, window: list[dict], earlier: list[str]) -> list[dict]
     async with _llm_slot:
         text = await call_llm_text(_PROMPT + stitch + body, model=model,
                                    max_tokens=ANSWER_MAX_TOKENS)
-    found, returned, kept = parse_topics(text, window)
+    found, returned, kept, facts_returned, facts_kept = parse_topics(text, window)
     if not found:
         raise ValueError(f"no parseable topic array in the answer: {text[:300]!r}")
     if returned > kept:
         logger.info("chat topics: %d of %d marks dropped — malformed, unverified quote or over the cap",
                     returned - kept, returned)
+    if facts_returned > facts_kept:
+        logger.info("chat topics: %d of %d facts dropped — malformed, outside the topic's exchanges or over the cap",
+                    facts_returned - facts_kept, facts_returned)
     return found
 
 

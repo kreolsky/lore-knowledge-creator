@@ -8,16 +8,21 @@ from __future__ import annotations
 import json
 import re
 
-# The stored toc's shape: absent = 1 (title, synopsis), 2 adds kind, outcome, marks.
-TOC_VERSION = 2
+# The stored toc's shape: absent = 1 (title, synopsis), 2 adds kind, outcome, marks, 3 adds facts
+# (with the synopsis of substance, the answer ends seen and smalltalk).
+TOC_VERSION = 3
 CHAT_TOPICS_WINDOW = 60
 # A window's rendered size: the request stays near 20k tokens however long the turns are.
 CHAT_TOPICS_WINDOW_CHARS = 60_000
 
 # Closed lists of the prompt; anything else the model writes becomes the last word.
-KINDS = ("feature", "bug", "idea", "decision", "question", "plan", "personal", "other")
+KINDS = ("feature", "bug", "idea", "decision", "question", "plan", "personal", "smalltalk", "other")
 OUTCOMES = ("done", "open", "postponed", "rejected", "none")
 MARKS_MAX, QUOTE_MAX, ATTITUDE_MAX, ABOUT_MAX = 3, 120, 40, 80
+FACTS_MAX, FACT_MAX = 5, 200
+# Two synopses joined longer than this keep the later one alone (how the topic ended; the
+# earlier specifics live on in the facts).
+SYNOPSIS_JOIN_MAX = 600
 
 
 def render_exchange(n: int, ex: dict) -> str:
@@ -112,16 +117,34 @@ def _stands_in(quote: str, text: str) -> bool:
     return False
 
 
+def _join_synopsis(earlier: str, later: str) -> str:
+    """Equal (folded) ⇒ the earlier; else both, or the later alone when the two together
+    exceed SYNOPSIS_JOIN_MAX — it carries how the topic ended, and the earlier
+    specifics live on in the facts."""
+    if not earlier or not later or _fold(earlier) == _fold(later):
+        return earlier or later
+    joined = f"{earlier} {later}"
+    return later if len(joined) > SYNOPSIS_JOIN_MAX else joined
+
+
 def _join(earlier: dict, later: dict) -> dict:
-    """`earlier` continued by the equal-titled `later`: the earlier synopsis, the
-    later outcome unless `none`, the later kind only over `other`, exchanges
-    united, marks united by (about, quote), the newest MARKS_MAX."""
+    """`earlier` continued by the equal-titled `later`: the synopsis of both, the later
+    outcome unless `none`, the later kind only over `other` / `smalltalk`, exchanges
+    united, facts united by folded text (a repeated fact keeps its first exchange; the newest
+    FACTS_MAX), marks united by
+    (about, quote) (the newest MARKS_MAX)."""
     joined = {**earlier, "message_ids": list(dict.fromkeys(
         earlier["message_ids"] + later["message_ids"]))}
+    joined["synopsis"] = _join_synopsis(earlier["synopsis"], later["synopsis"])
     if later["outcome"] != "none" or "outcome" not in earlier:
         joined["outcome"] = later["outcome"]
-    if earlier.get("kind", "other") == "other":
+    if earlier.get("kind", "other") in ("other", "smalltalk"):
         joined["kind"] = later["kind"]
+    known = {_fold(f["text"]) for f in earlier.get("facts") or []}
+    added = [f for f in later.get("facts") or [] if _fold(f["text"]) not in known]
+    facts = (list(earlier.get("facts") or []) + added)[-FACTS_MAX:]
+    if facts:
+        joined["facts"] = facts
     newer = {(m["about"], m["quote"]) for m in later["marks"]}
     marks = [m for m in earlier.get("marks") or [] if (m["about"], m["quote"]) not in newer]
     return {**joined, "marks": (marks + later["marks"])[-MARKS_MAX:]}
@@ -142,6 +165,11 @@ def _items(text: str) -> list[dict]:
             and isinstance(i.get("title"), str) and i["title"].strip()]
 
 
+def _turn_ok(n: object) -> bool:
+    """A turn number as the model should write it — a plain int (JSON `true` is not turn 1)."""
+    return isinstance(n, int) and not isinstance(n, bool)
+
+
 def _turn_owners(items: list[dict], size: int) -> list[list[int]]:
     """Per exchange of the window, the items covering it; turns outside the
     window dropped, an uncovered exchange inherits the previous one's items
@@ -149,7 +177,7 @@ def _turn_owners(items: list[dict], size: int) -> list[list[int]]:
     owners: list[list[int]] = [[] for _ in range(size)]
     for k, item in enumerate(items):
         for n in item.get("turns") or []:
-            if isinstance(n, int) and not isinstance(n, bool) and 0 <= n < size and k not in owners[n]:
+            if _turn_ok(n) and 0 <= n < size and k not in owners[n]:
                 owners[n].append(k)
     first = next((o for o in owners if o), [])
     for n in range(size):
@@ -158,34 +186,60 @@ def _turn_owners(items: list[dict], size: int) -> list[list[int]]:
     return owners
 
 
-def parse_topics(text: str, window: list[dict]) -> tuple[list[dict], int, int]:
+def _clean_fact(raw: object, turns: dict[int, str]) -> dict | None:
+    """The fact with whitespace collapsed and its exchange's message id, or None when it
+    breaks the shape: `text` 1–FACT_MAX characters, `turn` one of THIS topic's exchanges
+    (`turns` = its exchange numbers → message ids).
+
+    WHY dropped and never clipped or re-pointed: a shortened fact can mean something
+    else, and a fact pinned to an exchange its topic does not cover would open the
+    wrong place. A fact's `message_id` is therefore always one of its topic's
+    `message_ids` — what seed_toc and _trimmed rely on."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("text"), str):
+        return None
+    text = " ".join(raw["text"].split())
+    n = raw.get("turn")
+    if not text or len(text) > FACT_MAX or not _turn_ok(n) or n not in turns:
+        return None
+    return {"text": text, "message_id": turns[n]}
+
+
+def parse_topics(text: str, window: list[dict]) -> tuple[list[dict], int, int, int, int]:
     """The answer's topics over `window` (exchanges with `id` and `said`) as
-    `{title, synopsis, kind, outcome, marks, message_ids}`, how many marks the
-    model returned and how many are kept. An equal title merges; no usable
-    topic ⇒ [] (the caller logs a failure)."""
+    `{title, synopsis, kind, outcome, marks, message_ids[, facts]}`, how many marks the
+    model returned and how many are kept, the same for facts (`facts` = `[{text,
+    message_id}]`, the key absent when none is kept — readers treat absent and `[]`
+    alike). An equal title merges; no usable topic ⇒ [] (the caller logs a failure)."""
     items = _items(text)
     owners = _turn_owners(items, len(window))
     said = {e["id"]: e["said"] for e in window}
     topics: dict[str, dict] = {}
-    returned = 0
+    returned = facts_returned = 0
     for k, item in enumerate(items):
-        ids = [window[n]["id"] for n, o in enumerate(owners) if k in o]
+        # the topic's exchanges: exchange number → message id, in window order
+        own = {n: window[n]["id"] for n, o in enumerate(owners) if k in o}
+        ids = list(own.values())
         raw = item.get("marks") if isinstance(item.get("marks"), list) else []
+        raw_facts = item.get("facts") if isinstance(item.get("facts"), list) else []
         returned += len(raw)
+        facts_returned += len(raw_facts)
         if not ids:
             continue
+        facts = [f for f in (_clean_fact(r, own) for r in raw_facts) if f][:FACTS_MAX]
         topic = {
             "title": item["title"].strip(), "synopsis": str(item.get("synopsis") or "").strip(),
             "kind": item.get("kind") if item.get("kind") in KINDS else KINDS[-1],
             "outcome": item.get("outcome") if item.get("outcome") in OUTCOMES else OUTCOMES[-1],
             "marks": verified_marks(raw, ids, said)[:MARKS_MAX], "message_ids": ids,
+            **({"facts": facts} if facts else {}),
         }
         same = topics.get(topic["title"])
         topics[topic["title"]] = _join(same, topic) if same else topic
     order = {e["id"]: n for n, e in enumerate(window)}
     for t in topics.values():
         t["message_ids"].sort(key=order.__getitem__)
-    return list(topics.values()), returned, sum(len(t["marks"]) for t in topics.values())
+    return (list(topics.values()), returned, sum(len(t["marks"]) for t in topics.values()),
+            facts_returned, sum(len(t.get("facts") or []) for t in topics.values()))
 
 
 def _trimmed(topic: dict, frozen: list[str], said: dict[str, str]) -> dict:
@@ -193,10 +247,18 @@ def _trimmed(topic: dict, frozen: list[str], said: dict[str, str]) -> dict:
 
     INVARIANT(security): its marks are re-verified over what is left.
     Why: a quote joined from an unfrozen exchange would outlive that exchange's
-    edit — the topic no longer lists it (see the INVARIANT in verify_tocs)."""
+    edit — the topic no longer lists it (see the INVARIANT in verify_tocs).
+    WHY its facts are cut with the exchanges: the unfrozen exchange is labelled
+    again and would bring its fact back twice."""
     kept = {**topic, "message_ids": [m for m in topic["message_ids"] if m in frozen]}
     if kept.get("marks"):
         kept["marks"] = verified_marks(kept["marks"], kept["message_ids"], said)
+    if kept.get("facts"):
+        facts = [f for f in kept["facts"] if f["message_id"] in frozen]
+        if facts:
+            kept["facts"] = facts
+        else:
+            kept.pop("facts")
     return kept
 
 

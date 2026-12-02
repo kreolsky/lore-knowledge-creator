@@ -260,7 +260,9 @@ def _toc_fields(toc: dict | None, turns: list[list[dict]]) -> dict:
     index of its first exchange among `turns` (the `from_turn` that jumps to it),
     `message_id` that exchange's user message; exchanges are keyed by the user
     message that opens a turn (chat_topics.group_exchanges), so only such turns
-    count as labellable."""
+    count as labellable. `facts` (`[{text, turn, message_id}]`, left out where
+    none) is the labeller's note of what was established in the topic, each with
+    its own exchange — a fact whose message is not an opening one is left out."""
     opening = {t[0]["id"]: i for i, t in enumerate(turns) if t[0]["role"] == "user"}
     fields: dict = {"topics": None}
     if toc is not None:
@@ -270,9 +272,12 @@ def _toc_fields(toc: dict | None, turns: list[list[dict]]) -> dict:
             # WHY skip: a topic whose turns are all gone is stale; verify_tocs
             # drops the whole toc at the next pass of a chat that is being labelled.
             if placed:
+                facts = [{"text": f["text"], "turn": opening[f["message_id"]], "message_id": f["message_id"]}
+                         for f in t.get("facts") or [] if f.get("message_id") in opening]
                 topics.append({"title": t["title"], "synopsis": t["synopsis"],
                                "turn": placed[0][0], "message_id": placed[0][1],
-                               **{k: t[k] for k in ("kind", "outcome", "marks") if t.get(k)}})
+                               **{k: t[k] for k in ("kind", "outcome", "marks") if t.get(k)},
+                               **({"facts": facts} if facts else {})})
         fields["topics"] = sorted(topics, key=lambda t: t["turn"])
     labelled = set((toc or {}).get("labelled_ids") or [])
     first = next((i for mid, i in opening.items() if mid not in labelled), None)

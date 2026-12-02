@@ -313,11 +313,6 @@ def _secret_update_sets(row: dict, body: UpdateSecretRequest) -> dict:
     """
     sets: dict = {}
     hosts = user_secrets.validate_hosts(body.hosts) if body.hosts is not None else None
-    if body.base_path is not None and row.get("server_id"):
-        # WHY: this route reaches MCP key rows by name, and the renderer
-        # (backend/mcp_servers.py) would put the packed plaintext into that
-        # server's header.
-        raise user_secrets.SecretValidationError("an MCP server key cannot have a base path")
     if (
         body.value is not None
         or body.base_path is not None
@@ -337,6 +332,21 @@ def _secret_update_sets(row: dict, body: UpdateSecretRequest) -> dict:
     if body.enabled is not None:
         sets["enabled"] = body.enabled
     return sets
+
+
+async def _plain_row(db: AsyncSurreal, user_id: str, name: str) -> dict:
+    """The caller's PLAIN key row by name, or 404.
+
+    # INVARIANT(security): an MCP server key row answers PATCH/DELETE 404.
+    # Why: those rows are written only by the cabinet MCP routes, which run
+    # normalize_key; a PATCH here would store a value that skipped it, and
+    # the renderer (backend/mcp_servers.py) puts the plaintext into that
+    # server's header.
+    """
+    row = await user_secrets.get_row(db, user_id, name)
+    if not row or row.get("server_id"):
+        raise HTTPException(status_code=404, detail="Secret not found")
+    return row
 
 
 @router.get("/api/cabinet/secrets")
@@ -399,9 +409,7 @@ async def update_secret(
     stored ciphertext (the UI never re-sends them); one that brings either —
     or other hosts — must carry every secret part the row holds
     (INVARIANT(security) in _secret_update_sets)."""
-    row = await user_secrets.get_row(db, user["user_id"], name)
-    if not row:
-        raise HTTPException(status_code=404, detail="Secret not found")
+    row = await _plain_row(db, user["user_id"], name)
     try:
         sets = _secret_update_sets(row, body)
     except user_secrets.SecretValidationError as e:
@@ -419,9 +427,7 @@ async def delete_secret(
     db: AsyncSurreal = Depends(get_db),
 ):
     """Delete one personal key (the ciphertext row — there is no soft delete)."""
-    row = await user_secrets.get_row(db, user["user_id"], name)
-    if not row:
-        raise HTTPException(status_code=404, detail="Secret not found")
+    row = await _plain_row(db, user["user_id"], name)
     await user_secrets.delete_row(db, extract_id(row["id"]))
     log_security("user_secret_deleted", user_id=user["user_id"])
     return {"success": True}

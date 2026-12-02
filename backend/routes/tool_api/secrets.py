@@ -169,8 +169,10 @@ def _require_under_base(path: str) -> None:
     # INVARIANT(security): the dialled path is always under the base path.
     # Why: httpx folds `/base/../x` into `/x` and sends `%2e%2e`, `..%2F` and
     # `..\\` untouched, and a service may unfold them after us — a dot segment
-    # in the model's path would leave the base. Only with a base path: a key
-    # without one already reaches any path of its host.
+    # in the model's path would leave the base. A NUL, a control or a
+    # non-ASCII byte is refused too: an overlong UTF-8 dot (`%c0%ae`) or a
+    # segment a server truncates at `%00` unfolds into a climb after us. Only
+    # with a base path: a key without one already reaches any path of its host.
     """
     head = path.partition("?")[0]
     while True:  # percent-decode until it stops changing (`%252e` → `%2e` → `.`)
@@ -181,6 +183,12 @@ def _require_under_base(path: str) -> None:
     # A backslash, `?` and `#` split too (a service may read them as
     # separators), and a segment ends at `;` (path parameters). The detail
     # never quotes the path.
+    if any(not " " <= ch < "\x7f" for ch in head):
+        raise HTTPException(
+            status_code=422,
+            detail="the URL path cannot contain `.` or `..` segments, "
+                   "NUL, control or non-ASCII bytes",
+        )
     for segment in re.split(r"[/\\?#]", head):
         if segment.split(";", 1)[0] in (".", ".."):
             raise HTTPException(

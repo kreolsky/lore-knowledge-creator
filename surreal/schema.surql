@@ -1309,7 +1309,9 @@ DEFINE INDEX IF NOT EXISTS chat_chunks_embedding_hnsw ON chat_chunks
 -- to labelled_ids, each the exchange's content-only hash (exchange_hash) —
 -- a changed hash or a missing id drops every topic covering that id, and
 -- the row when none is left. `version` absent = 1: topics without kind,
--- outcome and marks, re-labelled by the reconcile. Visibility is decided at READ time through
+-- outcome and marks; 2 adds kind, outcome, marks; 3 adds facts (each tied to
+-- the exchange it came from) — an older version is re-labelled by the
+-- reconcile. Visibility is decided at READ time through
 -- recall_search.visible_sessions; a row here proves nothing about
 -- visibility.
 DEFINE TABLE IF NOT EXISTS chat_tocs SCHEMAFULL;
@@ -1331,6 +1333,9 @@ DEFINE FIELD IF NOT EXISTS topics[*].marks       ON chat_tocs TYPE option<array<
 DEFINE FIELD IF NOT EXISTS topics[*].marks[*].about    ON chat_tocs TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS topics[*].marks[*].attitude ON chat_tocs TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS topics[*].marks[*].quote    ON chat_tocs TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS topics[*].facts       ON chat_tocs TYPE option<array<object>>;
+DEFINE FIELD IF NOT EXISTS topics[*].facts[*].text       ON chat_tocs TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS topics[*].facts[*].message_id ON chat_tocs TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS version       ON chat_tocs TYPE option<int>;
 DEFINE INDEX IF NOT EXISTS idx_chat_tocs_user_project ON chat_tocs FIELDS user_id, project_id;
 

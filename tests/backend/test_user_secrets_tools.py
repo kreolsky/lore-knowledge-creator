@@ -650,16 +650,17 @@ async def test_cabinet_refuses_what_would_defeat_the_binding(client, test_db, pr
     assert resp.status_code == 200, resp.text
     assert await stored_ciphertext() == before
 
-    # An MCP server key row takes no path: its renderer would dial the packed text.
+    # An MCP server key row is not a plain key: PATCH and DELETE see no such name.
     sid = _secrets.token_hex(4)
     await vault.put_server_key(
         test_db, uid, server_id=sid, host="mcp.example.com", port=None, value="sk-mcp",
     )
     mcp_before = (await vault.get_row(test_db, uid, f"mcp--{sid}"))["ciphertext"]
-    resp = await client.patch(
-        f"/api/cabinet/secrets/mcp--{sid}", json={"base_path": BASE_PATH}, cookies=cookie,
-    )
-    assert resp.status_code == 422 and "MCP server key" in resp.text, resp.text
+    for body in ({"base_path": BASE_PATH}, {"value": "x"}, {"enabled": False}):
+        resp = await client.patch(f"/api/cabinet/secrets/mcp--{sid}", json=body, cookies=cookie)
+        assert resp.status_code == 404, resp.text
+    resp = await client.delete(f"/api/cabinet/secrets/mcp--{sid}", cookies=cookie)
+    assert resp.status_code == 404, resp.text
     assert (await vault.get_row(test_db, uid, f"mcp--{sid}"))["ciphertext"] == mcp_before
 
     # An undecryptable row: its parts are unknown, so at least one is required.
@@ -821,6 +822,7 @@ JOIN_TABLE = [
 ESCAPE_TABLE = [
     "/export/../x", "/%2e%2e/x", "/%252e%252e/x", "/..%2Fx", "/a/.%2e/x",
     "/..;/x", "/a\\..\\x", "/..%3Fx", "/x%23/..",
+    "/%c0%ae%c0%ae/x", "/x%00/../y", "/x%00", "/%e2%80%a8x", "/x%7f",
 ]
 
 

@@ -41,9 +41,16 @@ HEADER = (
 )
 
 
+def _shown_topics(chat: dict) -> list[dict]:
+    """The chat's topics the block carries: `smalltalk` (a greeting, chatter with no
+    subject) is the chat's map for the human, not memory."""
+    return [t for t in chat["topics"] if t.get("kind") != "smalltalk"]
+
+
 def _topic_line(topic: dict) -> str:
     """`- [kind, outcome] title — synopsis · about: attitude («quote») (from message …)`,
-    empty parts and `other` / `none` left out."""
+    empty parts and `other` / `none` left out. Facts are not rendered: they cost the
+    block 17 → 10 chats per budget on the memory bench; the tools serve them."""
     tags = [t for t in (topic.get("kind"), topic.get("outcome")) if t and t not in ("other", "none")]
     head = f"[{', '.join(tags)}] " if tags else ""
     # WHY `·` is replaced: HEADER tells the agent to trust what follows it, and the
@@ -58,7 +65,7 @@ def _topic_line(topic: dict) -> str:
 
 def _chat_text(chat: dict) -> str:
     lines = [f"{chat['date']} · {chat['title'] or 'Untitled'} (chat {chat['sid']})"]
-    lines += [_topic_line(t) for t in chat["topics"]]
+    lines += [_topic_line(t) for t in _shown_topics(chat)]
     return "\n".join(lines)
 
 
@@ -139,9 +146,9 @@ async def build_memory_block(
     Chats come from `visible_sessions` minus this conversation, keep those that
     are BOUND to `persona_id` (by default the start persona; the owner may
     re-bind), one per thread — its newest branch (newest_branch_per_thread,
-    the labeller's pick) — and only those with topics, by last message newest
-    first; `order="document"` puts the ones under the current document's
-    subtree first.
+    the labeller's pick) — and only those with topics the block shows (no
+    `smalltalk`-only chat), by last message newest first; `order="document"`
+    puts the ones under the current document's subtree first.
     """
     # INVARIANT(security): the candidate set is exactly visible_sessions' output;
     # the queries below read only the session ids it returned.
@@ -159,7 +166,7 @@ async def build_memory_block(
         return "", []
     last_at = {c["sid"]: c["last_at"] for c in candidates if c["last_at"]}
     picked = newest_branch_per_thread(candidates, last_at)
-    chats = sorted((c for c in picked if c["topics"]), key=lambda c: c["last_at"], reverse=True)
+    chats = sorted((c for c in picked if _shown_topics(c)), key=lambda c: c["last_at"], reverse=True)
     if order == "document" and viewer_doc:
         subtree = set(await subtree_doc_ids(viewer_doc, project_id))
         chats.sort(key=lambda c: c["document_id"] not in subtree)  # stable: subtree first

@@ -3,8 +3,10 @@
  * Non-modal. ChatInput mounts it while the active chat has crossed more
  * thresholds than the person answered (k > context_nudge_level) and no turn is
  * streaming. Both buttons answer the nudge (PATCH context_nudge_level = k);
- * "New chat" also opens a fresh ghost. The copy says what carries over by the
- * persona's memory: ON — the chat is saved and its key points reach the next
+ * the primary also opens a fresh ghost. An indexed chat is CONTINUED there —
+ * the ghost's draft asks the agent to read this chat back; an unindexed one
+ * cannot be read, so its primary is a plain new chat and the copy says what
+ * carries over by the persona's memory: ON — the key points reach the next
  * chats on their own; OFF — a new chat starts from scratch.
  *
  * INVARIANT (project-wide): border-radius: 0 — no rounded corners anywhere.
@@ -14,11 +16,12 @@ import { useTranslation } from '../../i18n';
 
 interface Props {
   memoryOn: boolean;
+  canContinue: boolean;
   onNewChat: () => void;
   onContinue: () => void;
 }
 
-export function ContextNudgeBanner({ memoryOn, onNewChat, onContinue }: Props) {
+export function ContextNudgeBanner({ memoryOn, canContinue, onNewChat, onContinue }: Props) {
   const { t } = useTranslation();
   return (
     // role="status": a polite live region — the strip is announced when it
@@ -30,11 +33,13 @@ export function ContextNudgeBanner({ memoryOn, onNewChat, onContinue }: Props) {
     >
       <span className="min-w-0 flex-1 text-ui-sm text-amber">
         {t('chatContextNudgeTitle')}{' '}
-        {memoryOn ? t('chatContextNudgeCarryMemory') : t('chatContextNudgeCarryNone')}
+        {canContinue
+          ? t('chatContextNudgeCarryContinue')
+          : memoryOn ? t('chatContextNudgeCarryMemory') : t('chatContextNudgeCarryNone')}
       </span>
       <span className="flex items-center gap-1 shrink-0">
         <Button variant="primary" onClick={onNewChat}>
-          {t('chatNew')}
+          {canContinue ? t('continueInNewChat') : t('chatNew')}
         </Button>
         <Button variant="ghost" onClick={onContinue}>
           {t('chatContextNudgeContinue')}

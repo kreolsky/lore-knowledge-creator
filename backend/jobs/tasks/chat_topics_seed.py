@@ -50,8 +50,17 @@ def seed_toc(source: dict, origins: dict[str, str], exchanges: list[dict]) -> di
         ex = by_origin.get(origins.get(m, ""))
         if ex is not None and m in stored and ex["hash"] == stored[m]:
             mapped[m] = ex
-    topics = [{**t, "message_ids": [mapped[m]["id"] for m in t["message_ids"]]}
-              for t in source.get("topics") or [] if all(m in mapped for m in t["message_ids"])]
+
+    def copied(t: dict) -> dict:
+        # WHY the same map covers the facts: a fact's message_id is always one of its
+        # topic's message_ids (parse_topics), and the topic is kept only when all of
+        # them map.
+        facts = t.get("facts") or []
+        return {**t, "message_ids": [mapped[m]["id"] for m in t["message_ids"]],
+                **({"facts": [{**f, "message_id": mapped[f["message_id"]]["id"]} for f in facts]}
+                   if facts else {})}
+
+    topics = [copied(t) for t in source.get("topics") or [] if all(m in mapped for m in t["message_ids"])]
     if not topics:
         return None
     kept = {m for t in topics for m in t["message_ids"]}
