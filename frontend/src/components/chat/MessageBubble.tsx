@@ -47,6 +47,10 @@ export interface MessageBubbleActions {
    *  message and open it (the old line stays in history, offered by the fork
    *  switcher). Hidden when absent (button never renders). */
   onRewind?: (messageId: string) => void;
+  /** Opens a settled `subagent` plate's child run read-only over the chat
+   *  (plan subagent-conversation-view). Absent ⇒ the plate gets no action
+   *  (a child run's own view never opens a grandchild). */
+  onOpenRun?: (childId: string, name: string) => void;
 }
 
 /** The "1/N ◄►" switcher data for one fork point:
@@ -351,7 +355,7 @@ export const MessageBubble = memo(function MessageBubble({
               // the assembler's order. When nodes exist `content` is NOT also
               // rendered (the row's content is the chat-list preview's copy of
               // the same text; rendering both would double it).
-              <TurnNodes nodes={nodes} isStreaming={isStreaming} onContinue={actions?.onContinue} />
+              <TurnNodes nodes={nodes} isStreaming={isStreaming} onContinue={actions?.onContinue} onOpenRun={actions?.onOpenRun} />
             ) : (
               // ARCH: the row's
               // `halt` column renders HERE — the no-nodes branch — because an

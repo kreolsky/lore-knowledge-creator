@@ -14,10 +14,13 @@
  *   replay can recover its loss.
  *   PURE — no ctx, no http (test/entries.test.ts).
  *
- * # ARCH: the driving session's log is the ONLY input. A child (subagent)
- *   session keeps its own log, which the projection never reads; the driving
- *   turn's own dispatch replays. Why: inspect() takes one session id, and
- *   walking children would need the child ids the driving log does not record.
+ * # ARCH: ONE projection over ONE log per call. /session-entries replays
+ *   the DRIVING session's log; /child-entries (sessions.ts childEntries)
+ *   replays a subagent child's OWN log through this same function, into a
+ *   frame list in the child's own seq space. The driving log records its
+ *   children (`subagent/catalog` facts, data.childId), so a child is
+ *   addressable; its frames are never grafted onto the driving turn's — the
+ *   caller assembles them apart (map.ts's child ARCH note).
  *
  * # ARCH: the replay does not fold the log into a step timeline —
  *   it emits the events VERBATIM (toRelayFrame, the same builder map.ts uses)

@@ -16,8 +16,10 @@ import { projectSessionEntries } from './entries.ts'
 import { PROVIDER } from './ensure.ts'
 import { restoreActivatedSkills, type ResolvedSkill } from './skills.ts'
 import { authorized, readBody } from './http.ts'
+import type { DshEvent } from './map.ts'
 import { sessionAgentLive } from './session-agents.ts'
 import type { SessionStreamBaselines } from './stream-baselines.ts'
+import { childSessions } from './ws-events.ts'
 
 /** lore session id → current dsh session id (persisted beside the session
  * logs, under the mounted sessions root — survives container replacement). */
@@ -148,14 +150,20 @@ async function seedForkSessionCreate(
  * are empty. A read before a just-woken agent registers gets in-memory
  * closers for a log resume is about to repair with the same ones, which is
  * harmless. A live session's read stays verbatim: closers on a running turn
- * would close it in every replay while it streams. */
-async function readSessionEvents(ctx: Context, dshId: string): Promise<unknown[]> {
+ * would close it in every replay while it streams.
+ *
+ * `live` overrides that liveness read for a session that has no driver-owned
+ * agent: a subagent child is live while its agent is registered
+ * (ws-events.ts childSessions), which childEntries passes. */
+async function readSessionEvents(
+  ctx: Context, dshId: string, live: boolean = sessionAgentLive(dshId),
+): Promise<unknown[]> {
   const persistence = ctx.get('sessionPersistence')
   if (!persistence) throw new Error('session persistence is not configured')
   const handle = await persistence.open(SessionId(dshId as never), 'read')
   try {
     const { events } = await handle.read(0, undefined)
-    return sessionAgentLive(dshId)
+    return live
       ? (events as unknown[])
       : [...(events as unknown[]), ...interruptedTurnClosers(events as never)]
   } finally {
@@ -215,6 +223,92 @@ export async function sessionEntries(
   // turn only, and only while an attempt is active (entries.ts's gate).
   const turns = projectSessionEntries(
     events as any[], sinceSeq, baselines.snapshot(dshId), terminals, isPerCallAsk)
+  res.writeHead(200, { 'Content-Type': 'application/json' })
+  res.end(JSON.stringify(turns))
+}
+
+/** Does a `subagent/catalog` fact in this log name `childId` as a LOCAL
+ * child? dsh appends one on every local child creation (catalog.ts
+ * establishCatalogChild, `data.childId`). An external execution (`mode:
+ * 'external'`, establishExternalCatalogChild) ran on another provider and
+ * has no local log to replay, so it does not count. */
+function catalogsChild(events: readonly DshEvent[], childId: string): boolean {
+  return events.some((ev) => {
+    if (ev?.type !== 'subagent/catalog') return false
+    const data = ev.data as { childId?: unknown; mode?: unknown } | undefined
+    return data?.childId === childId && data.mode !== 'external'
+  })
+}
+
+// ── POST /child-entries — a subagent child's OWN log, replayed for the
+// parent's reader (the child conversation view). The ACL is two layers by
+// construction: the backend proves the caller may read the PARENT chat, and
+// THIS handler proves the child is cataloged in THAT parent's log. The scan
+// is over the FULL log, never dsh's subagentCatalog projection: the
+// projection skips inherited facts (catalog.ts, `seq <
+// inheritedEventCount`), and a Lore branch is a fork whose log carries the
+// source's history as an inherited prefix — every subagent plate in a
+// branched chat's pre-fork history would 404 while it is still visible. The
+// full log is what /session-entries already serves the same caller, so the
+// check grants nothing beyond it.
+// Body `{session_id, child_id}`. 200: the ReplayedSession of the child's
+// log — the SAME projectSessionEntries, a frame list in the child's OWN seq
+// space, never grafted onto the driving turn's. 404: no catalog fact names
+// the child under this parent (a guessed id, another session's child, an
+// external child, a parent log that never existed). 410: the child is
+// cataloged but its log is gone (dsh retention) — never an empty list,
+// which would read as a run that did nothing. Any other read failure
+// throws (the router's 5xx), as sessionEntries does.
+export async function childEntries(
+  ctx: Context, map: SessionMap,
+  req: http.IncomingMessage, res: http.ServerResponse,
+): Promise<void> {
+  if (!authorized(req)) {
+    res.writeHead(401).end('unauthorized')
+    return
+  }
+  const body = JSON.parse(await readBody(req)) as { session_id?: unknown; child_id?: unknown }
+  const loreId = typeof body.session_id === 'string' ? body.session_id : ''
+  const childId = typeof body.child_id === 'string' ? body.child_id : ''
+  if (!loreId || !childId) {
+    res.writeHead(422).end('session_id and child_id are required')
+    return
+  }
+  const dshId = map.get(loreId) as string
+  let parentEvents: unknown[]
+  try {
+    parentEvents = await readSessionEvents(ctx, dshId)
+  } catch (err) {
+    // A parent log that never existed carries no catalog fact, so nothing
+    // can name the child: the same 404 as an uncataloged id. Anything else
+    // is a READ FAILURE and must surface (the router's 5xx).
+    if (!(err instanceof Error && /not found/.test(err.message))) throw err
+    parentEvents = []
+  }
+  if (!catalogsChild(parentEvents as DshEvent[], childId)) {
+    res.writeHead(404, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ detail: 'child not cataloged in session' }))
+    return
+  }
+  // A child has no driver-owned agent (sessionAgents): its liveness is the
+  // child registry (ws-events.ts childSessions — filled at agent/created,
+  // cleared at agent/disposed). Live: its open turn replays OPEN — no crash
+  // closers and no terminals, a running turn is not a dead one. Not live:
+  // closers and terminals like any settled session.
+  const live = childSessions.has(childId)
+  let childEvents: unknown[]
+  try {
+    childEvents = await readSessionEvents(ctx, childId, live)
+  } catch (err) {
+    // Cataloged, so the log EXISTED: `not found` is retention, not "never
+    // ran" — 410. Anything else is a read failure and re-throws.
+    if (!(err instanceof Error && /not found/.test(err.message))) throw err
+    res.writeHead(410, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ detail: 'child session log is gone' }))
+    return
+  }
+  const turns = projectSessionEntries(
+    childEvents as any[], undefined, undefined, !live, isPerCallAsk)
   res.writeHead(200, { 'Content-Type': 'application/json' })
   res.end(JSON.stringify(turns))
 }

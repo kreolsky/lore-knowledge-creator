@@ -7,8 +7,9 @@
  * `{type:'chat_frame', session_id, frame}` envelopes, and the browser's ONE
  * sink renders them. Pinned here, on the existing helpers (scope/prefs/net):
  *  1. the transport witness: the completions response's content-type is JSON;
- *  2. the WS witness: chat_frame envelopes for the session arrive IN ORDER
- *     (ids first) and end with done + turn_closed;
+ *  2. the WS witness: chat_frame envelopes for the session arrive IN ORDER —
+ *     the queue's frames, then the claim (`ids` first of the turn's), ending
+ *     with done + turn_closed;
  *  3. the render witness: the reply text lands in the panel;
  *  4. the row witness: the assistant row carries content + driver_seq after a
  *     reload read (SSE-turn parity: shape-identical rows).
@@ -44,18 +45,25 @@ test('a session turns over the project WS — JSON completions, chat_frame envel
   await seedChatTabOpen(page, projectId, [docId]);
   await seedLastActiveChat(page, projectId, sessionId);
 
-  // The WS witness: every chat_frame envelope for THIS session, in order.
-  const frameTypes: string[] = [];
+  // The WS witness: every chat_frame envelope for THIS session, in order,
+  // with its dsh kind (a queue frame and a turn frame are both `dsh_event`).
+  const frames: Array<{ type: string; kind?: string }> = [];
   page.on('websocket', ws => {
     ws.on('framereceived', f => {
       try {
-        const msg = JSON.parse(String(f.payload)) as { type?: string; session_id?: string; frame?: { type?: string } };
+        const msg = JSON.parse(String(f.payload)) as {
+          type?: string; session_id?: string; frame?: { type?: string; kind?: unknown };
+        };
         if (msg.type === 'chat_frame' && msg.session_id === sessionId && msg.frame?.type) {
-          frameTypes.push(msg.frame.type);
+          frames.push({
+            type: msg.frame.type,
+            ...(typeof msg.frame.kind === 'string' ? { kind: msg.frame.kind } : {}),
+          });
         }
       } catch { /* non-JSON control frames */ }
     });
   });
+  const frameTypes = () => frames.map(f => f.type);
   // The transport witness: the completions POST must answer JSON, not SSE.
   const completionsTypes: string[] = [];
   page.on('response', resp => {
@@ -78,11 +86,21 @@ test('a session turns over the project WS — JSON completions, chat_frame envel
 
   // The WS frames end the turn: ids → … → done → turn_closed.
   await expect
-    .poll(() => frameTypes.includes('turn_closed'), { timeout: 180_000 })
+    .poll(() => frameTypes().includes('turn_closed'), { timeout: 180_000 })
     .toBe(true);
-  expect(frameTypes[0]).toBe('ids');
-  expect(frameTypes).toContain('done');
-  expect(frameTypes.indexOf('turn_closed')).toBeGreaterThan(frameTypes.indexOf('done'));
+  // A send is QUEUED before dsh claims it: the queue's own frames — the
+  // inbox splice, the running status, the model pick — precede the claim, and
+  // only those may. The TURN's frames start at the claim: `ids`, then the
+  // turn's start.
+  const idsAt = frameTypes().indexOf('ids');
+  expect(idsAt).toBeGreaterThan(-1);
+  const QUEUE_FRAMES = ['dsh_event:agent/inbox/spliced', 'dsh_status', 'dsh_event:model/selection'];
+  for (const f of frames.slice(0, idsAt)) {
+    expect(QUEUE_FRAMES).toContain(f.kind ? `${f.type}:${f.kind}` : f.type);
+  }
+  expect(frames[idsAt + 1]).toEqual({ type: 'dsh_event', kind: 'turn/start' });
+  expect(frameTypes()).toContain('done');
+  expect(frameTypes().indexOf('turn_closed')).toBeGreaterThan(frameTypes().indexOf('done'));
   // The transport witness.
   expect(completionsTypes.length).toBeGreaterThan(0);
   for (const ct of completionsTypes) expect(ct).toContain('application/json');

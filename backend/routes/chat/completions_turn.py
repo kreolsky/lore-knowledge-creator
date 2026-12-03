@@ -427,6 +427,8 @@ class AgentTurnPlan:
     # False = the default `main-*` skills are not preloaded for this persona;
     # they stay visible and the agent loads them when a request needs them.
     preload_defaults: bool = True
+    # False = the plugin collapses finished turns' tool trace (tool-trace.ts).
+    keep_tool_trace: bool = True
     # The persona's chat-memory token budget (0 = memory off) — the input the
     # memory block is built from.
     chat_memory_budget: int = 0
@@ -570,6 +572,7 @@ async def prepare_agent_turn(
         skill_allow=list(persona.skill_allow),
         skill_deny=list(persona.skill_deny),
         preload_defaults=persona.preload_defaults,
+        keep_tool_trace=persona.keep_tool_trace,
         chat_memory_budget=persona.chat_memory_budget,
         chat_memory_order=persona.chat_memory_order,
         chat_recall_budget=persona.chat_recall_budget,

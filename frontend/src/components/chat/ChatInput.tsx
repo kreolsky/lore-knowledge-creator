@@ -75,6 +75,9 @@ export function ChatInput() {
     ? inboxQueue.filter(m => (liveSend.messageId ? m.id !== liveSend.messageId : m.text !== liveSend.text))
     : inboxQueue), [inboxQueue, liveSend]);
   const discardQueued = useChatStore(s => s.discardQueued);
+  // The agent's task list, docked above the composer (TodoDock is prop-fed:
+  // the child run view passes a child's own list the same way).
+  const todos = useChatStore(s => s.todos);
 
   useEffect(() => {
     if (pendingInputFocus) {
@@ -610,7 +613,7 @@ export function ChatInput() {
       onRemoveFile={removePendingFile}
       queued={queued}
       onRemoveQueued={id => { void discardQueued(id); }}
-      dock={<TodoDock />}
+      dock={<TodoDock todos={todos} />}
       onScrollToBottom={scrolledAway ? scrollToBottom : undefined}
       topControls={topControls}
       leftControls={leftControls}

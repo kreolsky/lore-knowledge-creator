@@ -25,6 +25,7 @@ import { SessionHandleClosedError } from '@deepseek-ai/dsh-session-persistence'
 
 import { turnFailureLine } from './map.ts'
 import { timeStampMessage } from './time-stamps.ts'
+import { collapseToolTraces } from './tool-trace.ts'
 import {
   MEMORY_KIND, MEMORY_OFF_NOTE, RECALL_KIND, RECALL_OFF_NOTE,
   logInjected, logSwapped, memoryAction, preloadMessages, surfaceMemoryNodes,
@@ -77,6 +78,8 @@ export interface TurnPrep {
   recallBlock: string
   /** The persona both blocks belong to ('' = Default; preload.ts). */
   memoryPersona: string
+  /** False = finished turns' tool trace is collapsed at a turn's first step (tool-trace.ts). */
+  keepToolTrace: boolean
   standingCtx: SessionToolCtx
   requestCtx: TurnRequestCtx
   claim: ClaimFacts
@@ -347,6 +350,9 @@ function sessionSetup(entry: SessionAgent): (agentCtx: Context) => void {
       const downstream = await next()
       const prep = entry.current
       if (!prep || downstream.kind !== 'enter') return downstream
+      // Step 1 = the current turn is still empty: every assistant/tool node
+      // on the surface belongs to a finished turn.
+      if (step === 1 && !prep.keepToolTrace) collapseToolTraces(agent.session)
       const ours = preloadMessages(prep.preloads, step, () => agent.session.deriveMessages())
       // Both actions read the surface BEFORE either lands: they are of different
       // kinds, so one node's replacement never moves the other's seq.

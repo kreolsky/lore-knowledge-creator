@@ -176,18 +176,12 @@ def _mark_running_turn(assistants: list[dict]) -> None:
         newest["open_turn"] = True
 
 
-async def _fetch_session_turns(session: dict, session_id: str) -> dict:
-    """The driver's replayed session for this thread's log — the plugin's
-    ReplayedSession `{turns, tail_seq}`.
-
-    The turns of a compaction continuation run under the SOURCE session's log
-    (`completions.py`: `compacted_from or session_id`), so the read names the
-    same lineage — asking for the continuation's own chat id yields an empty
-    turn list for an id the driver has never seen, and the rows never get
-    frames. The returned id is also the mint identity the reload lore mints
-    key on (the compaction window's source side).
-    """
-    from driver.timeline import DriverTimelineUnavailable, fetch_session_entries
+def log_lineage(session: dict, session_id: str) -> tuple[str, int | None]:
+    """The dsh log a chat's turns live under, and the seed boundary when that
+    log is an UNSEEDED branch's seed source (None otherwise). A compaction
+    continuation's turns run under the SOURCE session's log (`completions.py`:
+    `compacted_from or session_id`). Shared by the messages read and the
+    subagent child read, so both name the same log."""
     lineage = session.get("compacted_from") or session_id
     seed_seq = session.get("seed_source_seq")
     seeded_from = (
@@ -201,7 +195,23 @@ async def _fetch_session_turns(session: dict, session_id: str) -> dict:
         # renders the prefix text-only — every chip gone until a first turn
         # succeeds. The read is cut at the boundary (_cut_at_seed) so the
         # source's later turns or live open turn never graft onto the branch.
-        lineage = seeded_from
+        return str(seeded_from), seed_seq
+    return str(lineage), None
+
+
+async def _fetch_session_turns(session: dict, session_id: str) -> dict:
+    """The driver's replayed session for this thread's log — the plugin's
+    ReplayedSession `{turns, tail_seq}`.
+
+    The turns of a compaction continuation run under the SOURCE session's log
+    (`completions.py`: `compacted_from or session_id`), so the read names the
+    same lineage — asking for the continuation's own chat id yields an empty
+    turn list for an id the driver has never seen, and the rows never get
+    frames. The returned id is also the mint identity the reload lore mints
+    key on (the compaction window's source side).
+    """
+    from driver.timeline import DriverTimelineUnavailable, fetch_session_entries
+    lineage, seed_seq = log_lineage(session, session_id)
     try:
         replay = await fetch_session_entries(lineage)
     except DriverTimelineUnavailable as exc:
@@ -212,7 +222,7 @@ async def _fetch_session_turns(session: dict, session_id: str) -> dict:
         raise HTTPException(
             status_code=502, detail="The agent timeline could not be read",
         ) from exc
-    if seeded_from:
+    if seed_seq is not None:
         replay = _cut_at_seed(replay or {}, seed_seq)
     return {"lineage": lineage, **(replay or {})}
 

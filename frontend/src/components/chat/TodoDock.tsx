@@ -1,8 +1,7 @@
-/** The agent's standing task list, docked above the AI composer — ported from dsh ui-conversation's TodoPanel; reads the chat-store `todos` publication (SYSTEM: dsh-conversation). */
+/** The agent's standing task list, docked above the AI composer — ported from dsh ui-conversation's TodoPanel over the feed's `todos` publication (SYSTEM: dsh-conversation). Prop-fed: the parent chat passes its own list, a child run's read-only view passes the child's. */
 
 import { useState } from 'react';
 import { ChevronDown, ChevronUp, Circle, CircleCheck, CircleDot, ListChecks } from 'lucide-react';
-import { useChatStore } from '../../store/chat-store';
 import type { TodoItem } from '../../store/chat-store/conversation-feed';
 import { useTranslation } from '../../i18n';
 
@@ -29,8 +28,7 @@ const STATUS_LABEL = {
  * names the item in progress), expanded the whole list with a status mark per
  * row. Renders nothing when the turn has no list — empty is not an empty box.
  */
-export function TodoDock() {
-  const todos = useChatStore(s => s.todos);
+export function TodoDock({ todos }: { todos: TodoItem[] | null }) {
   const { t } = useTranslation();
   const [collapsed, setCollapsed] = useState(true);
   if (!todos || todos.length === 0) return null;

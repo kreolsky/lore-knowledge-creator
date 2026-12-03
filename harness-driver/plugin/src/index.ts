@@ -5,7 +5,8 @@
  *   endpoints the Lore backend speaks (`POST /followup`, `POST /stop`, `POST
  *   /inbox/discard`, `GET /session-status` — the session's dsh inbox and its
  *   turns, `POST /running-sessions` — which chats have a turn running,
- *   `POST /session-fork`, `POST /session-entries`,
+ *   `POST /session-fork`, `POST /session-entries`, `POST /child-entries`
+ *   (a subagent child's own log, replayed for the parent's reader),
  *   `POST /approvals`, `POST /approvals/resolve`, `GET /capability`, `GET
  *   /health`) plus the standing event channel `/ws/events`
  *   (subscribe/unsubscribe by session id — ws-events.ts).
@@ -58,7 +59,7 @@ export {
   anthropicRoute, contextUsageFrame, loreRoute, prepareUserContent,
   promptContent, ROUTE_BY_API, turnConfigProblem,
 } from './turn.ts'
-export { forkModel, sessionEntries, sessionFork } from './sessions.ts'
+export { childEntries, forkModel, sessionEntries, sessionFork } from './sessions.ts'
 
 export function apply(ctx: Context): void {
   const map = new SessionMap(process.env.DSH_HOME)

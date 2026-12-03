@@ -150,7 +150,7 @@ async def _turn_payload(turn: "_AgentTurn", plan, agent_key: str, driver_session
         skills=plan.skill_docs,
         preload_skills=plan.preload_skills, memory_block=plan.memory_block,
         skill_allow=plan.skill_allow, skill_deny=plan.skill_deny,
-        recall_block=plan.recall_block,
+        recall_block=plan.recall_block, keep_tool_trace=plan.keep_tool_trace,
         memory_persona=turn.session.get("system_prompt_id") or "",
         reasoning_effort=turn.reasoning_effort,
         ai_api_url=ai["AI_API_URL"], ai_api_key=ai["AI_API_KEY"],

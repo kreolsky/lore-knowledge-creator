@@ -14,6 +14,11 @@ import settings
 from chat_sessions.create import create_session_command
 from chat_sessions.delete import delete_session_command
 from chat_sessions.update import update_session_command
+from driver.timeline import (
+    DriverChildRefused,
+    DriverTimelineUnavailable,
+    fetch_child_entries,
+)
 from fastapi import Depends, HTTPException
 from surrealdb import AsyncSurreal
 from tiers import require_tier
@@ -23,6 +28,7 @@ from auth import get_current_user
 from db import extract_id, fetch_one, get_db
 from models import SessionCreate, SessionUpdate
 from routes.chat._router import router
+from routes.chat.timeline_attach import log_lineage
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +109,42 @@ async def _require_session_access(session_id: str, user: dict) -> dict:
     if access is None:
         raise HTTPException(status_code=404, detail="Chat session not found")
     return session
+
+
+@router.get("/sessions/{session_id}/children/{child_id}/entries")
+async def get_child_entries(
+    session_id: str, child_id: str, user: dict = Depends(get_current_user),
+):
+    """A subagent child's own run — the driver's replay of its log, read-only.
+
+    The ACL has two layers: `_require_session_access` proves the caller may
+    read the PARENT chat (owner + project member, 404 otherwise), and the
+    driver proves the child is cataloged in THAT parent's full log — a
+    guessed child id from another user's run fails the second layer (404
+    there as well, before any child log is opened). A note chat answers 404
+    BEFORE the relay: the access function lets any project member into a
+    note chat, and a note chat runs no agent, so nothing is cataloged in it.
+
+    # ARCH: the reply is the driver's, relayed RAW — the backend derives
+    # nothing from a child's frames (driver-client's relay rule). 404 = no
+    # such child under this chat; 410 = the child ran but its log is gone
+    # (dsh retention) — a distinct answer, never an empty run; 503 = the
+    # driver could not answer (no silent degradation: an unreadable run is
+    # an explicit error).
+    """
+    session = await _require_session_access(session_id, user)
+    if session.get("is_note") is True:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    try:
+        lineage, _ = log_lineage(session, session_id)
+        return await fetch_child_entries(lineage, child_id)
+    except DriverChildRefused as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+    except DriverTimelineUnavailable as exc:
+        logger.warning("child entries unavailable session=%s: %s", session_id, exc)
+        raise HTTPException(
+            status_code=503, detail="The agent timeline could not be read",
+        ) from exc
 
 
 async def _guard_create_access(body: SessionCreate, user: dict) -> None:

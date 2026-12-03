@@ -53,6 +53,7 @@ vi.mock('../../../../api/client', async (importOriginal) => {
 
 import { TurnNodes, type TurnNodeLike } from './turn-nodes';
 import { useDeletedRefIds } from '../../../../store/deleted-ref-ids';
+import { useChatStore } from '../../../../store/chat-store';
 
 const node = (kind: string, data: unknown, anchorSeq = 1): TurnNodeLike => ({
   key: `${kind}:${anchorSeq}`, kind, anchorSeq, data,
@@ -73,6 +74,8 @@ beforeEach(() => {
   // The page-wide deleted set is a real module store — reset it, or one test's
   // deletes hide the next test's images.
   useDeletedRefIds.setState({ ids: new Set() });
+  // The subagent catalog is the real chat store's too (the open-run test sets it).
+  useChatStore.setState({ subagentCatalog: [] });
 });
 
 afterEach(() => {
@@ -321,6 +324,57 @@ describe('TurnNodes — image delete (culling a batch)', () => {
     pressKey('Delete');
     pressKey('Delete');
     expect(apiMocks.delete).not.toHaveBeenCalled();
+  });
+});
+
+describe('TurnNodes — the subagent plate\'s open-run action', () => {
+  const subagentPlate = (name: string): TurnNodeLike => node('tool-call', {
+    root: {
+      kind: 'tool-result', seq: 19, callId: 'c1', call: { name: 'subagent', argsRaw: '{"prompt":"scout"}' },
+      content: [{ type: 'text', text: `started subagent ${name}` }], isError: false,
+      meta: { kind: 'activation', name },
+    },
+  });
+  const action = (html: HTMLElement) => [...html.querySelectorAll('button')].find(b => b.getAttribute('title') === 'childRunOpen');
+  const click = (el: Element) => act(() => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+
+  // TEST-WHY: pure-logic-edge — the action appears only when the result's meta name resolves in the session's catalog AND the host can open a run; a child run's own view (no callback) and an uncataloged plate (a missing fact, an external child) must stay actionless.
+  it('offers "open run" for a settled delegation whose meta name the catalog holds, and not without the catalog entry or the host action', () => {
+    useChatStore.setState({ subagentCatalog: [{ name: 'agent-1', childId: 'child-1', seq: 18 }] });
+    const onOpenRun = vi.fn();
+    const html = render(createElement(TurnNodes, {
+      nodes: [subagentPlate('agent-1'), subagentPlate('agent-unknown')], isStreaming: false, onOpenRun,
+    }));
+    // One plate per chip: only the cataloged one carries the action.
+    expect(html.querySelectorAll('button[title="childRunOpen"]').length).toBe(1);
+    click(action(html)!);
+    expect(onOpenRun).toHaveBeenCalledWith('child-1', 'agent-1');
+    // The plate itself is unchanged: its title stays (the receipt sits in the
+    // settled plate's collapsed body, which renders nothing until opened).
+    expect(html.textContent).toContain('subagent·prompt: scout');
+
+    // No host action (a child run's own view): the plate stays as it was.
+    const bare = render(createElement(TurnNodes, { nodes: [subagentPlate('agent-1')], isStreaming: false }));
+    expect(action(bare)).toBeUndefined();
+    expect(onOpenRun).toHaveBeenCalledTimes(1);
+
+    // Inside a CLOSED process group a delegation chip folds like any member,
+    // cataloged or not: the action is reached by opening the group.
+    const g = { members: 2, closed: true, summary: { counts: [{ kind: 'tools', count: 2 }], running: undefined, runningDetail: '' } } as unknown as TurnNodeLike['group'];
+    const search = (seq: number): TurnNodeLike => ({ ...node('tool-call', {
+      root: { kind: 'tool-result', callId: `s${seq}`, call: { name: 'search', argsRaw: '{}' }, content: [{ type: 'text', text: 'found' }], isError: false },
+    }, seq), groupKey: 'g', group: g });
+    const grouped = render(createElement(TurnNodes, {
+      nodes: [search(1), { ...subagentPlate('agent-1'), groupKey: 'g', group: g }, { ...subagentPlate('agent-unknown'), groupKey: 'g', group: g }],
+      isStreaming: false, onOpenRun,
+    }));
+    const toggles = [...grouped.querySelectorAll('button[aria-expanded]')];
+    // The group plate is collapsed (one toggle, false) and the run's action folded with it.
+    expect(toggles.map(b => b.getAttribute('aria-expanded'))).toContain('false');
+    expect(action(grouped)).toBeUndefined();
+    expect(grouped.textContent).not.toContain('started subagent agent-unknown');
+
+    useChatStore.setState({ subagentCatalog: [] });
   });
 });
 

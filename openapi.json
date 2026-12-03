@@ -10103,6 +10103,72 @@
         ]
       }
     },
+    "/api/chat/sessions/{session_id}/children/{child_id}/entries": {
+      "get": {
+        "description": "A subagent child's own run — the driver's replay of its log, read-only.\n\nThe ACL has two layers: `_require_session_access` proves the caller may\nread the PARENT chat (owner + project member, 404 otherwise), and the\ndriver proves the child is cataloged in THAT parent's full log — a\nguessed child id from another user's run fails the second layer (404\nthere as well, before any child log is opened). A note chat answers 404\nBEFORE the relay: the access function lets any project member into a\nnote chat, and a note chat runs no agent, so nothing is cataloged in it.",
+        "operationId": "get_child_entries_api_chat_sessions__session_id__children__child_id__entries_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "child_id",
+            "required": true,
+            "schema": {
+              "title": "Child Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "lore_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lore Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Child Entries",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/chat/sessions/{session_id}/completions": {
       "post": {
         "description": "Queue an LLM turn: validate, prepare the turn, hand the send to the\ndriver (dsh queues it behind a running turn). Answers JSON `{accepted,\nuser_msg_id, assistant_msg_id, dsh_session_id, message_id}` — `message_id`\nis the dsh inbox message; the rows and frames arrive at its claim, on the\nproject WS.",

@@ -12,6 +12,7 @@ import { navigateToDocKeepingChat } from '../../chat/navigate';
 import { emit } from '../../events';
 import { useTranslation } from '../../i18n';
 import { useArmedAction } from '../../hooks/useArmedAction';
+import { ChatBar } from './shared/ChatBar';
 
 export function ChatHeader() {
   const sessions = useChatStore(s => s.sessions);
@@ -200,7 +201,7 @@ export function ChatHeader() {
     // WHY: in chat mode the centre of a not-yet-created chat stays empty; the header appears with the session.
     if (chatMode) return null;
     return (
-      <div className={`flex items-center gap-2 px-3 py-1 border-b border-border ${chatMode ? 'bg-bg' : 'bg-surface'} min-h-[40px]`}>
+      <ChatBar gap={2}>
         <div className="flex-1 min-w-0">
           <span className="block text-sm font-medium text-text-muted truncate">{t('chatEmptyHint')}</span>
         </div>
@@ -213,12 +214,12 @@ export function ChatHeader() {
             {chatSortByProximity ? <Network size={14} /> : <Clock size={14} />}
           </IconButton>
         )}
-      </div>
+      </ChatBar>
     );
   }
 
   return (
-    <div className={`flex items-center gap-1 px-3 py-1 border-b border-border ${chatMode ? 'bg-bg' : 'bg-surface'} min-h-[40px]`}>
+    <ChatBar>
       {/* WHY a plus in chat mode: the list stays visible on the left, so the button starts a
           chat rather than going "back" to a list that replaces the conversation. */}
       <Button variant="primary" onClick={handleNewChat}>
@@ -355,6 +356,6 @@ export function ChatHeader() {
           onMoved={handleReparent}
         />
       )}
-    </div>
+    </ChatBar>
   );
 }

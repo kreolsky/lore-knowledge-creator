@@ -14,6 +14,7 @@ import { ChatHeader } from './chat/ChatHeader';
 import { MessageList } from './chat/MessageList';
 import { ChatInput } from './chat/ChatInput';
 import { ChatClarifyPopover } from './chat/ChatClarifyPopover';
+import { ChildRunView } from './chat/ChildRunView';
 import { ChatUnavailableNotice, useChatUnavailable } from './chat/ChatUnavailableNotice';
 import { useTranslation } from '../i18n';
 import { useChatStore, chatAttachSurface } from '../store/chat-store';
@@ -72,6 +73,10 @@ export function ChatPanel() {
   // effect skips its own reload (which would restore an old chat and overwrite the
   // null/ghost chat openChatWithReference just set).
   const activeSessionId = useChatStore(s => s.activeSessionId);
+  // The subagent child run view, opened from a settled `subagent` plate: an
+  // overlay OVER the panel (plan subagent-conversation-view). Keyed by the
+  // child so another child starts the view clean.
+  const childView = useChatStore(s => s.childView);
   useEffect(() => {
     if (!activeSessionId) {
       useChatStore.setState({ pendingInputFocus: true });
@@ -99,12 +104,22 @@ export function ChatPanel() {
       className="flex flex-col h-full relative"
       {...dragHandlers}
     >
-      <ChatHeader />
-      <ChatClarifyPopover />
-      <MessageList />
-      {/* No model for this user ⇒ nothing to send to: the whole composer (persona,
-          input, auto-send, mic) gives way to the notice. History stays readable. */}
-      {chatUnavailable ? <ChatUnavailableNotice /> : <ChatInput />}
+      {/* WHY the wrapper: while the child run view is open, the parent's
+          header, list and composer stay MOUNTED underneath it (back returns
+          to the list exactly where it was) and go inert — hidden from focus
+          and from assistive tech, so Tab never reaches the covered composer.
+          WHY isolate while covered: the composer's row resizer (.resizer-v, z 14)
+          outranks the view's z-10 and drew its line across the run; the wrapper's
+          own stacking context keeps everything inside it under the view. */}
+      <div className={`flex flex-col flex-1 min-h-0${childView !== null ? ' isolate' : ''}`} inert={childView !== null}>
+        <ChatHeader />
+        <ChatClarifyPopover />
+        <MessageList />
+        {/* No model for this user ⇒ nothing to send to: the whole composer (persona,
+            input, auto-send, mic) gives way to the notice. History stays readable. */}
+        {chatUnavailable ? <ChatUnavailableNotice /> : <ChatInput />}
+      </div>
+      {childView && <ChildRunView key={childView.childId} />}
       {isDragging && (
         <div className="absolute inset-0 z-10 flex items-center justify-center bg-bg/60 border-2 border-dashed border-accent pointer-events-none">
           <span className="text-text-muted text-sm">{t('dropImagesHere')}</span>

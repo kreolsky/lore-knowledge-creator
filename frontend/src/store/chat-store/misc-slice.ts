@@ -131,6 +131,9 @@ export function createMiscSlice(set: Set, get: Get): MiscSlice {
         turnRanges: {},
         turnStartSeq: null,
         todos: null,
+        subagentCatalog: [],
+        // The child run view too — the registry handler dropped its feed.
+        childView: null,
         pendingImages: [],
         pendingImageMeta: {},
         pendingFiles: [],

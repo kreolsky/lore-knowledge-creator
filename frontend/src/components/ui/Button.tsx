@@ -4,6 +4,7 @@
  */
 
 import { forwardRef } from 'react';
+import { accentFill } from './fills';
 
 interface ButtonProps {
   variant?: 'primary' | 'ghost' | 'ghost-note' | 'yellow' | 'yellow-strong' | 'dashed' | 'danger' | 'subtle' | 'highlight' | 'composer' | 'panel';
@@ -25,8 +26,7 @@ const base =
 
 const variants: Record<string, string> = {
   default: 'bg-transparent text-text-muted',
-  primary:
-    'bg-accent text-white hover:brightness-108',
+  primary: accentFill,
   ghost: 'bg-transparent text-text-muted hover:bg-surface3 hover:text-text',
   // see SYSTEM: note-chat — darker-yellow hover for controls inside a note thread.
   'ghost-note': 'bg-transparent text-text-muted hover:bg-[var(--warm-strong)] hover:text-text',

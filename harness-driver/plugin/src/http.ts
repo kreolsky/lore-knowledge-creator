@@ -12,7 +12,7 @@ import {
   resolveSessionAsks, resolveVerdict,
 } from './approvals.ts'
 import { clearSessionToolCtx } from './tools.ts'
-import { sessionEntries, sessionFork, type SessionMap } from './sessions.ts'
+import { childEntries, sessionEntries, sessionFork, type SessionMap } from './sessions.ts'
 import { followup, inboxDiscard, runningSessionsRoute, sessionStatusRoute, stop } from './turn.ts'
 import type { EventsChannel, SessionEventTap } from './ws-events.ts'
 import type { SessionStreamBaselines } from './stream-baselines.ts'
@@ -49,6 +49,8 @@ export async function handleRequest(
       await sessionFork(ctx, map, req, res)
     } else if (req.method === 'POST' && url.endsWith('/session-entries')) {
       await sessionEntries(ctx, map, baselines, req, res)
+    } else if (req.method === 'POST' && url.endsWith('/child-entries')) {
+      await childEntries(ctx, map, req, res)
     } else if (req.method === 'POST' && url.endsWith('/approvals/resolve')) {
       await approvalsResolve(req, res, map, baselines)
     } else if (req.method === 'POST' && url.endsWith('/approvals')) {

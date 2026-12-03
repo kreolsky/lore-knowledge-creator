@@ -16,6 +16,7 @@ import { createInboxSlice, resetInbox } from './chat-store/inbox-slice';
 import { createAgentSlice } from './chat-store/agent-slice';
 import { createMiscSlice } from './chat-store/misc-slice';
 import { createFilesSlice } from './chat-store/files-slice';
+import { createChildViewSlice } from './chat-store/child-view-slice';
 import { registerLogoutHandler } from './logout-handlers';
 import { publishTimelineReset } from './chat-store/conversation-feed';
 
@@ -43,6 +44,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
   turnRanges: {},
   turnStartSeq: null,
   todos: null,
+  // The subagent catalog fold ([] — the chat ran no child yet) and the child
+  // run view (null — the parent chat is shown); see ChatState.
+  subagentCatalog: [],
+  childView: null,
 
   models: [],
   visionModels: [],
@@ -97,6 +102,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   ...createAgentSlice(set, get),
   ...createMiscSlice(set, get),
   ...createFilesSlice(set, get),
+  ...createChildViewSlice(set, get),
 }));
 
 // One-shot cleanup: the pinned-selection feature was removed; clear any
@@ -142,6 +148,10 @@ useChatStore.subscribe((state, prevState) => {
   // seeds the new chat's own. Same ordering contract as the timeline: the
   // piggyback activates first, seeds second.
   resetInbox(patch => useChatStore.setState(patch));
+  // The child run view belongs to the chat it was opened from: leaving that
+  // chat closes it — its plates are no longer the ones on screen, and "back"
+  // must never land on a chat the reader did not leave.
+  if (state.childView) useChatStore.getState().closeChildView();
 });
 
 export const chatAttachSurface: AttachSurface = {

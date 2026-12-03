@@ -10,7 +10,7 @@ import { EventEmitter } from 'node:events'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { createSessionEventTap, type EventsChannel } from '../src/ws-events.ts'
+import { createSessionEventTap, childSessions, type EventsChannel } from '../src/ws-events.ts'
 import { createSessionStreamBaselines } from '../src/stream-baselines.ts'
 import { newTurnMapState } from '../src/map.ts'
 import { READ_TOOL_TIMEOUT_MS, registerLoreTools } from '../src/tools.ts'
@@ -29,7 +29,7 @@ process.env.LORE_DRIVER_SECRET ||= 't3st-s3cr3t'
 const {
   AGENT_KEY_REF, anthropicRoute, contextUsageFrame, ensureAgentKey,
   ensureModelEntry, ensureTitleConfig, ensureTitleEntry, ensureWebSearch,
-  forkModel, loreRoute, PROVIDER, ROUTE_BY_API, sessionEntries,
+  forkModel, loreRoute, PROVIDER, ROUTE_BY_API, childEntries, sessionEntries,
   sessionFork, turnConfigProblem,
 } = await import('../src/index.ts')
 const { sessionAgents } = await import('../src/session-agents.ts')
@@ -949,6 +949,160 @@ test('a LIVE session replays no terminals even for CLOSED turns', async () => {
     assert.ok(!reply.turns.some((t: any) =>
       t.frames.some((f: any) => f.type === 'turn_closed')))
   })
+})
+
+// ─── /child-entries: a subagent child's own log, behind a catalog check ──────
+// The child conversation view reads a child's run through the SAME replay
+// projection, in the child's own seq space. The ACL is two layers: the
+// backend proves the caller may read the PARENT chat; THIS handler proves
+// the child is cataloged in THAT parent's full log (a `subagent/catalog`
+// fact naming it) before any child log is opened.
+
+/** A driving session's log whose one turn dispatches `children` (the v3
+ * catalog shape dsh appends per local child creation, catalog.ts). */
+function parentLog(...children: Array<{ childId: string; mode?: string }>): any[] {
+  return [
+    ev(0, 'turn/start', { turn: 1 }),
+    userMsg(1, 'dispatch a helper'),
+    ...children.map((c, i) => ev(2 + i, 'subagent/catalog', {
+      version: 3, childId: c.childId, childCreatedAt: 1,
+      mode: c.mode ?? 'continuable', label: 'helper', name: `helper-${i}`,
+    })),
+    ev(2 + children.length, 'turn/end', { reason: { kind: 'completed' } }),
+  ]
+}
+
+/** A child's own log: one settled turn. */
+function childLog(): any[] {
+  return [
+    ev(0, 'turn/start', { turn: 1 }),
+    userMsg(1, 'the delegated task'),
+    assistantMsg(2, 'done', 'm1'),
+    ev(3, 'turn/end', { reason: { kind: 'completed' } }),
+  ]
+}
+
+/** A child's log whose turn is still OPEN (no turn/end). */
+function runningChildLog(): any[] {
+  return childLog().slice(0, 3)
+}
+
+/** A POST /child-entries request (same req shape the leaf tests use). */
+function childReq(body: unknown): any {
+  const req = leafReq(body)
+  req.url = '/child-entries'
+  return req
+}
+
+async function readChild(ctx: any, map: any, body: unknown): Promise<any> {
+  const res = leafRes()
+  await childEntries(ctx, map, childReq(body), res)
+  // The refusals 404/410 answer JSON; the gate replies (401/422) are plain text.
+  const text: string = res.body
+  return {
+    status: res.status, body: text,
+    json: text.startsWith('{') ? JSON.parse(text) : null,
+  }
+}
+
+test('/child-entries replays a cataloged child through the same projection, in its own seq space', async () => {
+  const { ctx, opened } = leafCtxBy({ 'dsh-a': parentLog({ childId: 'child-1' }), 'child-1': childLog() })
+  const { map } = fakeMap()
+
+  const reply = await readChild(ctx, map, { session_id: 'lore-1', child_id: 'child-1' })
+
+  assert.equal(reply.status, 200)
+  assert.deepEqual(opened, ['dsh-a', 'child-1'],
+    'the parent log is read for the catalog check, then the child log')
+  assert.equal(reply.json.turns.length, 1, 'the ReplayedSession shape: the child\'s turns')
+  assert.equal(reply.json.turns[0].end_seq, 3, 'end_seq is the CHILD log\'s seq, never the parent\'s')
+  assert.equal(reply.json.tail_seq, 3)
+  const kinds = reply.json.turns[0].frames.map((f: any) => f.kind ?? f.type)
+  assert.deepEqual(kinds, ['turn/start', 'user/message', 'assistant/message', 'turn/end', 'turn_closed'],
+    'the child\'s rows replay verbatim through mapEvent, the transport terminal last')
+})
+
+test('/child-entries refuses an uncataloged child with 404 and never opens its log', async () => {
+  // Another session's child is in the fixture (its log EXISTS) — the id
+  // alone proves nothing; only a catalog fact under THIS parent does.
+  const { ctx, opened } = leafCtxBy({
+    'dsh-a': parentLog({ childId: 'child-1', mode: 'external' }),
+    'dsh-b': parentLog({ childId: 'child-2' }),
+    'child-2': childLog(),
+  })
+  const { map } = fakeMap()
+
+  const guessed = await readChild(ctx, map, { session_id: 'lore-1', child_id: 'child-2' })
+  assert.equal(guessed.status, 404, 'a child cataloged under ANOTHER parent is not this parent\'s')
+  const external = await readChild(ctx, map, { session_id: 'lore-1', child_id: 'child-1' })
+  assert.equal(external.status, 404, 'an external execution has no local log to replay')
+  assert.match(external.body, /child not cataloged in session/)
+  const missing = await readChild(ctx, map, { session_id: 'lore-1', child_id: 'child-nope' })
+  assert.equal(missing.status, 404, 'a made-up id')
+  assert.deepEqual(opened, ['dsh-a', 'dsh-a', 'dsh-a'],
+    'every refusal stops at the PARENT log — no refused child log is ever read')
+})
+
+test('/child-entries answers 404 for a parent log that never existed, 422 for a missing id', async () => {
+  const { ctx } = leafCtxBy({ 'child-1': childLog() })
+  const { map } = fakeMap()
+  // map.get('lore-1') → dsh-a, which the fixture does not serve (`not found`).
+  const noParent = await readChild(ctx, map, { session_id: 'lore-1', child_id: 'child-1' })
+  assert.equal(noParent.status, 404, 'no parent log ⇒ no catalog fact can name the child')
+  const malformed = await readChild(ctx, map, { session_id: 'lore-1' })
+  assert.equal(malformed.status, 422)
+})
+
+test('/child-entries answers 410 for a cataloged child whose log is gone; other read failures throw', async () => {
+  const { ctx } = leafCtxBy({ 'dsh-a': parentLog({ childId: 'child-gone' }) })
+  const { map } = fakeMap()
+
+  const gone = await readChild(ctx, map, { session_id: 'lore-1', child_id: 'child-gone' })
+  assert.equal(gone.status, 410, 'cataloged + not found is retention — never an empty run')
+  assert.match(gone.body, /child session log is gone/)
+
+  // A read failure that is not `not found` is the router's 5xx, as in
+  // /session-entries: it must surface, never degrade to 404/410/empty.
+  const broken: any = {
+    agents: { create: async () => { throw new Error('unreachable') } },
+    sessions: { flush: async () => {} },
+    get: () => ({
+      open: async (id: string) => {
+        if (String(id) === 'child-1') throw new Error('EIO: disk read failed')
+        return { read: async () => ({ events: parentLog({ childId: 'child-1' }) }), close: async () => {} }
+      },
+    }),
+  }
+  await assert.rejects(
+    childEntries(broken, fakeMap().map,
+      childReq({ session_id: 'lore-1', child_id: 'child-1' }), leafRes()),
+    /EIO/)
+})
+
+test('/child-entries keeps a LIVE child\'s open turn open; a dead one closes with dsh\'s closers', async () => {
+  // Liveness is the child registry (childSessions), not sessionAgentLive: a
+  // child has no driver-owned agent. Live: the running turn replays OPEN —
+  // closers on it would render a halt card for a turn that is still working.
+  const { ctx } = leafCtxBy({ 'dsh-a': parentLog({ childId: 'child-1' }), 'child-1': runningChildLog() })
+  const { map } = fakeMap()
+
+  childSessions.set('child-1', { parent: 'dsh-a', allowed: [] })
+  try {
+    const live = await readChild(ctx, map, { session_id: 'lore-1', child_id: 'child-1' })
+    assert.equal(live.status, 200)
+    assert.equal(live.json.turns[0].end_seq, undefined, 'the running turn replays open')
+    assert.ok(!live.json.turns[0].frames.some((f: any) =>
+      f.type === 'lore/halt' || f.type === 'turn_closed'),
+      'no halt card and no terminal for a child that is still running')
+  } finally {
+    childSessions.delete('child-1')
+  }
+
+  const dead = await readChild(ctx, map, { session_id: 'lore-1', child_id: 'child-1' })
+  assert.equal(dead.json.turns[0].end_seq, 3, 'once the child is gone its open turn closes at the closer seq (last seq 2 → 3)')
+  const halt = dead.json.turns[0].frames.find((f: any) => f.type === 'lore/halt')
+  assert.equal(halt?.data.reason, 'interrupted')
+  assert.equal(dead.json.turns[0].frames.at(-1).type, 'turn_closed')
 })
 
 test('a compacted source seeds its prefix with the checkpoint row verbatim', async () => {

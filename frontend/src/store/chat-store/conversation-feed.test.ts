@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // theme.test.ts reads its derived-source mapping.
 import feedSource from './conversation-feed.ts?raw';
 import {
-  isFeedFrame, feedFrame, beginTurn, endTurn, replaceWindowFromRows,
+  catalogChildFor, createFeed, isFeedFrame, feedFrame, beginTurn, endTurn, replaceWindowFromRows,
   rewindToLineage, clearFeed, __flushFeedPublishForTest, type FeedPublication,
 } from './conversation-feed';
 
@@ -30,9 +30,13 @@ function drain(): FeedPublication[] {
 
 // A publication patch carries each field independently; the tests read through
 // the defaults so `pub.conversation` is always an array.
-const last = (pubs: FeedPublication[]): Required<FeedPublication> => ({
-  conversation: [], turnRanges: {}, turnStartSeq: null, todos: null, ...pubs[pubs.length - 1],
-});
+const last = (pubs: FeedPublication[]): Required<FeedPublication> => {
+  const tail = pubs[pubs.length - 1];
+  return {
+    conversation: [], turnRanges: {}, turnStartSeq: null, todos: null, ...tail,
+    subagentCatalog: tail?.subagentCatalog ?? [],
+  };
+};
 
 beforeEach(() => {
   clearFeed(vi.fn());
@@ -270,19 +274,109 @@ describe('the one-mint-site INVARIANT (the browser never mints a lore node)', ()
     expect(mint!.anchorSeq).toBe(6.6);
   });
 
-  it('conversation-feed.ts splices EXACTLY once — inside feedFrame (the INVARIANT mechanized)', () => {
+  it('conversation-feed.ts splices EXACTLY once — inside the factory\'s feedFrame (the INVARIANT mechanized)', () => {
     // The load-bearing rule, pinned on the source: every lore/* node the
     // browser shows was minted by the backend and arrives verbatim. A second
     // splice site in this file is a second mint site — the defect this
     // INVARIANT exists to prevent (the browser mint drifted from the
-    // backend's three times).
+    // backend's three times). The one feed is the factory; the module's
+    // exports are its parent instance and add none of their own.
     const source = feedSource;
     expect(source.split('.splice(').length - 1).toBe(1);
+    const factory = source.slice(source.indexOf('export function createFeed'), source.indexOf('const parentFeed'));
+    expect(factory.split('.splice(').length - 1).toBe(1);
     // And the one splice is inside feedFrame — the verbatim feed.
-    const fromFeedFrame = source.slice(source.indexOf('export function feedFrame'));
+    const fromFeedFrame = factory.slice(factory.indexOf('function feedFrame('));
     expect(fromFeedFrame.split('.splice(').length - 1).toBe(1);
   });
 });
+
+describe('createFeed — two feeds are two assemblers', () => {
+  // TEST-WHY: pure-logic-edge — a second feed (a child run's read-only view) overlaps the parent's seq space; its frames and the parent's resets must never reach the other assembler.
+  it('holds its own engine: the same seq feeds both, and each feed\'s clear reaches itself only', () => {
+    const kinds = (set: ReturnType<typeof vi.fn>): string[] | undefined => {
+      const calls = set.mock.calls as unknown[][];
+      return (calls[calls.length - 1][0] as FeedPublication).conversation?.map(n => n.kind);
+    };
+    const pset = vi.fn();
+    const cset = vi.fn();
+    const parentFrame = DSH('user/message', 1, { id: 'u1', content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } }, { surfaceOp: 'append' });
+    // The store's parent feed is the module's exports; the child is a second instance.
+    feedFrame(parentFrame, 's1', pset);
+    const child = createFeed();
+    child.replaceWindowFromRows([{ message_id: 'c1', frames: [
+      DSH('step/start', 1, { turn: 0, step: 0 }),
+      ASSISTANT(2, 'Child ran'),
+    ] }], 'child-1', cset);
+    __flushFeedPublishForTest(pset);
+    // Seq 1 went to BOTH: each publication holds only its own nodes.
+    expect(kinds(pset)).toEqual(['user']);
+    expect(kinds(cset)).toEqual(['turn-process', 'assistant-step']);
+
+    // The parent's clear (a ghost switch / chat reset) reaches the parent only.
+    clearFeed(vi.fn());
+    child.flushForTest(cset);
+    expect(kinds(cset)).toEqual(['turn-process', 'assistant-step']);
+    feedFrame(parentFrame, 's1', pset);
+    __flushFeedPublishForTest(pset);
+    expect(kinds(pset)).toEqual(['user']);
+
+    // ...and the child's clear reaches nothing but the child.
+    child.clear();
+    __flushFeedPublishForTest(pset);
+    expect(kinds(pset)).toEqual(['user']);
+  });
+});
+
+describe('the subagent catalog fold', () => {
+  // TEST-WHY: pure-logic-edge — the plate's open-run action resolves its child through this map alone; an inherited fact (a branch's pre-fork prefix, which dsh's own projection skips) must stay and an external child (no local log) must stay out, on the live path and on a reload alike.
+  it('folds subagent/catalog facts into seq-bound entries, published at once, external children left out, rebuilt by a reload and emptied with the window', () => {
+    const feed = (f: Record<string, unknown>) => feedFrame(f, 's1', vi.fn());
+    const CATALOG = (seq: number, childId: string, mode: string, name?: string) =>
+      DSH('subagent/catalog', seq, { version: 3, childId, childCreatedAt: 1, mode, label: 'scout', ...(name ? { name } : {}) });
+    // A `subagent/catalog` fact builds no node: the fold still publishes at once.
+    feed(CATALOG(3, 'child-1', 'continuable', 'agent-1'));
+    feed(CATALOG(4, 'child-ext', 'external'));
+    feed(CATALOG(5, 'child-2', 'continuable', 'agent-2'));
+    expect(last(drain()).subagentCatalog).toEqual([
+      { name: 'agent-1', childId: 'child-1', seq: 3 },
+      { name: 'agent-2', childId: 'child-2', seq: 5 },
+    ]);
+    // The reload path (the rows' replayed frames) rebuilds the same map — the
+    // pre-fork rows of a branch carry their facts in the branch's own log.
+    replaceWindowFromRows([
+      { message_id: 'm1', frames: [DSH('turn/start', 2, { turn: 0 }), CATALOG(3, 'child-1', 'continuable', 'agent-1')] },
+      // A v0 one-shot fact (catalog.ts) carries no name — nothing to resolve
+      // a plate's result by, so it stays out.
+      { message_id: 'm2', frames: [DSH('subagent/catalog', 9, { version: 0, childId: 'child-3', childCreatedAt: 1, mode: 'one-shot' })] },
+    ], 's1', vi.fn());
+    expect(last(drain()).subagentCatalog).toEqual([{ name: 'agent-1', childId: 'child-1', seq: 3 }]);
+    // The session switch empties it with the rest of the window.
+    expect(resetPublication().subagentCatalog).toEqual([]);
+  });
+
+  // TEST-WHY: pure-logic-edge — a branch reuses an inherited child's name (dsh reserves names against a projection that skips inherited facts; driven on gray: `agent-1` at seq 18 and seq 42 in one log), so a name alone would open the newer child from the older plate; each plate must resolve the fact between its call and its result.
+  it('resolves a reused name by the plate\'s result seq — each plate opens its own child', () => {
+    const catalog = [
+      { name: 'agent-1', childId: 'inherited', seq: 18 },
+      { name: 'agent-1', childId: 'branch-own', seq: 42 },
+    ];
+    expect(catalogChildFor(catalog, 'agent-1', 19)).toBe('inherited');
+    expect(catalogChildFor(catalog, 'agent-1', 43)).toBe('branch-own');
+    // A result before any fact, or an unknown name, resolves nothing.
+    expect(catalogChildFor(catalog, 'agent-1', 10)).toBeUndefined();
+    expect(catalogChildFor(catalog, 'agent-2', 43)).toBeUndefined();
+  });
+});
+
+/** The publication a session switch writes through the caller's set
+ * (clearFeed → publishTimelineReset, synchronous). */
+function resetPublication(): Required<FeedPublication> {
+  const pubs: FeedPublication[] = [];
+  const set = (p: FeedPublication) => pubs.push(p);
+  clearFeed(set);
+  return last(pubs);
+}
 
 describe('published node identity — what the renderer\'s slice reuse rests on', () => {
   it('re-publishes a GROWING assistant step as a NEW object while its key holds', () => {

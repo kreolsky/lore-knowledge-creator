@@ -11,7 +11,7 @@ from chat_sessions.note_events import broadcast_doc_id, fire_note_emit
 from chat_sessions.serialize import build_session_ref_map, serialize_session
 from db import create_record, fetch_one
 from jobs.tasks.chat_topics import mark_persona_memory
-from models import SessionCreate
+from models import SessionCreate, is_ref_row
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +139,19 @@ async def _ai_chat_fields(db, body: SessionCreate, user_id: str) -> dict:
     return data
 
 
+
+async def _host_document_id(document_id: str) -> str:
+    """The first non-reference document up the parent chain of document_id."""
+    seen: set[str] = set()
+    current = document_id
+    while current not in seen:
+        seen.add(current)
+        row = await fetch_one("documents", current)
+        if not row or not is_ref_row(row) or not row.get("parent_id"):
+            return current
+        current = row["parent_id"]
+    return current
+
 async def create_session_command(db, body: SessionCreate, user_id: str) -> dict:
     """Write the session row and return it serialized; the caller has gated access.
 
@@ -160,6 +173,12 @@ async def create_session_command(db, body: SessionCreate, user_id: str) -> dict:
     if body.is_note:
         data.update(_note_fields(body))
     else:
+        # INVARIANT: an AI chat started on an open reference belongs to the
+        # reference's host document; the reference stays its target_doc_id.
+        # Why: the operator wants chats grouped under the document, with the
+        # open reference only as what the agent sees and works on.
+        if data.get("document_id"):
+            data["document_id"] = await _host_document_id(data["document_id"])
         data.update(await _ai_chat_fields(db, body, user_id))
         # ARCH: every AI chat is a THREAD — the
         # root row's own id is the thread id, and active_branch_id (the

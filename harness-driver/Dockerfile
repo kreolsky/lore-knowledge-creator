@@ -64,7 +64,7 @@ RUN node --max-old-space-size=8192 node_modules/typescript/bin/tsc -p lore-drive
 # real streamable-http MCP fixture (claim-time mount, first-request tools,
 # per-agent isolation, the ask/scrub listeners, the stalled-server bound,
 # the redirect Authorization drop).
-RUN node --import tsx/esm --test lore-driver/test/map.test.ts lore-driver/test/entries.test.ts lore-driver/test/driver.test.ts lore-driver/test/ws-events.test.ts lore-driver/test/approvals.test.ts lore-driver/test/skills.test.ts lore-driver/test/images.test.ts lore-driver/test/image-result.test.ts lore-driver/test/caps.test.ts lore-driver/test/web-search.test.ts lore-driver/test/boot-env.test.ts lore-driver/test/time-stamps.test.ts lore-driver/test/preload.test.ts lore-driver/test/session-agents.test.ts lore-driver/test/mcp-servers.test.ts
+RUN node --import tsx/esm --test lore-driver/test/map.test.ts lore-driver/test/entries.test.ts lore-driver/test/driver.test.ts lore-driver/test/ws-events.test.ts lore-driver/test/approvals.test.ts lore-driver/test/skills.test.ts lore-driver/test/images.test.ts lore-driver/test/image-result.test.ts lore-driver/test/caps.test.ts lore-driver/test/web-search.test.ts lore-driver/test/boot-env.test.ts lore-driver/test/time-stamps.test.ts lore-driver/test/preload.test.ts lore-driver/test/session-agents.test.ts lore-driver/test/mcp-servers.test.ts lore-driver/test/tool-trace.test.ts
 
 # The test feeds a real session log.
 RUN node --import tsx/esm --test lore-conversation/test/conversation.test.ts lore-conversation/test/lore-nodes.test.ts

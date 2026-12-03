@@ -1,7 +1,7 @@
 /** ChatState interface and Set/Get aliases for slice creators. */
 import type { PressedImageMeta } from '../../chat/attach-image';
 import type { ChatUIMode, ChatSession, ChatMessage, ChatFile, Reference, ReasoningCapability } from '../../types';
-import type { ConversationVM, TodoItem, TurnRange } from './conversation-feed';
+import type { ConversationVM, SubagentCatalogEntry, TodoItem, TurnRange } from './conversation-feed';
 import type { QueuedMessage } from '../../chat/inbox-queue';
 
 /** A composer file chip: a dropped file on its way into the sandbox
@@ -38,6 +38,36 @@ export interface ForkEntry {
   after_origin: string | null;
   options: ForkOption[];
 }
+
+/** The read-only view of a subagent child's own run (plan
+ * subagent-conversation-view): the SECOND feed's publication over the child's
+ * replayed log, plus the view's own load state. The child's seq space
+ * overlaps its parent's, so nothing of it ever enters the parent's
+ * `conversation` — the view renders this slot alone. */
+export interface ChildViewState {
+  childId: string;
+  /** The catalog name the plate showed (the view's title). */
+  name: string;
+  status: ChildViewStatus;
+  /** The child's last replayed turn is still open in its log: the view shows
+   * what the log held at load time and reloads when the child's settle notice
+   * reaches the parent (ChildRunView). */
+  running: boolean;
+  conversation: ConversationVM[];
+  /** `[seq, time]` of every replayed frame that carries a `time` (dsh's
+   * epoch ms per log event), ascending by seq — a task row's date. */
+  frameTimes: Array<[number, number]>;
+  /** The child's own standing task list (its `todo/write` fold). */
+  todos: TodoItem[] | null;
+  /** The failed load's reason (status `error`), shown under the sentence. */
+  error: string | null;
+}
+
+/** `loading` — the run is being read; `ready` — the run is on screen;
+ * `unavailable` — the child ran but its log is gone (dsh retention), a
+ * distinct answer from an empty run and from a failed load; `error` — the
+ * read failed (driver down, network), retryable. */
+export type ChildViewStatus = 'loading' | 'ready' | 'unavailable' | 'error';
 
 /**
  * The single streaming state machine object.
@@ -161,6 +191,16 @@ export interface ChatState {
   // The driving session's standing task list — dsh's `todos` projection
   // restated in the feed (foldTodos); null when the agent wrote none this turn.
   todos: TodoItem[] | null;
+  // The session's subagent catalog facts in feed order (the feed's
+  // foldCatalog over the fed `subagent/catalog` facts, inherited ones
+  // included) — what a settled `subagent` plate resolves its "open run"
+  // action through (catalogChildFor). Rebuilt with the window; [] when the
+  // chat ran no child.
+  subagentCatalog: SubagentCatalogEntry[];
+  // The read-only view of a subagent child's own run (child-view-slice.ts):
+  // the second feed's publication + its load state. null = the parent chat
+  // is shown. In-memory only — a reload drops it (the plate reopens it).
+  childView: ChildViewState | null;
 
   // Models
   models: string[];
@@ -375,6 +415,13 @@ export interface ChatState {
   // stays in history (the switcher offers it at that fork point). Refused
   // while streaming; a no-op on the first message (immutable).
   rewindTo: (messageId: string) => Promise<void>;
+
+  // Actions — the child run view (child-view-slice.ts): open a cataloged
+  // child's own run read-only over the parent chat, close it ("back"), and
+  // reload it (the child's settle notice, a failed load's retry).
+  openChildView: (childId: string, name: string) => void;
+  closeChildView: () => void;
+  refreshChildView: () => Promise<void>;
 
   // Actions — queue. ✕ on a queued message of the active chat; the chip
   // leaves with the splice frame (inbox-slice.ts).

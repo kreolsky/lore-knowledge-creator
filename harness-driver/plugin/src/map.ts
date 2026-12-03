@@ -46,10 +46,13 @@
  *   lore-events.ts — imported, never copied, so a reload minted from the same
  *   anchor lands at the identical position (the placement INVARIANT there).
  *
- * # ARCH (child sessions): a child (subagent) session's events emit NOTHING.
- *   The child log is not replayed (entries.ts ARCH note), and a child seq
- *   would collide with the driving session's seq space in the
- *   assembler. Subagent replay stays a named gap.
+ * # ARCH (child sessions): a child (subagent) session's LIVE events emit
+ *   NOTHING — a child seq would collide with the driving session's seq space
+ *   in the assembler. A child's log is read on its own instead: POST
+ *   /child-entries (sessions.ts childEntries) replays it through the same
+ *   projectSessionEntries into a SEPARATE frame list, for a reader that
+ *   assembles it apart from the parent. mapEvent stays origin-blind — the
+ *   `origin.isChild` drop below is the live listener's, never the replay's.
  *
  * This module is PURE (no ctx, no http) so it is unit-testable without booting
  *   the harness (test/map.test.ts).
@@ -145,9 +148,10 @@ export function mapEvent(
   ev: DshEvent, state: TurnMapState, origin?: EventOrigin,
   askPerCall?: (callId: string) => boolean,
 ): Record<string, unknown>[] {
-  // A child session's events emit nothing (the module ARCH note): its chips
-  // were the translator's own vocabulary, and its seq space would collide
-  // with the driving session's inside the assembler.
+  // A child session's LIVE events emit nothing (the module ARCH note): a
+  // child seq would collide with the driving session's inside the
+  // assembler. The replay passes no origin — a child's own log replays
+  // through /child-entries into its own frame list.
   if (origin?.isChild) return []
   if (ev.type === 'turn/start') {
     const turn = ev.data?.turn

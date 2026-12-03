@@ -487,6 +487,7 @@ async function buildTurnPrep(ctx: Context, map: SessionMap, body: Record<string,
     preloads, memoryBlock: parseBlock(body.memory_block),
     recallBlock: parseBlock(body.recall_block),
     memoryPersona: parseMemoryPersona(body.memory_persona),
+    keepToolTrace: body.keep_tool_trace !== false,
     mcpServers,
     claim: {
       user_msg_id: String(body.user_msg_id ?? ''),

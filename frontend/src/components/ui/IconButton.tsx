@@ -6,6 +6,8 @@
  * pressed + color — the ON state takes that color's tint instead (green = privacy mode; OFF stays plain).
  */
 
+import { accentFill } from './fills';
+
 interface IconButtonProps {
   size?: 'sm' | 'md';
   danger?: boolean;
@@ -50,7 +52,7 @@ const colors: Record<string, string> = {
 
 const filledColors: Record<string, string> = {
   red: 'bg-red text-white hover:bg-red hover:text-white',
-  accent: 'bg-accent text-white hover:bg-accent hover:text-white',
+  accent: accentFill,
 };
 
 export function IconButton({ size = 'md', danger, filled, pressed, color, theme, className, children, ...rest }: IconButtonProps) {

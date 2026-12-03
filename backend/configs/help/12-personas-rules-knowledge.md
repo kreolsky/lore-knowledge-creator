@@ -28,6 +28,8 @@ A skill is, for a persona, in one of three states: **loaded from the first messa
 
 - `preload_defaults: false` — the default skills are not loaded from the first message. The agent still sees them and loads one itself when a request needs it: a persona that answers questions starts with reading only and picks up editing when you say "fix it". List in `skills` what it does start with. Without this key, or with any other value, they are loaded. A helper agent the agent starts for a subtask gets only the tools the agent has active at that moment: until a reading skill is loaded, the helper cannot open documents either — keep `main-read` in `skills` if the persona delegates research.
 
+- `keep_tool_trace: false` — once an answer is finished, the agent forgets that turn's tool results and keeps only a short list of which tools it called with what. Long chats stay cheaper, and the agent opens a document again instead of trusting an old copy. You still see every tool call in the chat. Suits a persona that answers questions; avoid it for one that edits documents across several messages. Without this key, or with any other value, the agent keeps everything.
+
 - `allow` — the only skills this persona may use, as a list: `[main-*, web-search]`. A skill outside the list is hidden. Without this key every skill is allowed.
 
 - `deny` — skills hidden from this persona, as a list: `[main-edit, tables]`. Hidden means the same as outside `allow`: not in the agent's list, not loadable, its tools refused. An [external MCP server](help:chat-agent) that connects when the agent needs it is such a skill too, named `mcp-<server name>`: denied, it stays unconnected. Two tools are not skills and stay whatever the lists say: loading a skill, and the plain `web_search`.

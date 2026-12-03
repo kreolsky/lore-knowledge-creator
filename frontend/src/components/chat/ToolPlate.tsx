@@ -68,6 +68,9 @@ export interface Props {
    *  collapsing the body does NOT hide it (e.g. the verdict buttons row).
    *  Transparent, like the header. */
   footer?: ReactNode;
+  /** An action at the END of the header row, outside the disclosure button —
+   *  visible while collapsed, without a row of its own (e.g. "open run"). */
+  headerAction?: ReactNode;
 }
 
 export function ToolPlate({
@@ -83,6 +86,7 @@ export function ToolPlate({
   children,
   bare = false,
   footer,
+  headerAction,
 }: Props) {
   const [expanded, setExpanded] = useState(defaultExpanded || expandWhen);
   // Once the user clicks, the auto-collapse/expand effect no longer fires.
@@ -162,6 +166,10 @@ export function ToolPlate({
             ? <ChevronDown size={13} className={`shrink-0 ${iconTone}`} />
             : <ChevronRight size={13} className={`shrink-0 ${iconTone}`} />}
         </button>
+        {/* WHY h-0: the action (a standard 30px IconButton) is centred on the
+            row without counting toward its height — the plate's line spacing
+            stays the same with or without it. */}
+        {headerAction && <span className="flex items-center shrink-0 h-0">{headerAction}</span>}
       </div>
       {expanded && (bare
         ? <div className={`pl-4 pb-1 ${groupRule}`}>{children}</div>

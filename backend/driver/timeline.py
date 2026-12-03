@@ -91,6 +91,64 @@ async def fetch_session_entries(
         raise DriverTimelineUnavailable(str(exc)) from exc
 
 
+class DriverChildRefused(RuntimeError):
+    """The driver refused to replay a child session — the line ANSWERED
+    (never a transport failure). `status` is the driver's own: 404 = no
+    `subagent/catalog` fact in THIS parent's log names the child (a guessed
+    id, another user's run, an external child with no local log); 410 =
+    cataloged, but the child's log is gone (dsh retention). The caller
+    passes each through as its own status: the two mean different things to
+    the reader — a run that is not theirs to open vs a run that was deleted.
+    """
+
+    def __init__(self, status: int, detail: str) -> None:
+        self.status = status
+        self.detail = detail
+        super().__init__(f"child-entries refused HTTP {status}: {detail}")
+
+
+async def fetch_child_entries(
+    session_id: str, child_id: str, line: DriverLine | None = None,
+) -> dict:
+    """POST /child-entries — the driver's replay of one subagent child's OWN
+    log (the ReplayedSession `{turns, tail_seq}`, the fetch_session_entries
+    shape), read for the parent chat's reader.
+
+    The driver owns the ownership proof: a reply exists only when the child
+    id is named by a `subagent/catalog` fact in THAT parent's full log
+    (plugin sessions.ts childEntries) — a guessed child id from another
+    user's run fails THERE, after the caller already proved it may read the
+    parent. A 404 or 410 raises DriverChildRefused carrying the driver's
+    status; every other failure — the line unconfigured or down, a secret
+    mismatch, a 5xx, a malformed reply — raises DriverTimelineUnavailable
+    (the fetch_session_entries wrap: an unreadable transcript is an explicit
+    error, never an empty one).
+    """
+    ln = line if line is not None else await resolve_driver_line()
+    if ln is None or not ln.secret:
+        raise DriverTimelineUnavailable("agent driver line not configured")
+    url = f"{ln.url}/child-entries"
+    headers = {"Content-Type": "application/json", "X-Driver-Secret": ln.secret}
+    try:
+        client = http_clients.get_http_client("driver", timeout=_SESSION_ENTRIES_TIMEOUT)
+        resp = await client.post(
+            url, json={"session_id": session_id, "child_id": child_id},
+            headers=headers, timeout=_SESSION_ENTRIES_TIMEOUT)
+        # The two honest refusals — named, never folded into "unreachable".
+        if resp.status_code in (404, 410):
+            raise DriverChildRefused(resp.status_code, _reply_detail(resp))
+        resp.raise_for_status()
+        reply = resp.json() or {}
+        return {
+            "turns": list(reply.get("turns") or []),
+            "tail_seq": reply.get("tail_seq"),
+        }
+    except (DriverTimelineUnavailable, DriverChildRefused):
+        raise
+    except Exception as exc:
+        raise DriverTimelineUnavailable(str(exc)) from exc
+
+
 async def post_stop(
     lore_session_id: str, line: DriverLine | None = None, *, return_queue: bool = False,
 ) -> dict:

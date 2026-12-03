@@ -63,7 +63,7 @@ class _RecordingDriverClient:
 
     async def post(self, url, json=None, headers=None, timeout=None):
         self.calls.append({"url": url, "timeout": timeout})
-        if url.endswith("/session-entries"):
+        if url.endswith("/session-entries") or url.endswith("/child-entries"):
             return _Resp({"turns": [], "tail_seq": None})
         if url.endswith("/stop"):
             return _Resp({"stopped": False})
@@ -80,9 +80,11 @@ class _RecordingDriverClient:
 async def test_driver_call_sites_pass_their_exact_timeout_per_request(
     monkeypatch,
 ):
-    """One shared "driver" client, four different budgets — every call must
-    carry its own timeout= (plan Decisions: the per-request timeout is what
-    keeps /session-entries 30/10 from riding /stop's 10/5 or the reverse)."""
+    """One shared "driver" client, four different budgets across five sites —
+    every call must carry its own timeout= (plan Decisions: the per-request
+    timeout is what keeps /session-entries 30/10 from riding /stop's 10/5 or
+    the reverse; /child-entries reads a log like /session-entries and shares
+    its budget)."""
     import driver.client
     import driver.timeline
     import http_clients
@@ -100,10 +102,12 @@ async def test_driver_call_sites_pass_their_exact_timeout_per_request(
     await driver.timeline.post_followup({"session_id": "s1"})
     await driver.timeline.post_stop("s1")
     await driver.timeline.fetch_session_entries("s1")
+    await driver.timeline.fetch_child_entries("s1", "c1")
     await driver.client.agent_capability("m1")
 
     by_url = {c["url"]: c["timeout"] for c in fake.calls}
     assert by_url["http://drv/followup"] == httpx.Timeout(15.0, connect=5.0)
     assert by_url["http://drv/stop"] == httpx.Timeout(10.0, connect=5.0)
     assert by_url["http://drv/session-entries"] == httpx.Timeout(30.0, connect=10.0)
+    assert by_url["http://drv/child-entries"] == httpx.Timeout(30.0, connect=10.0)
     assert by_url["http://drv/capability"] == httpx.Timeout(10.0, connect=5.0)

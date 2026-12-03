@@ -64,6 +64,9 @@ class PersonaSettings:
     # False = AGENT_BASE_PERSONA_PROMPT is dropped; the persona's own text is
     # the agent's whole role.
     base_prompt: bool = True
+    # False = once a turn is over, its tool calls and results leave the model
+    # view (one receipt line per call stays); the chat still shows them all.
+    keep_tool_trace: bool = True
     # The catalog whitelist: skill names or prefix masks. Empty = everything.
     skill_allow: tuple[str, ...] = ()
     # Hidden skills: names or masks. A hidden skill is not in the catalog.
@@ -83,15 +86,15 @@ class PersonaSettings:
 def parse_persona(content: str) -> PersonaSettings:
     """Split a persona document's optional frontmatter off its text.
 
-    Keys read: `skills` (preloaded skill names or masks), `allow` (the catalog
-    whitelist), `deny` (hidden skills), `preload_defaults` (`false` = the default
-    `main-*` skills are not preloaded), `base_prompt` (`false` = the base persona
-    prompt is dropped), `chat_memory_budget` (positive int = memory ON),
-    `chat_memory_order` (`recent` | `document`, absent = `recent`) and
-    `chat_recall_budget` (positive int = auto-recall ON, only while memory is ON).
-    Other keys are ignored silently. Malformed YAML or a non-mapping block ⇒ the
-    WHOLE content is the body (the pre-frontmatter behaviour) plus a warning; an
-    invalid value of a read key ⇒ that setting is off plus a warning.
+    Keys read: `skills` (preloaded skill names or masks), `allow` (the catalog whitelist),
+    `deny` (hidden skills), `preload_defaults` (`false` = the default `main-*` skills are
+    not preloaded), `base_prompt` (`false` = the base persona prompt is dropped),
+    `keep_tool_trace` (`false` = finished turns' tool trace collapses to a receipt),
+    `chat_memory_budget` (positive int = memory ON), `chat_memory_order` (`recent` |
+    `document`, absent = `recent`) and `chat_recall_budget` (positive int = auto-recall ON,
+    only while memory is ON). Other keys are ignored silently. Malformed YAML or a non-
+    mapping block ⇒ the WHOLE content is the body (the pre-frontmatter behaviour) plus a
+    warning; an invalid value of a read key ⇒ that setting is off plus a warning.
     """
     raw = content or ""
     match = _PERSONA_FRONTMATTER_RE.match(raw)
@@ -121,12 +124,13 @@ def parse_persona(content: str) -> PersonaSettings:
     recall = _persona_recall_budget(data, warnings, memory_on=budget > 0)
     preload_defaults = _persona_flag(data, "preload_defaults", warnings, "the default skills are preloaded")
     base_prompt = _persona_flag(data, "base_prompt", warnings, "the base persona prompt is kept")
+    keep_tool_trace = _persona_flag(data, "keep_tool_trace", warnings, "the tool trace is kept")
     return PersonaSettings(
         body=raw[match.end():].strip(), skills=skills,
         chat_memory_budget=budget, chat_memory_order=order, warnings=tuple(warnings),
         memory_error=_complaint(warnings, "chat_memory_budget"),
         chat_recall_budget=recall, recall_error=_complaint(warnings, "chat_recall_budget"),
-        preload_defaults=preload_defaults, base_prompt=base_prompt,
+        preload_defaults=preload_defaults, base_prompt=base_prompt, keep_tool_trace=keep_tool_trace,
         skill_allow=skill_allow, skill_deny=skill_deny,
     )
 

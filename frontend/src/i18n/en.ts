@@ -479,6 +479,16 @@ export const en = {
   todoStatusPending: 'pending',
   todoStatusInProgress: 'in progress',
   todoStatusCompleted: 'done',
+  // The subagent child run view — a settled `subagent` plate's "open run"
+  // (plan subagent-conversation-view).
+  childRunOpen: 'Open run',
+  childRunBack: 'Back to chat',
+  childRunTitle: 'Run of subagent {name}',
+  childRunRunning: 'Still running — reloads when it finishes',
+  childRunUnavailable: 'This run is no longer available: its record was deleted',
+  childRunLoadFailed: 'The run could not be loaded',
+  childRunEmpty: 'The run left no record',
+  childRunParentAgent: 'Parent agent',
   processGroupAnd: '{first} and {second}',
   processGroupEtc: '{title}, etc.',
   deleteBranch: 'Delete branch',

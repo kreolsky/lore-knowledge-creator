@@ -13,7 +13,7 @@
  */
 
 import { Fragment, useState } from 'react';
-import { AlertTriangle, Brain, FileText, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Brain, FileText, ShieldAlert } from 'lucide-react';
 import { ToolPlate } from '../../ToolPlate';
 import { MarkdownContent } from '../../MarkdownContent';
 import { VerdictCard } from '../../VerdictCard';
@@ -23,8 +23,11 @@ import { ImageThumb, ImageLightbox, generatedImageUrl } from './image-lightbox';
 import { referenceThumbUrl } from '../../../../utils/reference-url';
 import { ViewChatImagePlate } from './view-chat-image';
 import { useTranslation } from '../../../../i18n';
+import { IconButton } from '../../../ui';
 import { apiClient } from '../../../../api/client';
 import { useAppStore } from '../../../../store/app-store';
+import { useChatStore } from '../../../../store/chat-store';
+import { catalogChildFor, type SubagentCatalogEntry } from '../../../../store/chat-store/conversation-feed';
 import { useUIStore } from '../../../../store/ui-store';
 import { useDeletedRefIds } from '../../../../store/deleted-ref-ids';
 import type { HaltReason } from '../../../../types';
@@ -62,10 +65,39 @@ function resultText(content: unknown): string {
   return parts.join('\n');
 }
 
+/** dsh's own delegation-name rule (its turn-process fold, the bundle's
+ * isSubagentDelegationTool): the shipped `subagent` tool and its configured
+ * `subagent_*` variants — the calls that create a child. */
+function isSubagentDelegation(name: string): boolean {
+  return name === 'subagent' || name.startsWith('subagent_');
+}
+
+/** The child a settled delegation call started: its result's presentation
+ * meta (`{kind: 'activation', name}` — tool-subagent's presentationMeta, the
+ * tool/result's `meta`) names the child, and the session's catalog facts
+ * resolve that name AT THE RESULT'S SEQ (catalogChildFor — a name can name two
+ * children in a branch). null when no fact names it (the fact missing, an
+ * external child with no local log) — the plate then renders without the
+ * action. */
+function catalogedChild(block: Record<string, unknown>, catalog: readonly SubagentCatalogEntry[]): { childId: string; name: string } | null {
+  const meta = block.meta as { name?: unknown } | null | undefined;
+  const name = typeof meta?.name === 'string' ? meta.name : '';
+  const seq = typeof block.seq === 'number' ? block.seq : Number.NaN;
+  const childId = name ? catalogChildFor(catalog, name, seq) : undefined;
+  return childId !== undefined ? { childId, name } : null;
+}
+
 /** The one tool chip: a running call renders as the running plate, a settled
- * one as the call's name + args gist with the result's text inside. */
-function ToolCallNode({ data, isStreaming, selfOpening }: { data: unknown; isStreaming: boolean; selfOpening: boolean }) {
+ * one as the call's name + args gist with the result's text inside. A settled
+ * delegation call whose child the catalog holds gets an "open run" action in
+ * the plate's footer (`onOpenRun`; absent — a child run's own view — the
+ * plate stays as it is). */
+function ToolCallNode({ data, isStreaming, selfOpening, onOpenRun }: {
+  data: unknown; isStreaming: boolean; selfOpening: boolean;
+  onOpenRun?: (childId: string, name: string) => void;
+}) {
   const { t } = useTranslation();
+  const catalog = useChatStore(s => s.subagentCatalog);
   const root = (typeof data === 'object' && data !== null ? data : {}) as Record<string, unknown>;
   const block = root.root as Record<string, unknown> | undefined;
   if (!block) return null;
@@ -73,6 +105,7 @@ function ToolCallNode({ data, isStreaming, selfOpening }: { data: unknown; isStr
   const name = settled
     ? String((block.call as Record<string, unknown> | null)?.name ?? block.callId ?? 'tool')
     : String(block.name ?? 'tool');
+  const child = settled && isSubagentDelegation(name) ? catalogedChild(block, catalog) : null;
   let gist = '';
   const argsRaw = settled
     ? String((block.call as Record<string, unknown> | null)?.argsRaw ?? '')
@@ -105,6 +138,15 @@ function ToolCallNode({ data, isStreaming, selfOpening }: { data: unknown; isStr
       defaultExpanded={selfOpening || (isStreaming && !settled)}
       autoCollapse={settled && !selfOpening}
       isStreaming={isStreaming && !settled}
+      headerAction={child && onOpenRun ? (
+        // WHY in the header row: visible under a collapsed chip, without a
+        // footer row of its own under every delegation plate.
+        // WHY filled accent at the default 30px: the chat bar's primary
+        // action ("New chat") look — both draw ui/fills accentFill.
+        <IconButton filled color="accent" title={t('childRunOpen')} aria-label={t('childRunOpen')} onClick={() => onOpenRun(child.childId, child.name)}>
+          <ArrowUpRight size={14} />
+        </IconButton>
+      ) : undefined}
     >
       {body
         ? <pre className="text-xs font-mono whitespace-pre-wrap break-words m-0">{body}</pre>
@@ -400,17 +442,18 @@ function FallbackNode({ node }: { node: TurnNodeLike }) {
   );
 }
 
-function TurnNode({ node, nodes, isStreaming, onContinue, only }: {
+function TurnNode({ node, nodes, isStreaming, onContinue, onOpenRun, only }: {
   node: TurnNodeLike;
   nodes: TurnNodeLike[];
   isStreaming: boolean;
   onContinue?: () => void;
+  onOpenRun?: (childId: string, name: string) => void;
   only?: 'reasoning' | 'text';
 }) {
   const { t } = useTranslation();
   switch (node.kind) {
     case 'assistant-step': return <AssistantStepNode data={node.data} isStreaming={isStreaming} only={only} />;
-    case 'tool-call': return <ToolCallNode data={node.data} isStreaming={isStreaming} selfOpening={opensItself(node)} />;
+    case 'tool-call': return <ToolCallNode data={node.data} isStreaming={isStreaming} selfOpening={opensItself(node)} onOpenRun={onOpenRun} />;
     case 'verdict-ask': return <VerdictAskNode data={node.data} />;
     case 'halt': return <HaltNode data={node.data} nodes={nodes} self={node} onContinue={onContinue} />;
     case 'image-gen': return <ImageGenNode data={node.data} selfOpening={opensItself(node)} />;
@@ -490,13 +533,14 @@ function opensItself(node: TurnNodeLike): boolean {
 }
 
 /** One dsh process group as one collapsible plate over its member chips. */
-function ProcessGroupNode({ info, members, nodes, isStreaming, onContinue, afterText }: {
+function ProcessGroupNode({ info, members, nodes, isStreaming, onContinue, onOpenRun, afterText }: {
   info: ProcessGroupInfo;
   afterText: boolean;
   members: TurnNodeLike[];
   nodes: TurnNodeLike[];
   isStreaming: boolean;
   onContinue?: () => void;
+  onOpenRun?: (childId: string, name: string) => void;
 }) {
   const { t } = useTranslation();
   // A failure inside a collapsed group must still show on its header — the
@@ -526,7 +570,7 @@ function ProcessGroupNode({ info, members, nodes, isStreaming, onContinue, after
       >
         {members.map(node => (
           <div key={node.key} className="my-0.5">
-            <TurnNode node={node} nodes={nodes} isStreaming={isStreaming} onContinue={onContinue} only="reasoning" />
+            <TurnNode node={node} nodes={nodes} isStreaming={isStreaming} onContinue={onContinue} onOpenRun={onOpenRun} only="reasoning" />
           </div>
         ))}
       </ToolPlate>
@@ -549,10 +593,13 @@ function staysOutOfGroup(node: TurnNodeLike): boolean {
  * (read off each node, never recomputed) fold into one plate, drawn where the
  * group's first member stands; a member assistant step contributes its
  * reasoning to the plate and draws its reply at its own place, after it. */
-export function TurnNodes({ nodes, isStreaming, onContinue }: {
+export function TurnNodes({ nodes, isStreaming, onContinue, onOpenRun }: {
   nodes: TurnNodeLike[];
   isStreaming: boolean;
   onContinue?: () => void;
+  /** Opens a settled `subagent` plate's child run (the parent chat passes it;
+   * absent in a child run's own view — a grandchild is not openable). */
+  onOpenRun?: (childId: string, name: string) => void;
 }) {
   // INVARIANT: a pending verdict ask, a halt card and an error-cut reply never
   // fold into a group — they render at their own place, the group folds around them.
@@ -586,7 +633,7 @@ export function TurnNodes({ nodes, isStreaming, onContinue }: {
         if (!group) {
           return (
             <div key={node.key} className="my-0.5">
-              <TurnNode node={node} nodes={nodes} isStreaming={isStreaming} onContinue={onContinue} />
+              <TurnNode node={node} nodes={nodes} isStreaming={isStreaming} onContinue={onContinue} onOpenRun={onOpenRun} />
             </div>
           );
         }
@@ -599,6 +646,7 @@ export function TurnNodes({ nodes, isStreaming, onContinue }: {
             nodes={nodes}
             isStreaming={isStreaming}
             onContinue={onContinue}
+            onOpenRun={onOpenRun}
           />
         );
         drawn.add(node.groupKey!);

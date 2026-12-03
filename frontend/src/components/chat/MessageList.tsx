@@ -10,12 +10,10 @@ import type { ChatMessage } from '../../types';
 import type { TurnNodeLike } from './MessageBubble/internal/turn-nodes';
 import { useAppStore } from '../../store/app-store';
 import { useUIStore, selectChatMode } from '../../store/ui-store';
-import { useTranslation, t as translate } from '../../i18n';
+import { useTranslation } from '../../i18n';
 import { PanelLoading, Button } from '../ui';
-import { apiClient } from '../../api/client';
 import { emit, on, off } from '../../events';
-import type { Document } from '../../types';
-import { copyWithToast } from './shared/copy';
+import { copyReply, createDocumentFromReply } from './shared/reply-actions';
 import { locateSnippet } from './locate-snippet';
 import { PromptRail, type PromptRailItem } from './PromptRail';
 import { anchorContentTop, userLanding, userRows } from './scroll-geometry';
@@ -157,8 +155,8 @@ export function MessageList() {
   // ARCH: store-agnostic MessageBubble receives all mutations via `actions`.
   // The bundle is memoized so the memo'd bubble props stay stable across
   // streaming-delta re-renders (zustand action refs are stable). handleCopy must
-  // NOT depend on the hook `t` (fresh per render) — it uses the standalone
-  // copyWithToast, else the whole list would re-render per streaming token.
+  // NOT depend on the hook `t` (fresh per render) — shared/reply-actions uses
+  // the standalone translate, else the whole list would re-render per streaming token.
   const showToast = useAppStore(s => s.showToast);
   const editMessage = useChatStore(s => s.editMessage);
   const forkAndResend = useChatStore(s => s.forkAndResend);
@@ -167,39 +165,8 @@ export function MessageList() {
   // opens it (the old line stays reachable through the switcher).
   const rewindTo = useChatStore(s => s.rewindTo);
 
-  const handleCopy = useCallback((text: string) => {
-    // A settled agent row whose `done` frame never carried text (or a
-    // tool-only turn) would copy an empty string — say so instead. The
-    // standalone translate (not the hook `t`) keeps the deps at [showToast]
-    // so the list does not re-render per streaming token.
-    if (!text.trim()) {
-      showToast(translate('replyTextNotReady'), 'warning');
-      return;
-    }
-    copyWithToast(text, showToast);
-  }, [showToast]);
-
-  const handleCreateDocument = useCallback((content: string) => {
-    if (!content.trim()) {
-      showToast(translate('replyTextNotReady'), 'warning');
-      return;
-    }
-    const { currentProject, currentDocument, setDocuments } = useAppStore.getState();
-    if (!currentProject || !currentDocument) return;
-    apiClient.post('/documents', {
-      project_id: currentProject.project_id,
-      parent_id: currentDocument.document_id,
-      content,
-    }).then((newDoc: Document) => {
-      const freshDocs = useAppStore.getState().documents;
-      if (!freshDocs.some(d => d.document_id === newDoc.document_id)) {
-        setDocuments([...freshDocs, newDoc]);
-      }
-      emit('navigate-to-document', { documentId: newDoc.document_id });
-    }).catch(() => {
-      showToast(t('failedToCreateDocument'), 'error');
-    });
-  }, [showToast]);
+  const handleCopy = useCallback((text: string) => copyReply(text, showToast), [showToast]);
+  const handleCreateDocument = useCallback((content: string) => createDocumentFromReply(content, showToast), [showToast]);
 
   // The halt card's "Continue" is a VISIBLE user message
   // through the existing sendMessage path — no new endpoint, per-turn budgets reset
@@ -210,6 +177,11 @@ export function MessageList() {
     void useChatStore.getState().sendMessage(t('chatHaltContinue'));
   }, [t]);
 
+  // A settled `subagent` plate's "open run": the child's own run opens
+  // read-only OVER this list (ChatPanel), which stays mounted underneath —
+  // "back" reveals it exactly where it was, scroll and open plates included.
+  const openChildView = useChatStore(s => s.openChildView);
+
   const actions = useMemo<MessageBubbleActions>(() => ({
     onCopy: handleCopy,
     onEdit: editMessage,
@@ -218,7 +190,8 @@ export function MessageList() {
     onCreateDocument: handleCreateDocument,
     onContinue: handleContinue,
     onRewind: messageId => { void rewindTo(messageId); },
-  }), [handleCopy, editMessage, forkAndResend, regenerate, handleCreateDocument, handleContinue, rewindTo]);
+    onOpenRun: openChildView,
+  }), [handleCopy, editMessage, forkAndResend, regenerate, handleCreateDocument, handleContinue, rewindTo, openChildView]);
 
   // ARCH: Streaming substitution lives here (not in the selector) because
   // useSyncExternalStore requires getSnapshot to return a stable reference.
