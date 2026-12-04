@@ -22,7 +22,8 @@ export type SelectionAction =
   | { kind: 'clear' }
   | { kind: 'undo' }
   | { kind: 'redo' }
-  | { kind: 'paste' }
+  | { kind: 'copy' }
+  | { kind: 'cut' }
   | { kind: 'exit' };
 
 export const sameCell = (a: CellAddr, b: CellAddr): boolean => a.rowId === b.rowId && a.colId === b.colId;
@@ -118,7 +119,8 @@ const KEY_ACTIONS: Record<string, SelectionAction> = {
   'Mod-z': { kind: 'undo' },
   'Mod-Shift-z': { kind: 'redo' },
   'Mod-y': { kind: 'redo' },
-  'Mod-v': { kind: 'paste' },
+  'Mod-c': { kind: 'copy' },
+  'Mod-x': { kind: 'cut' },
   Escape: { kind: 'exit' },
 };
 
@@ -136,5 +138,7 @@ export function selectionKeyAction(e: KeyboardEvent): SelectionAction | null {
   return KEY_ACTIONS[keyName(e)] ?? (isTyping(e) ? { kind: 'type' } : null);
 }
 
-/** Actions whose key the browser must still deliver to the cell they focus (no preventDefault). */
-export const NATIVE_KEY_ACTIONS: ReadonlySet<SelectionAction['kind']> = new Set(['type', 'paste']);
+/** Actions whose key keeps its browser default: typing lands in the cell the action
+ *  focuses; Mod-c/x raise the native clipboard events the wrap listens for (they prevent it
+ *  themselves when they write through the async Clipboard API). */
+export const NATIVE_KEY_ACTIONS: ReadonlySet<SelectionAction['kind']> = new Set(['type', 'copy', 'cut']);

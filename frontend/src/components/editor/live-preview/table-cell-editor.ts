@@ -103,8 +103,8 @@ function cellMeasureListener(outer: EditorView | null): Extension {
  * Why: Tab past the end is the universal "next row" gesture; elsewhere keystrokes stay
  * inside the cell.
  * WHY no arrow into a cell from the document: operator ruling, a cell is entered by click.
- * Esc leaves text editing for a selection of the cell (operator ruling, hybrid model: one
- * click edits, Esc / Shift+click / a drag across cells select).
+ * Esc leaves text editing for a selection of the cell (operator ruling, spreadsheet model:
+ * the first click selects; a second click, Enter or typing edits).
  */
 function cellNavKeymap(deps: CellEditorDeps): Extension {
   return Prec.highest(keymap.of([

@@ -1246,6 +1246,8 @@ DEFINE FIELD IF NOT EXISTS memory.chats ON chat_sessions TYPE option<array<objec
 DEFINE FIELD IF NOT EXISTS memory.chats[*].sid ON chat_sessions TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS memory.chats[*].date ON chat_sessions TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS memory.error ON chat_sessions TYPE option<string>;
+-- How many «In effect now» regime lines the block carried; > 0 marks it final like chats.
+DEFINE FIELD IF NOT EXISTS memory.regimes ON chat_sessions TYPE option<int>;
 
 -- ARCH: what earlier conversations this chat was reminded of on its own — the
 -- persona auto-recall (backend/chat_auto_recall.py):

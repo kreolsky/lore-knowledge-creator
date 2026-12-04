@@ -31,14 +31,16 @@ that works as a persona can never disagree with the props grammar.
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 
 import yaml
 
 from doc_properties import FRONTMATTER_RE
 
-_PERSONA_FRONTMATTER_RE = FRONTMATTER_RE
+#: How many left-open topics lead the memory block when a persona says nothing (`chat_threads`):
+#: none — «Left open» costs budget, so a persona turns it on explicitly.
+CHAT_THREADS_DEFAULT = 0
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,12 @@ class PersonaSettings:
     # The memory block's chat order: "recent" (newest first) or "document"
     # (chats under the current document's subtree first, then newest).
     chat_memory_order: str = "recent"
+    # How many of the newest left-open / put-off topics lead the memory block
+    # («Left open», chat_memory); 0 = none, the default. Meaningful only while memory is ON.
+    chat_threads: int = CHAT_THREADS_DEFAULT
+    # The regimes folder (`regimes_under`): a Lore link or bare id, kept raw —
+    # resolved to an id where the regimes are read (chat_memory.regimes_text).
+    regimes_under: str | None = None
     # 0 = auto-recall OFF; a positive int = ON with this token budget. It works
     # only while memory is ON: the recalled exchanges are found through the
     # memory block's own candidates (chat_auto_recall.py).
@@ -82,22 +90,26 @@ class PersonaSettings:
     # unreadable frontmatter that mentions only it. None = no such complaint.
     recall_error: str | None = None
 
+    def complaint(self, key: str) -> str | None:
+        """The parse complaint about `key`'s setting, for the chat to say (None = none)."""
+        return next((w for w in self.warnings if w.startswith(key)), None)
+
 
 def parse_persona(content: str) -> PersonaSettings:
     """Split a persona document's optional frontmatter off its text.
 
-    Keys read: `skills` (preloaded skill names or masks), `allow` (the catalog whitelist),
-    `deny` (hidden skills), `preload_defaults` (`false` = the default `main-*` skills are
-    not preloaded), `base_prompt` (`false` = the base persona prompt is dropped),
-    `keep_tool_trace` (`false` = finished turns' tool trace collapses to a receipt),
-    `chat_memory_budget` (positive int = memory ON), `chat_memory_order` (`recent` |
-    `document`, absent = `recent`) and `chat_recall_budget` (positive int = auto-recall ON,
-    only while memory is ON). Other keys are ignored silently. Malformed YAML or a non-
-    mapping block ⇒ the WHOLE content is the body (the pre-frontmatter behaviour) plus a
-    warning; an invalid value of a read key ⇒ that setting is off plus a warning.
+    Keys read: `skills` (preloaded skill names or masks), `allow` (the catalog whitelist), `deny` (hidden
+    skills), `preload_defaults` (`false` = the default `main-*` skills are not preloaded), `base_prompt`
+    (`false` = the base persona prompt is dropped), `keep_tool_trace` (`false` = finished turns' tool trace
+    collapses to a receipt), `chat_memory_budget` (positive int = memory ON), `chat_memory_order` (`recent`
+    | `document`, absent = `recent`), `chat_threads` (non-negative int = left-open topics leading the memory
+    block, absent = 0), `regimes_under` (link or id of the regimes folder) and `chat_recall_budget`
+    (positive int = auto-recall ON, only while memory is ON). Other keys are ignored silently. Malformed
+    YAML or a non-mapping block ⇒ the WHOLE content is the body (the pre-frontmatter behaviour) + a
+    warning; a bad read key ⇒ its fallback + a warning.
     """
     raw = content or ""
-    match = _PERSONA_FRONTMATTER_RE.match(raw)
+    match = FRONTMATTER_RE.match(raw)
     if not match:
         return PersonaSettings(body=raw.strip())
     # A broken block that mentions a budget is the owner's memory, not just
@@ -109,8 +121,7 @@ def parse_persona(content: str) -> PersonaSettings:
     except yaml.YAMLError as exc:
         return _unreadable(raw, f"malformed frontmatter YAML: {' '.join(str(exc).split())}",
                            asks_memory, asks_recall)
-    if data is None:
-        data = {}
+    data = {} if data is None else data
     if not isinstance(data, dict):
         return _unreadable(raw, "frontmatter is not a YAML mapping", asks_memory, asks_recall)
     warnings: list[str] = []
@@ -119,20 +130,19 @@ def parse_persona(content: str) -> PersonaSettings:
     skills = _persona_skills(data.get("skills"), warnings, "skills")
     skill_allow = _persona_skills(data.get("allow"), warnings, "allow")
     skill_deny = _persona_skills(data.get("deny"), warnings, "deny")
-    budget = _persona_memory_budget(data, warnings)
-    order = _persona_memory_order(data, warnings)
+    budget = _read(data, warnings, "chat_memory_budget")
+    order, threads = _read(data, warnings, "chat_memory_order"), _read(data, warnings, "chat_threads")
+    regimes_under = _persona_regimes_under(data, warnings, memory_on=budget > 0)
     recall = _persona_recall_budget(data, warnings, memory_on=budget > 0)
-    preload_defaults = _persona_flag(data, "preload_defaults", warnings, "the default skills are preloaded")
-    base_prompt = _persona_flag(data, "base_prompt", warnings, "the base persona prompt is kept")
-    keep_tool_trace = _persona_flag(data, "keep_tool_trace", warnings, "the tool trace is kept")
-    return PersonaSettings(
-        body=raw[match.end():].strip(), skills=skills,
-        chat_memory_budget=budget, chat_memory_order=order, warnings=tuple(warnings),
-        memory_error=_complaint(warnings, "chat_memory_budget"),
-        chat_recall_budget=recall, recall_error=_complaint(warnings, "chat_recall_budget"),
-        preload_defaults=preload_defaults, base_prompt=base_prompt, keep_tool_trace=keep_tool_trace,
-        skill_allow=skill_allow, skill_deny=skill_deny,
+    flags = {key: _read(data, warnings, key) for key in ("preload_defaults", "base_prompt", "keep_tool_trace")}
+    settings = PersonaSettings(
+        body=raw[match.end():].strip(), skills=skills, regimes_under=regimes_under,
+        chat_memory_budget=budget, chat_memory_order=order, chat_threads=threads,
+        warnings=tuple(warnings), chat_recall_budget=recall,
+        skill_allow=skill_allow, skill_deny=skill_deny, **flags,
     )
+    return replace(settings, memory_error=settings.complaint("chat_memory_budget"),
+                   recall_error=settings.complaint("chat_recall_budget"))
 
 
 def skill_entry_matches(name: str, entry: str) -> bool:
@@ -176,11 +186,6 @@ def _unreadable(raw: str, warning: str, asks_memory: bool, asks_recall: bool) ->
     )
 
 
-def _complaint(warnings: list[str], key: str) -> str | None:
-    """The parse complaint that turns `key`'s setting off, for the chat to say."""
-    return next((w for w in warnings if w.startswith(key)), None)
-
-
 def _persona_skills(value: object, warnings: list[str], key: str) -> tuple[str, ...]:
     """A skill-name-or-mask list (`skills`, `allow`, `deny`): non-empty strings,
     deduplicated in order; anything else warns."""
@@ -195,59 +200,66 @@ def _persona_skills(value: object, warnings: list[str], key: str) -> tuple[str, 
     return tuple(dict.fromkeys(names))
 
 
-def _persona_flag(data: dict, key: str, warnings: list[str], kept: str) -> bool:
-    """A key that only `false` turns off (`preload_defaults`, `base_prompt`):
-    absent ⇒ on silently; a bool ⇒ itself; anything else ⇒ on plus a warning
-    saying so (`kept` names what stays on)."""
+def _int_from(low: int) -> Callable[[object], bool]:
+    """An int of at least `low` — bool is an int subclass, and `true` is not a number."""
+    return lambda value: isinstance(value, int) and not isinstance(value, bool) and value >= low
+
+
+def _is_bool(value: object) -> bool:
+    return isinstance(value, bool)
+
+
+_MEMORY_ORDERS = ("recent", "document")
+
+#: Every scalar key: `key → (default, valid, complaint)`. The complaint is formatted
+#: with the bad value; it starts with the key (PersonaSettings.complaint finds it so).
+_KEYS: dict[str, tuple[object, Callable[[object], bool], str]] = {
+    "chat_memory_budget": (0, _int_from(1),
+                           "chat_memory_budget must be a positive integer, got {value!r} — chat memory off"),
+    "chat_recall_budget": (0, _int_from(1),
+                           "chat_recall_budget must be a positive integer, got {value!r} — auto-recall off"),
+    "chat_memory_order": ("recent", lambda value: value in _MEMORY_ORDERS,
+                          f"chat_memory_order must be one of {', '.join(_MEMORY_ORDERS)}, got {{value!r}} — recent"),
+    "chat_threads": (CHAT_THREADS_DEFAULT, _int_from(0),
+                     "chat_threads must be a non-negative integer, got {value!r} — no threads shown"),
+    "regimes_under": (None, lambda value: isinstance(value, str) and bool(value.strip()),
+                      "regimes_under must be a document link or id, got {value!r} — no regimes shown"),
+    # Keys that only `false` turns off: absent or invalid ⇒ on.
+    "preload_defaults": (True, _is_bool,
+                         "preload_defaults must be true or false, got {value!r} — the default skills are preloaded"),
+    "base_prompt": (True, _is_bool, "base_prompt must be true or false, got {value!r} — the base persona prompt is kept"),
+    "keep_tool_trace": (True, _is_bool, "keep_tool_trace must be true or false, got {value!r} — the tool trace is kept"),
+}
+
+
+def _read(data: dict, warnings: list[str], key: str):
+    """`key` by its `_KEYS` row: absent ⇒ the default silently; valid ⇒ itself;
+    else the default plus the key's complaint."""
+    default, valid, complaint = _KEYS[key]
     if key not in data:
-        return True
+        return default
     value = data[key]
-    if isinstance(value, bool):
+    if valid(value):
         return value
-    warnings.append(f"{key} must be true or false, got {value!r} — {kept}")
-    return True
-
-
-def _positive_int(value: object) -> bool:
-    """A positive int — bool is an int subclass, and `true` is not a budget."""
-    return isinstance(value, int) and not isinstance(value, bool) and value > 0
-
-
-def _persona_memory_budget(data: dict, warnings: list[str]) -> int:
-    """`chat_memory_budget`: absent ⇒ 0 silently; a positive int ⇒ itself; else 0 + warning."""
-    if "chat_memory_budget" not in data:
-        return 0
-    value = data["chat_memory_budget"]
-    if _positive_int(value):
-        return value
-    warnings.append(f"chat_memory_budget must be a positive integer, got {value!r} — chat memory off")
-    return 0
+    warnings.append(complaint.format(value=value))
+    return default
 
 
 def _persona_recall_budget(data: dict, warnings: list[str], *, memory_on: bool) -> int:
-    """`chat_recall_budget`: absent ⇒ 0 silently; a positive int ⇒ itself while
-    memory is on; else 0 + warning."""
-    if "chat_recall_budget" not in data:
-        return 0
-    value = data["chat_recall_budget"]
-    if not _positive_int(value):
-        warnings.append(f"chat_recall_budget must be a positive integer, got {value!r} — auto-recall off")
-        return 0
-    if not memory_on:
+    """`chat_recall_budget` by `_read`, and 0 + warning without memory."""
+    value = _read(data, warnings, "chat_recall_budget")
+    if value and not memory_on:
         warnings.append("chat_recall_budget needs chat_memory_budget — auto-recall off")
         return 0
     return value
 
 
-_MEMORY_ORDERS = ("recent", "document")
-
-
-def _persona_memory_order(data: dict, warnings: list[str]) -> str:
-    """`chat_memory_order`: absent ⇒ "recent" silently; a known value ⇒ itself; else "recent" + warning."""
-    if "chat_memory_order" not in data:
-        return "recent"
-    value = data["chat_memory_order"]
-    if value in _MEMORY_ORDERS:
-        return value
-    warnings.append(f"chat_memory_order must be one of {', '.join(_MEMORY_ORDERS)}, got {value!r} — recent")
-    return "recent"
+def _persona_regimes_under(data: dict, warnings: list[str], *, memory_on: bool) -> str | None:
+    """`regimes_under` by `_read`, kept raw but stripped, and None + warning without memory."""
+    value = _read(data, warnings, "regimes_under")
+    if value is None:
+        return None
+    if not memory_on:
+        warnings.append("regimes_under needs chat_memory_budget — no regimes shown")
+        return None
+    return value.strip()

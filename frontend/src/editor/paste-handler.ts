@@ -160,7 +160,7 @@ turndown.addRule('tableCellFlatten', {
  * WHY: the table model is a rectangular grid; a dropped `rowspan` shifted every later cell of
  * the rows below it under the wrong column — silent data corruption on paste.
  */
-function unfoldSpans(doc: Document, table: HTMLTableElement): number[][] {
+export function unfoldSpans(doc: Document, table: HTMLTableElement): number[][] {
   const pending: number[] = []; // per column: rows still covered by a rowspan from above
   const areas: number[][] = [];
   const rows = [...table.rows];
@@ -235,7 +235,7 @@ const TABLE_TOKEN = '\uE010';
 const TABLE_TOKEN_RE = new RegExp(`${TABLE_TOKEN}(\\d+)${TABLE_TOKEN}`, 'g');
 
 /** One cell's content as model text: Turndown, whitespace runs collapsed, line breaks kept. */
-function cellText(cell: HTMLTableCellElement): string {
+export function cellText(cell: HTMLTableCellElement): string {
   return turndown.turndown(cell.innerHTML)
     .split(/\n+/)
     .map((line) => line.replace(/\s+/g, ' ').trim())

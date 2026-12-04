@@ -36,9 +36,12 @@ from scope import gate_mutation_target
 from task_convention import (
     AGENT_NAME_RE,
     check_target_status,
+    dependency_closed_lists,
+    drop_nested_lists,
     execute_claim,
     execute_set_status,
-    resolve_task_schema,
+    governing_task_schema,
+    row_parent_id,
     select_next_task,
 )
 
@@ -98,21 +101,29 @@ async def tool_next_task(
     the resolved schema's `initial` so an agent authoring discovered work
     never hardcodes a status."""
     await _refuse_tasks_disabled(await get_db())
-    # WHY: `under` narrows the CANDIDATES only. The schema and the dependency
-    # targets resolve over everything the key sees — the schema usually sits
-    # at the project root, and a task in a story may depend on one outside
-    # it; claim_task resolves the schema over the same un-narrowed set.
     visible = await visible_header_docs(
         project_id=ctx["project_id"], user=ctx["user"],
         scope_root=ctx.get("scope_root"),
     )
-    schema = resolve_task_schema(visible)
     candidates = visible if not body.under else await visible_header_docs(
         project_id=ctx["project_id"], user=ctx["user"],
         scope_root=ctx.get("scope_root"), under=body.under,
     )
+    # WHY: `under` picks the LIST and narrows the candidates: the schema
+    # nearest to it up the tree governs, and the tasks of a list nested
+    # inside the governing one are not offered. Dependencies still resolve
+    # over everything the key sees — a task may depend on one of another
+    # list, closed by THAT list's schema (dependency_closed_lists). Without
+    # `under` the key's scope_root is the starting container: a key confined
+    # to a subtree gets that subtree's list, which is all it sees.
+    container = (body.under or "").strip() or ctx.get("scope_root") or None
+    schema = await governing_task_schema(visible, container)
+    candidates = await drop_nested_lists(
+        candidates, visible, schema["schema_id"], ctx["project_id"],
+    )
     return select_next_task(
         candidates, schema, now=datetime.now(timezone.utc), lookup=visible,
+        closed_by_id=await dependency_closed_lists(candidates, visible, schema),
         agent_name=(body.agent_name or "").strip() or None,
     )
 
@@ -169,7 +180,9 @@ async def tool_claim_task(
         project_id=ctx["project_id"], user=ctx["user"],
         scope_root=ctx.get("scope_root"),
     )
-    schema = resolve_task_schema(rows)
+    # WHY: the chain starts at the task's PARENT — a schema placed inside a
+    # task document governs that task's subtasks, never the task itself.
+    schema = await governing_task_schema(rows, row_parent_id(target))
     return await execute_claim(
         document_id=body.document_id, agent_name=agent_name,
         project_id=ctx["project_id"], schema=schema,
@@ -191,7 +204,7 @@ async def tool_set_task_status(
     rows = await visible_header_docs(
         project_id=pid, user=ctx["user"], scope_root=ctx.get("scope_root"),
     )
-    schema = resolve_task_schema(rows)
+    schema = await governing_task_schema(rows, row_parent_id(target))
     check_target_status(body.status, schema)
     # WHY: a close that may archive is also a move INTO the archive — the
     # move tool's rule: the destination parent decides the system cell too.

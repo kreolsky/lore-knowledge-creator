@@ -24,6 +24,7 @@ view_chat_image (one attached image) tools over the SAME predicate.
 """
 import base64
 import binascii
+import functools
 import json
 import re
 from datetime import UTC, datetime
@@ -36,7 +37,6 @@ from chat_sessions.conversation import conversation_session_ids
 from chat_sessions.recall import CHAT_RECALL_SKILL
 from chat_sessions.recall_search import (
     MESSAGE_FIELDS,
-    iso,
     live_rows,
     require_scope_document,
     root_documents,
@@ -46,7 +46,7 @@ from chat_sessions.recall_search import (
 from fastapi import Body, Depends, HTTPException
 
 from access import require_full_project_access
-from db import get_db
+from db import get_db, iso_str
 from models import (
     ToolExportChat,
     ToolListMyChats,
@@ -59,6 +59,9 @@ from routes.tool_api._image_view import VIEW_CHAT_IMAGE_MAX_BYTES, image_envelop
 from routes.tool_api.sandbox.files import write_workspace_file
 from routes.tool_api_telemetry import track_agent_tool
 from scope import subtree_doc_ids
+
+#: A timestamp as the tools return it: a str passes through, absent is "".
+iso = functools.partial(iso_str, default="", passthrough_str=True)
 
 CHAT_RECALL_WINDOW_CHARS = 8000
 CHAT_READ_PAGE_CHARS = 30000
@@ -237,11 +240,7 @@ async def _read_window(db, sessions: dict, message_id: str, offset: int) -> dict
 async def _tocs(db, chat_ids: list[str]) -> dict[str, dict]:
     """`{chat_id: {topics, labelled_ids}}` for the ids that have a chat_tocs row.
 
-    # INVARIANT(security): the candidate set is exactly visible_sessions' output;
-    # the queries below read only the session ids it returned.
-    # Why: visible_sessions is the one wall between members and around deleted,
-    # unindexed and hidden-subtree chats — a direct chat_tocs selection would
-    # bypass it, and a synopsis restates the chat's text.
+    # see INVARIANT in chat_memory.persona_chats
     # (read_my_chat's current-session arm passes owned_session_row's id instead.)
     """
     if not chat_ids:

@@ -163,8 +163,15 @@ function followLink({ entry, match }: { entry: LinkEntry; match: LinkMatch }): v
   else onBrokenLinkClick(entry, match.id);
 }
 
+/** Follow the registry link covering `pos`; false when there is none. */
+export function followLinkAt(state: EditorState, pos: number): boolean {
+  const hit = linkAt(state, pos);
+  if (hit) followLink(hit);
+  return hit !== null;
+}
+
 // Same platform test CM6 uses for its "add selection range" modifier.
-const IS_MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
+export const IS_MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
 
 const linkClickHandlers = EditorView.domEventHandlers({
   mousedown: (event, view) => {

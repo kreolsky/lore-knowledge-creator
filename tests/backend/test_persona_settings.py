@@ -3,7 +3,12 @@ the skill lists that decide what a persona preloads, sees and hides."""
 
 from types import SimpleNamespace
 
-from persona_settings import parse_persona, skill_entry_matches, skill_hidden_by_persona
+from persona_settings import (
+    PersonaSettings,
+    parse_persona,
+    skill_entry_matches,
+    skill_hidden_by_persona,
+)
 
 
 # TEST-WHY: pure-logic-edge — chat_recall_budget is off when absent, on only as a positive int beside a working chat_memory_budget, and off with one named complaint otherwise.
@@ -37,6 +42,20 @@ def test_recall_budget_needs_a_positive_int_and_memory():
     assert unreadable.recall_error is not None and unreadable.memory_error is None
     both = parse_persona("---\nchat_memory_budget: [1500\nchat_recall_budget: [2000\n---\nbody")
     assert both.memory_error is not None and both.recall_error is None
+
+
+# TEST-WHY: pure-logic-edge — chat_threads: absent ⇒ 0 (off) silently, a non-negative int ⇒ itself; a string, a bool or a negative ⇒ 0 plus ONE warning naming the key, and memory stays on.
+def test_chat_threads_is_a_non_negative_int_off_by_default():
+    assert parse_persona("Just text").chat_threads == 0
+    assert parse_persona("---\nchat_memory_budget: 1500\n---\nbody").chat_threads == 0
+    assert parse_persona("---\nchat_threads: 0\n---\nbody").chat_threads == 0
+    assert parse_persona("---\nchat_threads: 12\n---\nbody").chat_threads == 12
+    assert parse_persona("---\nchat_threads: 3\n---\nbody").warnings == ()
+    for bad, shown in (('"3"', "'3'"), ("true", "True"), ("-1", "-1"), ("2.5", "2.5")):
+        threads = parse_persona(f"---\nchat_memory_budget: 1500\nchat_threads: {bad}\n---\nbody")
+        assert threads.chat_threads == 0, bad
+        assert threads.chat_memory_budget == 1500, "a bad thread count leaves memory on"
+        assert threads.warnings == (f"chat_threads must be a non-negative integer, got {shown} — no threads shown",)
 
 
 # TEST-WHY: pure-logic-edge — a persona's skill lists decide three things from one visible set (what preloads, what is hidden, whether memory may build); the False-only flags and the mask matcher are edge-laden and need no DB.
@@ -97,12 +116,12 @@ async def test_skill_visibility_decides_the_preload_and_turns_memory_off():
 
     # The default preload has ONE owner: the mask is appended unless the
     # persona turned the defaults off, and never twice.
-    plan = SimpleNamespace(preload_defaults=True, preload_skills=["web-search"])
+    plan = SimpleNamespace(persona=PersonaSettings(body=""), preload_skills=["web-search"])
     _preload_default_skills(plan)
     assert plan.preload_skills == ["web-search", DEFAULT_SKILLS_MASK]
     _preload_default_skills(plan)
     assert plan.preload_skills == ["web-search", DEFAULT_SKILLS_MASK]
-    off = SimpleNamespace(preload_defaults=False, preload_skills=["main-read"])
+    off = SimpleNamespace(persona=PersonaSettings(body="", preload_defaults=False), preload_skills=["main-read"])
     _preload_default_skills(off)
     assert off.preload_skills == ["main-read"]
 
@@ -114,11 +133,9 @@ async def test_skill_visibility_decides_the_preload_and_turns_memory_off():
         return SimpleNamespace(session={"memory": stored, "system_prompt_id": "p1"},
                                user_msg_id="u1", session_id="s1", warnings=[])
 
-    def persona_plan(**over):
-        base = dict(memory_error=None, chat_memory_budget=16000, chat_recall_budget=0,
-                    recall_warning=None, memory_order_warning=None,
-                    skill_allow=[], skill_deny=["chat-recall"], preload_skills=[], memory_record=None)
-        return SimpleNamespace(**(base | over))
+    def persona_plan():
+        persona = PersonaSettings(body="", chat_memory_budget=16000, skill_deny=("chat-recall",))
+        return SimpleNamespace(persona=persona, preload_skills=[], memory_record=None)
 
     first = persona_plan()
     await _attach_chat_memory(turn(), first)
@@ -128,5 +145,20 @@ async def test_skill_visibility_decides_the_preload_and_turns_memory_off():
     kept = persona_plan()
     await _attach_chat_memory(turn(first.memory_record), kept)
     assert kept.memory_record is None, "the chat already holds this persona's reason — nothing rewritten"
-    lifted = persona_plan(skill_deny=[], skill_allow=["main-*", "chat-recall"])
-    assert not skill_hidden_by_persona("chat-recall", lifted.skill_allow, lifted.skill_deny)
+    assert not skill_hidden_by_persona("chat-recall", ("main-*", "chat-recall"), ())
+
+
+# TEST-WHY: pure-logic-edge — regimes_under: a string is kept raw while memory is on, absent is None silently, a number / empty / a list ⇒ None plus ONE warning naming the key, and a valid one without chat_memory_budget ⇒ None plus the needs-memory warning.
+def test_regimes_under_parse():
+    on = "chat_memory_budget: 1500\n"
+    assert parse_persona(f"---\n{on}regimes_under: abc123\n---\nb").regimes_under == "abc123"
+    link = parse_persona(f'---\n{on}regimes_under: "[Op](doc:abc)"\n---\nb')
+    assert link.regimes_under == "[Op](doc:abc)" and link.warnings == ()
+    assert parse_persona("---\nchat_threads: 1\n---\nb").regimes_under is None
+    off = parse_persona("---\nregimes_under: abc123\n---\nb")
+    assert off.regimes_under is None
+    assert off.warnings == ("regimes_under needs chat_memory_budget — no regimes shown",)
+    for bad in ("42", '""', "[a, b]"):
+        p = parse_persona(f"---\n{on}regimes_under: {bad}\n---\nb")
+        assert p.regimes_under is None
+        assert len(p.warnings) == 1 and p.warnings[0].startswith("regimes_under")

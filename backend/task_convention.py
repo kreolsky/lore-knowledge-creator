@@ -17,10 +17,13 @@ status transition, which archives a closed top-level task).
 # is the project's own task rules (log heading, definition of done), read
 # by the agent, never parsed here. Editing the
 # schema therefore needs no re-projection of every task — next_task /
-# claim_task re-validate it on every call. Zero visible schema docs → 409
-# {code: no_schema} naming the expected header; two or more → 409 listing
-# their ids (no silent pick); an anchor outside `statuses` → 409 naming the
-# field.
+# claim_task re-validate it on every call. A schema GOVERNS the subtree of
+# the document it sits in (at the project root: the whole project) and the
+# one nearest up the tree from the task's container is THE schema — one
+# project can hold several isolated lists, a sub-project with its own
+# statuses. None on that chain → 409 {code: no_schema} naming the expected
+# header; two at one level → 409 listing their ids (no silent pick); an
+# anchor outside `statuses` → 409 naming the field.
 
 # ARCH (claim is coordination, not access control): any read-write key can
 # still edit the header with edit_document — the claim only records WHO works
@@ -44,6 +47,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime, timedelta, timezone
+from typing import NoReturn
 
 from agent.doc_state import resolve_live_doc_state, route_document_edits
 from agent.tool_api_surface import create_agent_pre_edit_checkpoint
@@ -53,7 +57,7 @@ from documents.service import sibling_rows
 from fastapi import HTTPException
 from page_lock import locked_doc_ids
 
-from db import fetch_one, get_ancestor_ids, get_descendant_ids
+from db import extract_id, fetch_one, get_ancestor_ids, get_descendant_ids
 from db.records import SAFE_ID_RE
 from doc_properties import FRONTMATTER_RE, parse_header
 from mentions import extract_content_edges
@@ -90,7 +94,10 @@ _NO_SCHEMA_DETAIL = (
     "status a task parks on with a question for the person, `priority: "
     "[<value>...]` with the most urgent value FIRST — it is served first, "
     "`archive: <link to a document>` that closed top-level tasks move under), "
-    "with the project's task rules in the body."
+    "with the project's task rules in the body. A schema governs the subtree "
+    "of the document it sits in, and none does so for this document's parent "
+    "(or the project root) — next_task's `under` picks a sub-project that "
+    "has one."
 )
 
 
@@ -100,7 +107,7 @@ class HeaderLineError(ValueError):
     guess. A 409 at the handler, never a silent rewrite."""
 
 
-def _refuse(code: str, detail: str, **extra) -> None:
+def _refuse(code: str, detail: str, **extra) -> NoReturn:
     """The ONE refusal shape of the convention: 409 + {code, detail} — a
     project-state conflict (misconfigured schema, contested claim), not a
     malformed request."""
@@ -162,35 +169,61 @@ def _schema_ask_field(props: dict, resolved: dict) -> str | None:
     return value
 
 
-def _schema_row(rows: list[dict]) -> dict:
-    """The ONE visible task-schema document among the header-bearing `rows`
-    (visible_header_docs output — the same visibility decision every property
-    consumer uses), or the 409s no_schema / ambiguous_schema."""
-    candidates = [
-        r for r in rows
-        if isinstance(r.get("props"), dict)
-        and r["props"].get("type") == "schema"
-        and r["props"].get("schema_for") == "task"
-    ]
-    if not candidates:
-        _refuse("no_schema", _NO_SCHEMA_DETAIL)
-    if len(candidates) > 1:
-        ids = ", ".join(r.get("id") or "?" for r in candidates)
-        _refuse(
-            "ambiguous_schema",
-            f"{len(candidates)} visible documents claim to be the task "
-            f"schema ({ids}) — keep exactly one.",
-        )
-    return candidates[0]
+def _is_task_schema(row: dict) -> bool:
+    props = row.get("props")
+    return (
+        isinstance(props, dict)
+        and props.get("type") == "schema"
+        and props.get("schema_for") == "task"
+    )
 
 
-def resolve_task_schema(rows: list[dict]) -> dict:
-    """Find and validate the ONE task-schema document among the visible
-    header-bearing `rows`.
+def row_parent_id(row: dict) -> str | None:
+    """The row's parent as a plain id — a fetched row may carry a record
+    link, the chain carries plain ids; None at the project root."""
+    return extract_id(row.get("parent_id")) or None
+
+
+def _schema_row(rows: list[dict], chain: list[str | None]) -> dict:
+    """The task-schema document GOVERNING `chain` among the header-bearing
+    `rows` (visible_header_docs output — the same visibility decision every
+    property consumer uses), or the 409s no_schema / ambiguous_schema.
+
+    `chain` is the starting container's ids nearest-first, ending with None
+    (the project root): the first level that is the `parent_id` of exactly
+    one schema wins; two at one level are refused; none up to the root is
+    no_schema.
+    """
+    schemas = [r for r in rows if _is_task_schema(r)]
+    for level in chain:
+        here = [r for r in schemas if row_parent_id(r) == level]
+        if len(here) > 1:
+            ids = ", ".join(r.get("id") or "?" for r in here)
+            _refuse(
+                "ambiguous_schema",
+                f"{len(here)} visible documents claim to be the task "
+                f"schema ({ids}) — keep exactly one.",
+            )
+        if here:
+            return here[0]
+    _refuse("no_schema", _NO_SCHEMA_DETAIL)
+
+
+async def governing_task_schema(rows: list[dict], container: str | None) -> dict:
+    """resolve_task_schema over the chain of a starting `container`: the
+    container, its parents up the tree (get_ancestor_ids — a PK walk, depth
+    2–4), then None (the project root). A None container is the root itself."""
+    chain = await get_ancestor_ids(container) if container else []
+    return resolve_task_schema(rows, [*chain, None])
+
+
+def resolve_task_schema(rows: list[dict], chain: list[str | None]) -> dict:
+    """Find and validate the task-schema document GOVERNING `chain` (see
+    _schema_row) among the visible header-bearing `rows`.
 
     409 {no_schema | ambiguous_schema | invalid_schema}; returns the fields.
     """
-    row = _schema_row(rows)
+    row = _schema_row(rows, chain)
     props = row["props"]
     statuses = _string_list(props, "statuses")
     if statuses is None:
@@ -228,7 +261,7 @@ def _schema_archive_id(props: dict) -> str | None:
     raw = props.get("archive")
     if raw is None:
         return None
-    archive_id = _resolve_dep_id(raw)
+    archive_id = doc_ref_id(raw)
     if archive_id is None:
         _refuse("invalid_schema",
                 f"schema field `archive` ({raw!r}) is not a document link or id")
@@ -256,8 +289,8 @@ def _parse_iso(value) -> datetime | None:
     return dt
 
 
-def _resolve_dep_id(entry) -> str | None:
-    """One `depends` entry → a document id: a Lore link (`[t](doc:id)` /
+def doc_ref_id(entry) -> str | None:
+    """A document reference (a `depends` entry, a persona's `regimes_under`) → a document id: a Lore link (`[t](doc:id)` /
     `[t](id)`, read by the mentions tokenizer) or a bare SAFE_ID_RE id.
     None = unresolvable."""
     if not isinstance(entry, str):
@@ -273,25 +306,28 @@ def _resolve_dep_id(entry) -> str | None:
     return None
 
 
-def _dep_block_reason(props: dict, by_id: dict, closed: list) -> str | None:
+def _dep_block_reason(
+    props: dict, by_id: dict, closed: list, closed_by_id: dict[str, list],
+) -> str | None:
     """Why `depends` blocks this task, or None when every dependency is
-    closed. Unresolvable entries and invisible targets block with their own
-    reasons — a dependency the caller cannot see is not satisfied. The
-    caller has already refused a non-str/non-list shape (invalid, not
-    blocked)."""
+    closed — by the `closed` list of the dependency's OWN list
+    (`closed_by_id`, default `closed`). Unresolvable entries and invisible
+    targets block with their own reasons — a dependency the caller cannot
+    see is not satisfied. The caller has already refused a non-str/non-list
+    shape (invalid, not blocked)."""
     deps = props.get("depends")
     if deps is None:
         return None
     entries = [deps] if isinstance(deps, str) else deps
     for entry in entries:
-        dep_id = _resolve_dep_id(entry)
+        dep_id = doc_ref_id(entry)
         if dep_id is None:
             return f"dependency unresolvable: {entry!r}"
         dep = by_id.get(dep_id)
         if dep is None:
             return f"dependency not visible: {dep_id}"
         dep_status = (dep.get("props") or {}).get("status")
-        if dep_status not in closed:
+        if dep_status not in closed_by_id.get(dep_id, closed):
             return f"dependency not closed: {dep_id} (status {dep_status!r})"
     return None
 
@@ -362,7 +398,7 @@ def _malformed_field(props: dict, priorities: list | None) -> str | None:
 
 def _scan_rows(
     rows: list[dict], schema: dict, by_id: dict, now: datetime,
-    agent_name: str | None,
+    agent_name: str | None, closed_by_id: dict[str, list],
 ) -> tuple[dict[str, list[dict]], list[tuple[dict, bool]]]:
     """One pass over the visible rows → ({invalid, blocked, reserved,
     in_progress}, available)."""
@@ -391,7 +427,9 @@ def _scan_rows(
             if shape_error is not None:
                 invalid.append({"id": rid, "title": title, "reason": shape_error})
                 continue
-            reason = _dep_block_reason(row["props"], by_id, schema["closed"])
+            reason = _dep_block_reason(
+                row["props"], by_id, schema["closed"], closed_by_id,
+            )
             if reason is not None:
                 blocked.append({"id": rid, "title": title, "reason": reason})
             else:
@@ -399,9 +437,107 @@ def _scan_rows(
     return report, available
 
 
+def _schema_container(rows: list[dict], schema_id: str) -> str | None:
+    """Where the governing schema sits in the tree: its row's parent."""
+    return next(
+        (row_parent_id(r) for r in rows if r.get("id") == schema_id), None,
+    )
+
+
+def nested_list_containers(
+    rows: list[dict], schema_id: str, below: set[str] | None,
+) -> list[str]:
+    """Parent ids of the visible task schemas that are lists NESTED under the
+    governing schema `schema_id`: strictly below its own container. `below`
+    is that container's descendants — None when it is the project root, where
+    every non-root container is below. The pure half of drop_nested_lists."""
+    container = _schema_container(rows, schema_id)
+    out: list[str] = []
+    for row in rows:
+        if not _is_task_schema(row) or row.get("id") == schema_id:
+            continue
+        parent = row_parent_id(row)
+        if (
+            parent is not None and parent != container
+            and (below is None or parent in below)
+        ):
+            out.append(parent)
+    return out
+
+
+async def drop_nested_lists(
+    candidates: list[dict], rows: list[dict], schema_id: str,
+    project_id: str,
+) -> list[dict]:
+    """The next_task candidates minus every task of a NESTED list — the
+    subtree of each other visible schema strictly below the governing one's
+    container (nested_list_containers).
+
+    # WHY: one list is one subtree. An agent working the root list is never
+    # offered a sub-project's task, whose statuses belong to that sub-project's
+    # own schema. A schema ABOVE the governing level is no other list (it
+    # only governs wider); one between the starting container and the
+    # governing level cannot exist — it would have been nearest — so the
+    # starting subtree itself is never dropped.
+    """
+    container = _schema_container(rows, schema_id)
+    below = (
+        set(await get_descendant_ids(container, project_id))
+        if container else None
+    )
+    nested: set[str] = set()
+    for parent in nested_list_containers(rows, schema_id, below):
+        nested.update({parent, *await get_descendant_ids(parent, project_id)})
+    if not nested:
+        return candidates
+    return [r for r in candidates if r.get("id") not in nested]
+
+
+async def dependency_closed_lists(
+    candidates: list[dict], rows: list[dict], schema: dict,
+) -> dict[str, list]:
+    """The `closed` list of each visible dependency of a candidate task, by
+    the schema governing THAT dependency — the one nearest up the tree from
+    its parent (governing_task_schema, cached per parent).
+
+    # WHY: a task may depend on a task of another list, whose statuses
+    # belong to that list's schema — judged by the depending task's schema a
+    # dependency closed as `готово` would block a `done`-list task forever.
+    # A dependency whose own chain is refused (ambiguous / no / invalid
+    # schema) stays judged by the governing schema and so reports
+    # `dependency not closed` with its status — blocked, never silently met.
+    """
+    by_id = {r.get("id"): r for r in rows}
+    dep_ids: set[str] = set()
+    for row in candidates:
+        deps = (row.get("props") or {}).get("depends")
+        entries = [deps] if isinstance(deps, str) else deps
+        if not isinstance(entries, list):
+            continue
+        dep_ids.update(
+            d for d in map(doc_ref_id, entries) if d in by_id
+        )
+    by_parent: dict[str | None, list | None] = {}
+    out: dict[str, list] = {}
+    for dep_id in dep_ids:
+        parent = row_parent_id(by_id[dep_id])
+        if parent not in by_parent:
+            try:
+                by_parent[parent] = (
+                    await governing_task_schema(rows, parent)
+                )["closed"]
+            except HTTPException:
+                by_parent[parent] = None
+        closed = by_parent[parent]
+        if closed is not None and closed != schema["closed"]:
+            out[dep_id] = closed
+    return out
+
+
 def select_next_task(
     rows: list[dict], schema: dict, *, now: datetime,
     lookup: list[dict] | None = None, agent_name: str | None = None,
+    closed_by_id: dict[str, list] | None = None,
 ) -> dict:
     """The next_task answer over the candidate `rows`: the first AVAILABLE task
     (ready, or a claim whose lease has lapsed, with every dependency closed),
@@ -415,7 +551,9 @@ def select_next_task(
     `lookup` is every row visible to the key (default: `rows`) — dependencies
     resolve against it, not against the candidates: a task narrowed by
     `under` may depend on a task outside that subtree, and it is satisfied
-    when that task is closed.
+    when that task is closed. `closed_by_id` (dependency_closed_lists) names
+    the closed statuses of a dependency in ANOTHER list; absent = this
+    schema's.
 
     A ready task carrying an `assignee` other than `agent_name` is reserved:
     never offered, listed in `reserved`. An actively claimed task is listed
@@ -423,7 +561,9 @@ def select_next_task(
     schema's `ask` status is offered to nobody — it waits for the person.
     """
     by_id = {r.get("id"): r for r in (rows if lookup is None else lookup)}
-    report, available = _scan_rows(rows, schema, by_id, now, agent_name)
+    report, available = _scan_rows(
+        rows, schema, by_id, now, agent_name, closed_by_id or {},
+    )
     prio_order = {p: i for i, p in enumerate(schema["priority"] or [])}
     available.sort(
         key=lambda pair: prio_order.get(

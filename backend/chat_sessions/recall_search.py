@@ -36,12 +36,6 @@ class Window(NamedTuple):
     until: datetime | None = None
 
 
-def iso(value: object) -> str:
-    # Thin alias over the single home (db.iso_str) keeping this module's public
-    # name for chat_recall's imports — same shape: str passthrough, "" default.
-    return iso_str(value, default="", passthrough_str=True)
-
-
 async def _outer_flagged_roots(db, project_id: str, viewer_doc_id: str | None) -> set[str]:
     """Live flagged documents the viewer sits OUTSIDE of.
 
@@ -119,7 +113,7 @@ async def visible_sessions(
     viewer_doc_id: str | None = None,
     include_doc_unindexed: bool = False,
 ) -> dict[str, dict]:
-    """`{session id: {title, root, document_id}}` of the sessions an answer may
+    """`{session id: {title, root, created_at, document_id}}` of the sessions an answer may
     draw from; `doc_ids` keeps only sessions whose root's document is in it.
     `viewer_doc_id` is the calling conversation's root document: a chat whose
     root document sits inside a `chats_unindexed` subtree the viewer is OUTSIDE
@@ -347,7 +341,7 @@ def _hit(picked: dict, sessions: dict, parents: dict[str, dict], siblings: set[s
         "chat_id": message["chat_id"], "thread_id": session["root"],
         "chat_title": session["title"], "document_id": session["document_id"],
         "message_id": message["id"], "role": message["role"],
-        "created_at": iso(message.get("created_at")),
+        "created_at": iso_str(message.get("created_at"), default="", passthrough_str=True),
         "snippet": picked["content"][:CHAT_RECALL_SNIPPET_CHARS],
         "score": round(picked["score"], 3),
         "sibling": session["document_id"] in siblings,

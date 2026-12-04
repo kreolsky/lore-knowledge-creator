@@ -573,6 +573,7 @@ export const en = {
   // the generic one above reads as a document failure (chat-store/streaming.ts).
   chatRecallFailed: 'The persona could not recall your earlier conversations — this answer is given without them',
   chatRecallOffNotice: 'Auto-recall is off: {error}',
+  chatPersonaSettingNotice: 'Persona settings: {error}',
   chatStreamDegraded: 'Some stream content was lost',
   chatContextSummarized: 'Conversation context was summarized to free up space',
   chatCompactionArchiveFailed: 'The context was summarized, but the archived conversation could not be saved — the earlier transcript is not available',
@@ -865,6 +866,8 @@ export const en = {
   copied: 'Copied!',
   footnotes: 'Footnotes',
   copyFailed: 'Failed to copy',
+  tablePasteEmpty: 'Nothing to paste — the clipboard holds no text or table',
+  tablePasteFailed: 'Could not paste into the table',
   replyTextNotReady: "The reply text isn't ready yet",
   copyHeadingLink: 'Copy link to heading',
   headingNotFound: 'Heading not found — it may have been renamed or removed',
@@ -982,6 +985,8 @@ export const en = {
   tableDeleteTable: 'Delete table',
   tableDeleteRow: 'Delete row',
   tableDeleteColumn: 'Delete column',
+  tableDeleteRows: 'Delete rows ({count})',
+  tableDeleteColumns: 'Delete columns ({count})',
 
   // table of contents
   noDocumentSelected: 'No document selected',

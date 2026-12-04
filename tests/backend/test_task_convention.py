@@ -45,6 +45,17 @@ def _schema_rows():
     })]
 
 
+#: The container chain of a document at the project root: the root only.
+ROOT = [None]
+
+#: A second list's schema, with statuses the root schema does not know.
+HOME_PROPS = {
+    "type": "schema", "schema_for": "task",
+    "statuses": ["план", "делаю", "готово"],
+    "ready": "план", "claimed": "делаю", "closed": ["готово"],
+}
+
+
 # ─── Pure edges: selection, schema resolve, the header write ──────────────────
 
 
@@ -64,7 +75,7 @@ def test_convention_pure_edges():
         splice_header_keys,
     )
 
-    schema = resolve_task_schema(_schema_rows())
+    schema = resolve_task_schema(_schema_rows(), ROOT)
 
     # Selection: priority order first (urgent before normal, missing priority
     # last), then created_at (rows' own order — the sort is stable). The
@@ -178,16 +189,60 @@ def test_convention_pure_edges():
     assert out4["task"]["id"] == "t-stale" and out4["task"]["stale"] is True
 
     # Schema resolve: every refusal names the project state that is wrong,
-    # never a silent pick.
+    # never a silent pick. Two schemas at the SAME level (here: both at the
+    # root) are refused, naming both.
     with pytest.raises(HTTPException) as no_schema:
-        resolve_task_schema([])
+        resolve_task_schema([], ROOT)
     assert no_schema.value.status_code == 409
     assert no_schema.value.detail["code"] == "no_schema"
     assert "type: schema" in no_schema.value.detail["detail"]
+    assert "under" in no_schema.value.detail["detail"]
     with pytest.raises(HTTPException) as ambiguous:
-        resolve_task_schema(_schema_rows() + _schema_rows())
+        resolve_task_schema(_schema_rows() + _schema_rows(), ROOT)
     assert ambiguous.value.detail["code"] == "ambiguous_schema"
     assert "s1" in ambiguous.value.detail["detail"]
+
+    # Nearest ancestor: a schema governs the subtree of the document it sits
+    # in. The chain is the starting container's ids nearest-first, ending
+    # with None; the first level holding exactly one schema wins over the
+    # root's — a record-link parent sits at its plain id's level — and a
+    # schema beside the chain (a sibling sub-project) never governs it.
+    home = _row("s-home", "Дом schema", HOME_PROPS, parent="dom")
+    room = _row("s-room", "Кухня schema", HOME_PROPS,
+                parent="documents:kitchen")
+    garage = _row("s-garage", "Гараж schema", HOME_PROPS, parent="garage")
+    lists = _schema_rows() + [home, room, garage]
+    assert resolve_task_schema(lists, ["kitchen", "dom", None])["schema_id"] == "s-room"
+    assert resolve_task_schema(lists, ["dom", None])["schema_id"] == "s-home"
+    assert resolve_task_schema(lists, ROOT)["schema_id"] == "s1"
+    assert resolve_task_schema(lists, ["elsewhere", None])["schema_id"] == "s1"
+    # Two at one level are refused even though a level above holds one; a
+    # chain with none on it is no_schema.
+    twin = _row("s-twin", "Second Дом schema", HOME_PROPS, parent="dom")
+    with pytest.raises(HTTPException) as two:
+        resolve_task_schema(lists + [twin], ["x", "dom", None])
+    assert two.value.detail["code"] == "ambiguous_schema"
+    assert "s-home" in two.value.detail["detail"]
+    assert "s-twin" in two.value.detail["detail"]
+    with pytest.raises(HTTPException) as orphan:
+        resolve_task_schema([home, room], ["elsewhere", None])
+    assert orphan.value.detail["code"] == "no_schema"
+
+    # The candidate filter: under the ROOT schema every other list is
+    # nested — its container is dropped; under `Дом`'s the root schema above
+    # is no other list and a sibling of `Дом` is beside, not below: only the
+    # deeper one is; nothing lies between the starting container and the
+    # governing level (it would have been nearest), so the starting subtree
+    # is never dropped.
+    from task_convention import nested_list_containers
+
+    assert nested_list_containers(lists, "s1", None) == [
+        "dom", "kitchen", "garage",
+    ]
+    assert nested_list_containers(
+        lists, "s-home", {"kitchen", "x"},
+    ) == ["kitchen"]
+    assert nested_list_containers(_schema_rows(), "s1", None) == []
 
     def _broken(**override):
         props = {
@@ -213,28 +268,28 @@ def test_convention_pure_edges():
         ({"ask": "done"}, "ask"),
     ):
         with pytest.raises(HTTPException) as invalid:
-            resolve_task_schema(_broken(**override))
+            resolve_task_schema(_broken(**override), ROOT)
         assert invalid.value.detail["code"] == "invalid_schema", override
         assert field in invalid.value.detail["detail"], override
     # An `ask` equal to an explicit initial is refused the same way.
     four = {"statuses": ["todo", "doing", "review", "done"]}
     with pytest.raises(HTTPException) as bad_ask:
-        resolve_task_schema(_broken(initial="review", ask="review", **four))
+        resolve_task_schema(_broken(initial="review", ask="review", **four), ROOT)
     assert bad_ask.value.detail["code"] == "invalid_schema"
     assert "ask" in bad_ask.value.detail["detail"]
-    ok = resolve_task_schema(_schema_rows())
+    ok = resolve_task_schema(_schema_rows(), ROOT)
     assert ok["initial"] == "todo" and ok["schema_id"] == "s1"
     assert ok["closed"] == ["done"] and ok["priority"] == ["urgent", "normal"]
     assert ok["archive_id"] is None
     assert ok["ask"] is None
-    asked = resolve_task_schema(_broken(ask="review", **four))
+    asked = resolve_task_schema(_broken(ask="review", **four), ROOT)
     assert asked["ask"] == "review"
     assert select_next_task([], asked, now=NOW)["ask"] == "review"
     assert resolve_task_schema(
-        _broken(archive="[DONE](doc:arch1)"),
+        _broken(archive="[DONE](doc:arch1)"), ROOT,
     )["archive_id"] == "arch1"
     with pytest.raises(HTTPException) as bad_archive:
-        resolve_task_schema(_broken(archive="not a link!"))
+        resolve_task_schema(_broken(archive="not a link!"), ROOT)
     assert bad_archive.value.detail["code"] == "invalid_schema"
 
     # The header write: replace status, upsert the two lease keys (always
@@ -520,6 +575,70 @@ async def test_claim_task_outcomes_and_race(client, test_db, collab_project):
     resp = await _tool(client, "next_task", key, under=sub)
     assert resp.status_code == 200, resp.text
     assert resp.json()["task"]["id"] == sub_task
+
+    # A schema inside the subtree makes it a list of its own: `under` it now
+    # serves THAT schema — its task is offered, the root list's `todo` task
+    # is an unknown status there — and the claim and the close follow the
+    # task's own chain (its parent's schema). At the root the whole nested
+    # list is gone: nothing of it is offered or reported.
+    home_header = (
+        "---\ntype: schema\nschema_for: task\n"
+        "statuses: [план, делаю, готово]\nready: план\nclaimed: делаю\n"
+        "closed: [готово]\n---\n"
+    )
+    home = await _doc(client, admin_token, pid, "Дом schema", home_header,
+                      parent_id=sub)
+    home_task = await _doc(client, admin_token, pid, "Home task", (
+        "---\ntype: task\nstatus: план\n---\n"
+    ), parent_id=sub)
+    await _settle()
+    resp = await _tool(client, "next_task", key, under=sub)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["schema_id"] == home and body["task"]["id"] == home_task
+    assert [e["id"] for e in body["invalid"]] == [sub_task]
+    resp = await _tool(client, "next_task", key)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["task"] is None
+    resp = await _tool(client, "claim_task", key, document_id=home_task,
+                       agent_name="agent-a", apply="auto")
+    assert resp.status_code == 200, resp.text
+    props, _ = await _parse_row_header(home_task)
+    assert props["status"] == "делаю" and props["assignee"] == "agent-a"
+    resp = await _tool(client, "set_task_status", key, document_id=home_task,
+                       status="готово", agent_name="agent-a", apply="auto")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "готово"
+
+    # A dependency in ANOTHER list is closed by that list's schema: the root
+    # task waiting on the `готово` home task is offered, though `готово` is
+    # no status of the root schema.
+    waiting = await _doc(client, admin_token, pid, "Waits on home", (
+        f"---\ntype: task\nstatus: todo\ndepends: {home_task}\n---\n"
+    ))
+    await _settle()
+    resp = await _tool(client, "next_task", key)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["task"]["id"] == waiting
+
+    # A second schema at that level is refused by every tool that walks the
+    # chain, naming both, while the root list is untouched — and the root
+    # task's dependency, whose own list is now ambiguous, blocks again.
+    await _doc(client, admin_token, pid, "Second schema", home_header,
+               parent_id=sub)
+    await _settle()
+    for name, body in (
+        ("next_task", {"under": sub}),
+        ("claim_task", {"document_id": home_task, "agent_name": "agent-a",
+                        "apply": "auto"}),
+    ):
+        resp = await _tool(client, name, key, **body)
+        assert resp.status_code == 409, (name, resp.text)
+        assert resp.json()["detail"]["code"] == "ambiguous_schema", name
+    resp = await _tool(client, "next_task", key)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["task"] is None
+    assert waiting in [e["id"] for e in resp.json()["blocked"]]
 
     # Two claim_task calls racing on one fresh task must produce exactly one
     # claimed and one already_claimed — the cross-replica edit_lock around

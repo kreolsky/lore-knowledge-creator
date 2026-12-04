@@ -32,6 +32,7 @@ reload path.
 # with no persona at all.
 """
 import logging
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 import driver.timeline as timeline
@@ -40,7 +41,7 @@ import settings
 from agent_config_load import instance_skill_disabled
 from agent_skills import DEFAULT_SKILLS_MASK
 from chat_auto_recall import build_recall_block
-from chat_memory import build_memory_block
+from chat_memory import build_memory_block, regimes_text
 from chat_sessions.recall import CHAT_RECALL_SKILL
 from driver.client import (
     PERPLEXITY_SEARCH_PINS,
@@ -57,6 +58,7 @@ from persona_settings import skill_hidden_by_persona
 from db import get_db
 from routes.chat.completions_turn import prepare_agent_turn
 from routes.chat.fanout import ensure_fanout
+from task_convention import doc_ref_id
 
 if TYPE_CHECKING:  # no runtime import — completions imports THIS module lazily
     from routes.chat.completions import _AgentTurn
@@ -149,8 +151,8 @@ async def _turn_payload(turn: "_AgentTurn", plan, agent_key: str, driver_session
         time_stamps=plan.time_stamps,
         skills=plan.skill_docs,
         preload_skills=plan.preload_skills, memory_block=plan.memory_block,
-        skill_allow=plan.skill_allow, skill_deny=plan.skill_deny,
-        recall_block=plan.recall_block, keep_tool_trace=plan.keep_tool_trace,
+        skill_allow=list(plan.persona.skill_allow), skill_deny=list(plan.persona.skill_deny),
+        recall_block=plan.recall_block, keep_tool_trace=plan.persona.keep_tool_trace,
         memory_persona=turn.session.get("system_prompt_id") or "",
         reasoning_effort=turn.reasoning_effort,
         ai_api_url=ai["AI_API_URL"], ai_api_key=ai["AI_API_KEY"],
@@ -198,7 +200,12 @@ async def _stamp_origin_persona(session_id: str, persona_id: str | None) -> None
 def _memory_needs_build(stored: dict | None) -> bool:
     """True until the chat row records memory that carried chats.
 
-    WHY `chats == []` rebuilds too: an empty block injected nothing (the
+    WHY a record with `regimes > 0` counts as built: the plugin never replaces a
+    same-persona block, so a regimes-only block recorded as unbuilt would be
+    rebuilt (and its header docs rescanned) every turn while the model kept the
+    first one.
+    The twin of `_RECORD_REBUILDS["memory"]` (WHY there) — change both.
+    WHY `chats == []` rebuilds too (when no regime was carried): an empty block injected nothing (the
     plugin skips ''), so a persona switched to mid-chat, or labelling that
     finished since, still brings memory at a later turn. A persona switch
     rebuilds via `_persona_switched`. The plugin keeps at most one
@@ -206,7 +213,8 @@ def _memory_needs_build(stored: dict | None) -> bool:
     (INVARIANT in harness-driver/plugin/src/preload.ts), so a rebuild never
     doubles it.
     """
-    return not stored or stored.get("error") is not None or not stored.get("chats")
+    return (not stored or stored.get("error") is not None
+            or not (stored.get("chats") or stored.get("regimes")))
 
 
 def _persona_switched(stored: dict | None, persona_id: str) -> bool:
@@ -229,11 +237,26 @@ def _turn_warning(turn: "_AgentTurn", code: str, detail: str | None) -> None:
         turn.warnings.append({"code": code, "id": None, "detail": detail})
 
 
+#: The persona keys whose parse complaint is relayed as a turn warning, and its code.
+#: `regimes_under` is relayed every turn, the other two only once memory is on
+#: (_attach_chat_memory).
+_SETTING_WARNINGS = {
+    "chat_memory_order": "persona_memory_order",
+    "chat_threads": "persona_chat_threads",
+    "regimes_under": "persona_regimes_under",
+}
+
+
+def _relay_complaint(turn: "_AgentTurn", plan, key: str) -> None:
+    """`key`'s parse complaint (PersonaSettings.complaint) as its turn warning."""
+    _turn_warning(turn, _SETTING_WARNINGS[key], plan.persona.complaint(key))
+
+
 def _preload_default_skills(plan) -> None:
     """The default `main-*` skills join the persona's preload list (the ONE
     owner — module ARCH), as the mask the plugin expands. A persona that
     lists the mask itself does not get it twice."""
-    if plan.preload_defaults and DEFAULT_SKILLS_MASK not in plan.preload_skills:
+    if plan.persona.preload_defaults and DEFAULT_SKILLS_MASK not in plan.preload_skills:
         plan.preload_skills.append(DEFAULT_SKILLS_MASK)
 
 
@@ -245,7 +268,7 @@ def _memory_blocker(plan) -> str | None:
     WHY a one-name matcher here (persona_settings.skill_hidden_by_persona): the
     plugin drops the skill from the catalog, but the memory build has to stop
     before the turn leaves — and this expands no mask against a catalog."""
-    if skill_hidden_by_persona(CHAT_RECALL_SKILL, plan.skill_allow, plan.skill_deny):
+    if skill_hidden_by_persona(CHAT_RECALL_SKILL, plan.persona.skill_allow, plan.persona.skill_deny):
         return CHAT_RECALL_HIDDEN
     return None
 
@@ -273,14 +296,15 @@ async def _attach_chat_memory(turn: "_AgentTurn", plan) -> None:
     persona_id = turn.session.get("system_prompt_id") or ""
     off = {"message_id": turn.user_msg_id, "chats": [], "error": None, "persona_id": persona_id}
     sid = turn.session_id
-    # Every turn, memory on or off: a persona asking for auto-recall it cannot get says so.
-    _turn_warning(turn, "persona_recall_budget", plan.recall_warning)
-    if plan.memory_error is not None:
-        _memory_off(plan, sid, stored, off, persona_id, plan.memory_error)
+    # Every turn, memory on or off: a persona asking for auto-recall or regimes it cannot get says so.
+    _turn_warning(turn, "persona_recall_budget", plan.persona.recall_error)
+    _relay_complaint(turn, plan, "regimes_under")
+    if plan.persona.memory_error is not None:
+        _memory_off(plan, sid, stored, off, persona_id, plan.persona.memory_error)
         return
     # WHY memory-off records a switch: the record then names the off persona,
     # so a switch BACK rebuilds (chats = [] rebuilds by itself).
-    if plan.chat_memory_budget <= 0:
+    if plan.persona.chat_memory_budget <= 0:
         logger.info("chat memory skipped session=%s persona=%r: no chat_memory_budget "
                     "(Default, persona not under Personas, or budget absent)", sid, persona_id)
         if _persona_switched(stored, persona_id):
@@ -300,13 +324,26 @@ async def _attach_chat_memory(turn: "_AgentTurn", plan) -> None:
         return
     if CHAT_RECALL_SKILL not in plan.preload_skills:
         plan.preload_skills.append(CHAT_RECALL_SKILL)
-    _turn_warning(turn, "persona_memory_order", plan.memory_order_warning)
+    _relay_complaint(turn, plan, "chat_memory_order")
+    _relay_complaint(turn, plan, "chat_threads")
     if _memory_needs_build(stored) or _persona_switched(stored, persona_id):
         await _build_chat_memory(turn, plan, db, persona_id, off)
     else:
-        logger.info("chat memory kept session=%s persona=%r: already received %d chats",
-                    sid, persona_id, len(stored.get("chats") or []))
+        logger.info("chat memory kept session=%s persona=%r: already received %d chats, %d regimes",
+                    sid, persona_id, len(stored.get("chats") or []), stored.get("regimes") or 0)
     await _attach_auto_recall(turn, plan, db, persona_id)
+
+
+async def _earlier_user_messages(db, sid: str) -> int:
+    """User messages of the chat row before this send."""
+    # The send's own row is minted at the claim, so the row's user messages are
+    # exactly the earlier ones — this send is the next.
+    rows = await db.query(
+        "SELECT count() AS n FROM messages WHERE chat_id = $sid AND role = 'user' "
+        "AND deleted_at IS NONE GROUP ALL",
+        {"sid": sid},
+    ) or []
+    return int((rows[0] or {}).get("n") or 0)
 
 
 async def _attach_auto_recall(turn: "_AgentTurn", plan, db, persona_id: str) -> None:
@@ -320,7 +357,8 @@ async def _attach_auto_recall(turn: "_AgentTurn", plan, db, persona_id: str) -> 
     silence as "never discussed". The row stays unrecorded, so the next turn
     tries again.
     """
-    if plan.chat_recall_budget <= 0:
+    budget = plan.persona.chat_recall_budget
+    if budget <= 0:
         return
     stored = turn.session.get("recall")
     sid = turn.session_id
@@ -328,27 +366,20 @@ async def _attach_auto_recall(turn: "_AgentTurn", plan, db, persona_id: str) -> 
         logger.info("chat auto-recall kept session=%s persona=%r: already landed for %d chats",
                     sid, persona_id, len(stored.get("chats") or []))
         return
-    # The send's own row is minted at the claim, so the row's user messages are
-    # exactly the earlier ones — this send is the next.
-    rows = await db.query(
-        "SELECT count() AS n FROM messages WHERE chat_id = $sid AND role = 'user' "
-        "AND deleted_at IS NONE GROUP ALL",
-        {"sid": sid},
-    ) or []
-    if int((rows[0] or {}).get("n") or 0) >= RECALL_FIRST_USER_MESSAGES:
+    if await _earlier_user_messages(db, sid) >= RECALL_FIRST_USER_MESSAGES:
         logger.info("chat auto-recall skipped session=%s: past its first %d user messages",
                     sid, RECALL_FIRST_USER_MESSAGES)
         return
     cap = await settings.get("CHAT_MEMORY_MAX_TOKENS")
-    if plan.chat_recall_budget > cap:
+    if budget > cap:
         logger.warning("chat auto-recall: persona %s budget %d above the admin cap — clamped to %d",
-                       persona_id, plan.chat_recall_budget, cap)
+                       persona_id, budget, cap)
     try:
         result = await build_recall_block(
             db, session_id=sid, session=turn.session,
             user_id=turn.user.get("user_id", ""), project_id=turn.project_id or "",
             persona_id=persona_id, text=turn.body.messages[-1].content,
-            budget=min(plan.chat_recall_budget, cap),
+            budget=min(budget, cap),
         )
     except Exception:  # noqa: BLE001 — the embedding call, the 3 s bound, a query
         logger.exception("chat auto-recall failed session=%s", sid)
@@ -363,31 +394,56 @@ async def _attach_auto_recall(turn: "_AgentTurn", plan, db, persona_id: str) -> 
 
 async def _build_chat_memory(turn: "_AgentTurn", plan, db, persona_id: str, off: dict) -> None:
     """Build the persona's block into `plan` with its pending record (`off` + chats)."""
-    cap = await settings.get("CHAT_MEMORY_MAX_TOKENS")
-    if plan.chat_memory_budget > cap:
+    cap, persona = await settings.get("CHAT_MEMORY_MAX_TOKENS"), plan.persona
+    if persona.chat_memory_budget > cap:
         logger.warning("chat memory: persona %s budget %d above the admin cap — clamped to %d",
-                       persona_id, plan.chat_memory_budget, cap)
+                       persona_id, persona.chat_memory_budget, cap)
+    regimes, regimes_count = await _regimes_section(turn, plan)
     try:
         plan.memory_block, shown = await build_memory_block(
             db, session_id=turn.session_id, session=turn.session,
             user_id=turn.user.get("user_id", ""), project_id=turn.project_id or "",
-            persona_id=persona_id, budget=min(plan.chat_memory_budget, cap),
-            order=plan.chat_memory_order,
+            persona_id=persona_id, budget=min(persona.chat_memory_budget, cap),
+            order=persona.chat_memory_order, threads=persona.chat_threads,
+            regimes=regimes, regimes_count=regimes_count,
         )
     except Exception:
         logger.exception("chat memory block failed session=%s", turn.session_id)
         return
-    plan.memory_record = off | {"chats": shown}
-    logger.info("chat memory built session=%s persona=%r chats=%d block_chars=%d",
-                turn.session_id, persona_id, len(shown), len(plan.memory_block or ""))
+    plan.memory_record = off | {"chats": shown, "regimes": regimes_count}
+    logger.info("chat memory built session=%s persona=%r chats=%d regimes=%d block_chars=%d",
+                turn.session_id, persona_id, len(shown), regimes_count, len(plan.memory_block or ""))
+
+
+async def _regimes_section(turn: "_AgentTurn", plan) -> tuple[str, int]:
+    """The «In effect now» section for the persona's `regimes_under` ("", 0 = none).
+    WHY a missing / unreadable / unresolvable folder is a turn warning, not a
+    failure: the chat works without it, and silence would read as "no regimes"."""
+    under = plan.persona.regimes_under
+    if not under:
+        return "", 0
+    folder = doc_ref_id(under)
+    try:
+        if folder is None:
+            raise HTTPException(404, "regimes_under is not a document link or id")
+        return await regimes_text(turn.user, turn.project_id or "", folder, datetime.now(timezone.utc))
+    except HTTPException as exc:
+        logger.warning("chat memory regimes skipped session=%s under=%r: %s",
+                       turn.session_id, under, exc)
+        _turn_warning(turn, "persona_regimes_under",
+                      "the regimes folder is not found or not readable — no regimes shown")
+        return "", 0
 
 
 # The chat row's block records and the states in which each is rewritten
-# beside a persona change. `memory`: an errored or chat-less record — exactly
+# beside a persona change. `memory`: an errored record, or one without chats and regimes — exactly
 # the states that rebuild the block. `recall`: none — a recall record is
 # written only with hits, so those two clauses could never hold for it.
 _RECORD_REBUILDS = {
-    "memory": "OR {f}.error IS NOT NONE OR array::len({f}.chats ?? []) = 0 ",
+    # WHY these states: exactly the ones `_memory_needs_build` rebuilds in, its
+    # twin — Python decides whether to build, this race-safe conditional write decides whether to record; a state in one only builds a
+    # block that is never recorded, or records over one that was never rebuilt.
+    "memory": "OR {f}.error IS NOT NONE OR (array::len({f}.chats ?? []) = 0 AND ({f}.regimes ?? 0) = 0) ",
     "recall": "",
 }
 

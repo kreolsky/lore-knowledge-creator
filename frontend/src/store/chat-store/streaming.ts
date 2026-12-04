@@ -625,6 +625,11 @@ export function contextWarningText(ev: { code?: unknown; detail?: unknown }): st
   if (ev.code === 'persona_recall_budget' && isNonEmptyStr(ev.detail)) {
     return t('chatRecallOffNotice', { error: ev.detail });
   }
+  // WHY every `persona_*` code with a detail: a persona-setting complaint names
+  // the key and its fallback; the generic text would hide which key is wrong.
+  if (typeof ev.code === 'string' && ev.code.startsWith('persona_') && isNonEmptyStr(ev.detail)) {
+    return t('chatPersonaSettingNotice', { error: ev.detail });
+  }
   return t('chatContextWarning');
 }
 

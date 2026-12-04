@@ -74,15 +74,21 @@ NEXT_TASK_TOOL: dict = {
     "function": {
         "name": "next_task",
         "description": (
-            "Pick the next available task from this project's task documents "
-            "(documents whose YAML header has `type: task`). Requires a "
-            "schema document: a visible document whose header has `type: "
-            "schema`, `schema_for: task`, `statuses: [...]`, `ready:` and "
-            "`claimed:` statuses and `closed: [...]` (optional: `initial:`, "
+            "Pick the next available task from ONE task list — the project's "
+            "root list, or a sub-project's own list when `under` names its "
+            "document. Tasks are documents whose YAML header has `type: "
+            "task`. A list is governed by the schema document nearest up "
+            "the tree from where you look: a visible document whose header "
+            "has `type: schema`, `schema_for: task`, `statuses: [...]`, "
+            "`ready:` and `claimed:` statuses and `closed: [...]` "
+            "(optional: `initial:`, "
             "`ask:` — the status a task parks on with a question for the "
             "person, `priority: [...]` — most urgent value FIRST, served first, "
             "`archive:` — a document link closed top-level tasks move under), "
-            "with the project's task rules in its body. A task whose "
+            "with the list's task rules in its body. A project may hold "
+            "several lists, each with its own statuses; the tasks of a list "
+            "nested inside the one you look at are never offered here — "
+            "pass its document as `under`. A task whose "
             "`priority` is not in that list is reported in `invalid`, not "
             "offered. Pass `agent_name`: a ready task whose `assignee` is "
             "someone else (any assignee, without `agent_name`) is not offered "
@@ -114,7 +120,11 @@ NEXT_TASK_TOOL: dict = {
                     "type": "string",
                     "description": (
                         "Only tasks inside this document's subtree "
-                        "(itself + descendants). Omit: the whole project."
+                        "(itself + descendants) — which picks that "
+                        "subtree's own task list: the schema nearest up "
+                        "the tree from it governs. Omit: the whole "
+                        "project under its root list (the tasks of a "
+                        "nested sub-project's list are not offered)."
                     ),
                 },
                 "agent_name": {
@@ -140,7 +150,9 @@ CLAIM_TASK_TOOL: dict = {
             "schema's `claimed` status and upserts `assignee` and "
             "`claimed_until` in its YAML header — one header-only splice, "
             "checkpointed and reversible in the Lore History panel. Requires "
-            "the same schema document as next_task. The lease is 4 hours; "
+            "the schema document governing the task — the one nearest up "
+            "the tree from the task's parent, the rule next_task resolves "
+            "by. The lease is 4 hours; "
             "renew by calling again with the same `agent_name`. Outcomes: "
             "`claimed`, `renewed` (same agent), `taken_over` (an expired "
             "lease); 409 `already_claimed` (call next_task again for another "

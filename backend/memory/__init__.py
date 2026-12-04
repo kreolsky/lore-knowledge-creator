@@ -21,8 +21,7 @@
 # so a link to it still resolves; `deleted_at` is the one axis that hides it.
 
 # INVARIANT(security): a consolidation run writes ONLY through a key scoped to the
-# project's `Memory` folder, and that wall is the EXISTING one (SYSTEM: scope), not a
-# new layer.  Why: reusing the existing SYSTEM: scope wall means memory writes cannot escape the project's Memory folder — adding a new layer would risk a gap between the two checks.
+# project's `Memory` folder, and that wall is the EXISTING one (SYSTEM: scope), not a new layer.
 # Why: `scope_root` is opt-in PER CALL, not inherited — `create_document_via_collab`
 # takes `scope_root: str | None = None` and only then consults the wall, so a write
 # routed through a path that omits it lands anywhere with no error and no log.

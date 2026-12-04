@@ -128,11 +128,14 @@ export function expandTableAnchorsToGfm(doc: Y.Doc, markdown: string): string {
 
 /**
  * Render a table model as clipboard HTML for external editors (Word / Docs / Sheets): row 0
- * in `<thead>`, the rest in `<tbody>`; an area's anchor cell carries `colspan`/`rowspan`
+ * in `<thead>` (all rows in `<tbody>` when `headerRow` is false — a range copied from below
+ * the header), the rest in `<tbody>`; an area's anchor cell carries `colspan`/`rowspan`
  * (omitted when 1) and its covered cells are not emitted. Built from the model, not from GFM:
  * GFM has no spans and its pipe grammar would split a cell holding `|`.
  */
-export function modelToHtml(model: TableModel, areas: readonly { r0: number; c0: number; r1: number; c1: number }[]): string {
+export function modelToHtml(
+  model: TableModel, areas: readonly { r0: number; c0: number; r1: number; c1: number }[], headerRow = true,
+): string {
   const rows = model.rows;
   if (rows.length === 0) return '';
   const width = Math.max(model.columns.length, ...rows.map((r) => r.length), 1);
@@ -153,6 +156,7 @@ export function modelToHtml(model: TableModel, areas: readonly { r0: number; c0:
     }
     return `<tr>${out}</tr>`;
   };
+  if (!headerRow) return `<table><tbody>${rows.map((cells, i) => rowHtml(cells, i, 'td')).join('')}</tbody></table>`;
   const body = rows.slice(1).map((cells, i) => rowHtml(cells, i + 1, 'td')).join('');
   return `<table><thead>${rowHtml(rows[0], 0, 'th')}</thead><tbody>${body}</tbody></table>`;
 }

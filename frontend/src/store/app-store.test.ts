@@ -1337,8 +1337,6 @@ describe('setCurrentProject — preferences fetch', () => {
       ok: true,
       status: 200,
       json: () => Promise.resolve({
-        sidebarTab: 'toc',
-        sidebarOpen: false,
         lastActiveChatSessionId: 'saved-chat',
         documents: {
           'd1': {
@@ -1357,11 +1355,10 @@ describe('setCurrentProject — preferences fetch', () => {
       expect(fetchSpy).toHaveBeenCalled();
     });
     await vi.waitFor(() => {
-      expect(useUIStore.getState().sidebarTab).toBe('toc');
+      expect(useUIStore.getState().getLastActiveChatSession()).toBe('saved-chat');
     });
 
     expect(useUIStore.getState().documents['d1'].rightPanelTab).toBe('chat');
-    expect(useUIStore.getState().getLastActiveChatSession()).toBe('saved-chat');
 
     fetchSpy.mockRestore();
   });
@@ -1383,11 +1380,11 @@ describe('setCurrentProject — preferences fetch', () => {
 
     useAppStore.getState().setCurrentProject(makeProject({ project_id: 'proj-B' }));
 
-    resolvers[0]({ sidebarTab: 'toc', documents: { d1: { mainEntity: { type: 'document', id: 'd1' }, rightPanelOpen: true, rightPanelTab: 'chat' } } });
+    resolvers[0]({ lastActiveChatSessionId: 'stale-chat', documents: { d1: { mainEntity: { type: 'document', id: 'd1' }, rightPanelOpen: true, rightPanelTab: 'chat' } } });
     await new Promise(r => setTimeout(r, 10));
 
     expect(useAppStore.getState().currentProject?.project_id).toBe('proj-B');
-    expect(useUIStore.getState().sidebarTab).toBe('docs');
+    expect(useUIStore.getState().getLastActiveChatSession()).toBeNull();
 
     fetchSpy.mockRestore();
   });

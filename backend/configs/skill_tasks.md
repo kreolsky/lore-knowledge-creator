@@ -156,7 +156,9 @@ A task document (the header is the contract; the body states intent):
 
     <intent and limits — what "done" means, what is out of scope>
 
-A schema document (one per project, authored by the team):
+A schema document (one per task list, authored by the team — it governs the
+subtree of the document it sits in, the nearest one up the tree being the one
+in force; a sub-project folder may carry its own list with its own statuses):
 
     ---
     type: schema

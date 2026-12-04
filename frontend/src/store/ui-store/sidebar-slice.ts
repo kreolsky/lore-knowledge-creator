@@ -1,8 +1,7 @@
-/** Sidebar slice — tab + open state + collapsed-doc ids (project-persisted).
+/** Sidebar slice — tab + open state (per-browser layout) + collapsed-doc ids (project-persisted).
 
-# ARCH (debt-paydown W6): third ui-store slice. Persists via get().saveUIStateNow()
-# (not the module-level triggerSaveUI) — slice closes over only set/get, no import of the
-# persistence core, so triggerSaveUI / buildUIBlob stay untouched.
+# ARCH: persists via get().saveDeviceLayoutNow() / get().saveUIStateNow() — the slice closes
+# over only set/get, no import of the persistence core.
 */
 import type { UIState } from '../ui-store';
 
@@ -21,8 +20,8 @@ export function createSidebarSlice(set: UISet, get: UIGet): SidebarSlice {
     sidebarTab: 'docs',
     sidebarOpen: true,
     collapsedDocIds: [],
-    setSidebarTab: (tab) => { set({ sidebarTab: tab }); get().saveUIStateNow(); },
-    setSidebarOpen: (open) => { set({ sidebarOpen: open }); get().saveUIStateNow(); },
+    setSidebarTab: (tab) => { set({ sidebarTab: tab }); get().saveDeviceLayoutNow(); },
+    setSidebarOpen: (open) => { set({ sidebarOpen: open }); get().saveDeviceLayoutNow(); },
     toggleDocExpanded: (docId) => {
       set(prev => ({
         collapsedDocIds: prev.collapsedDocIds.includes(docId)

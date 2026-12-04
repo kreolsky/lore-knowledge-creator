@@ -224,11 +224,16 @@ export class TableBlockWidget extends WidgetType {
     });
     wrap.addEventListener('mousedown', (e) => this.placeCaretBeside(e));
     wrap.addEventListener('keydown', (e) => this.selection.onKey(e));
+    for (const type of ['copy', 'cut'] as const) wrap.addEventListener(type, (e) => this.selection.onClipboard(e));
+    // WHY capture: an ancestor's capture listener runs before the edited cell's CM6 paste
+    // handler, so a consumed table paste never lands in the cell as text first.
+    wrap.addEventListener('keydown', (e) => this.selection.onKeyCapture(e), { capture: true });
+    wrap.addEventListener('paste', (e) => this.selection.onPasteCapture(e), { capture: true });
     wrap.addEventListener('focusout', (e) => {
       if (e.target !== wrap || !this.selection.active()) return;
       // WHY deferred: a window switch blurs the wrap but leaves it the active element — the
       // selection survives that; focus moving anywhere else ends it.
-      setTimeout(() => { if (document.activeElement !== wrap) this.selection.leave(); }, 0);
+      setTimeout(() => { if (document.activeElement !== wrap && !this.selection.ownsFocus()) this.selection.leave(); }, 0);
     });
     // WHY: prefer the facet doc (snapshot preview's captured tables) over the live
     // handle so a preview renders ITS table state, not the editor's current one.

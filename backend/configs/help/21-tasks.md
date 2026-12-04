@@ -4,7 +4,7 @@ A task is an ordinary document whose YAML header says `type: task`. Agents — t
 
 ## The schema
 
-Each project has one schema document: its header says `type: schema` and `schema_for: task` and lists the statuses and which of them plays which role.
+A task list is defined by a schema document: its header says `type: schema` and `schema_for: task` and lists the statuses and which of them plays which role. A schema governs the subtree of the document it sits in — at the project root, the whole project — and the nearest one up the tree is in force. A project with one schema is one list; a folder may carry a schema of its own and hold a second, separate list with its own statuses. For example, a `Дом` folder with its own schema: the root list never offers its tasks, and an agent working `Дом` (`next_task` with `under`) gets only that list.
 
 ```yaml
 ---

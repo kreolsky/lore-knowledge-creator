@@ -38,7 +38,7 @@ def _sessions(*sids: str, topics: dict | None = None) -> dict:
             for sid in sids}
 
 
-# TEST-WHY: pure-logic-edge — the gate counts words not punctuation, groups cap at 5 × 2 best-first under the topic that holds the exchange, the budget stops right after the crossing exchange and never emits a bare header, and a quote is clipped 500/250.
+# TEST-WHY: pure-logic-edge — the gate counts words not punctuation, groups cap at 5 × 2 best-first under the topic that holds the exchange, the budget stops before the exchange that would cross it (the first always goes in) and never emits a bare header, and a quote is clipped 500/250.
 def test_gate_groups_budget_and_clipping():
     assert gate_reason("привет") == f"1 words, fewer than {GATE_MIN_WORDS}"
     assert gate_reason("спасибо, ок") is not None
@@ -83,8 +83,8 @@ def test_gate_groups_budget_and_clipping():
     assert (chats, rendered) == ([{"sid": "a", "date": "2026-11-14"}], 1)  # one group, one chat
     assert 0 < tokens <= count_tokens_approx(block) and tokens >= count_tokens_approx(block) - len(block.split("\n\n"))
 
-    # The budget: everything up to the exchange that crosses it, nothing after; the
-    # first exchange goes in whatever the budget says.
+    # The budget: everything before the exchange that would cross it, nothing from it
+    # on; the first exchange goes in whatever the budget says.
     many = [{"sid": s, "title": f"Chat {s}", "date": "2026-11-14", "topic": None,
              "exchanges": [_exchange(s, f"{s}u", 0.5)]} for s in "abcde"]
     full, chats, rendered, tokens = render_recall(many, 10_000)

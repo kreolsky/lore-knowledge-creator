@@ -572,6 +572,7 @@ export const ru: Record<TranslationKey, string> = {
   // the generic one above reads as a document failure (chat-store/streaming.ts).
   chatRecallFailed: 'Персона не смогла вспомнить ваши прошлые разговоры — ответ дан без них',
   chatRecallOffNotice: 'Автовспоминание выключено: {error}',
+  chatPersonaSettingNotice: 'Настройки персоны: {error}',
   chatStreamDegraded: 'Часть содержимого потока была потеряна',
   chatContextSummarized: 'Контекст беседы был сжат, чтобы освободить место',
   chatCompactionArchiveFailed: 'Контекст был сжат, но архив беседы сохранить не удалось — предыдущая расшифровка недоступна',
@@ -862,6 +863,8 @@ export const ru: Record<TranslationKey, string> = {
   copied: 'Скопировано!',
   footnotes: 'Сноски',
   copyFailed: 'Не удалось скопировать',
+  tablePasteEmpty: 'Нечего вставить — в буфере нет текста или таблицы',
+  tablePasteFailed: 'Не удалось вставить в таблицу',
   replyTextNotReady: 'Текст ответа ещё не готов',
   copyHeadingLink: 'Скопировать ссылку на заголовок',
   headingNotFound: 'Заголовок не найден — возможно, он был переименован или удалён',
@@ -978,6 +981,8 @@ export const ru: Record<TranslationKey, string> = {
   tableDeleteTable: 'Удалить таблицу',
   tableDeleteRow: 'Удалить строку',
   tableDeleteColumn: 'Удалить столбец',
+  tableDeleteRows: 'Удалить строки ({count})',
+  tableDeleteColumns: 'Удалить столбцы ({count})',
 
   // table of contents
   noDocumentSelected: 'Документ не выбран',

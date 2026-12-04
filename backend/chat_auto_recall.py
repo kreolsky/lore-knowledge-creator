@@ -4,8 +4,7 @@ the person just said into a new chat: no request, no tool call, no model-written
 # ARCH: beside the persona's conversation-memory block (chat_memory.build_memory_block,
 a table of contents by recency) a SECOND block carries the ORIGINALS — the user's words
 and the answer — of the exchanges most similar to the user's text of the turn. The
-candidates are exactly the memory block's (visible_for_chat → _persona_candidates →
-newest_branch_per_thread); the chat index (chat_chunks) only PROPOSES, and every hit is
+candidates are exactly the memory block's (chat_memory.persona_chats); the chat index (chat_chunks) only PROPOSES, and every hit is
 re-decided against live rows before a word is quoted. A score floor above the search
 floor separates "the same subject" from "shared words" (CHAT_RECALL_AUTO_MIN_SCORE,
 calibrated — see its help). This module decides WHAT is recalled; the turn path decides
@@ -20,8 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import settings
-from chat_memory import _persona_candidates, visible_for_chat
-from chat_sessions.conversation import newest_branch_per_thread
+from chat_memory import persona_chats
 from chat_sessions.recall_search import (
     MESSAGE_FIELDS,
     Window,
@@ -128,17 +126,13 @@ async def _recall(
     persona_id: str, text: str, budget: int, started: float,
 ) -> RecallResult:
     """One ungated attempt; every exit is exactly one `logger.info`."""
-    # INVARIANT(security): the candidate set is exactly visible_sessions' output;
-    # the queries below read only the session ids it returned.
-    # Why: visible_sessions is the one wall between members and around deleted,
-    # unindexed and hidden-subtree chats — a direct chat_tocs selection would
-    # bypass it, and a synopsis restates the chat's text.
-    visible, _ = await visible_for_chat(db, session_id, session, user_id, project_id)
-    candidates = await _persona_candidates(db, visible, user_id, project_id, persona_id) if visible else []
-    last_at = {c["sid"]: c["last_at"] for c in candidates if c["last_at"]}
+    # see INVARIANT in chat_memory.persona_chats
+    picked, _, _ = await persona_chats(
+        db, session_id=session_id, session=session, user_id=user_id,
+        project_id=project_id, persona_id=persona_id)
     # `{sid: candidate}` — the KNN predicate and live_rows key on its ids; every
     # later read runs over them, never as a selection of its own.
-    sessions = {c["sid"]: c for c in newest_branch_per_thread(candidates, last_at)}
+    sessions = {c["sid"]: c for c in picked}
     best_score: float | None = None
     block, shown, rendered, tokens = "", [], 0, 0
     floor = await settings.get("CHAT_RECALL_AUTO_MIN_SCORE")
@@ -254,8 +248,8 @@ def group_exchanges(sessions: dict, exchanges: list[dict]) -> list[dict]:
 
 def render_recall(groups: list[dict], budget: int) -> tuple[str, list[dict], int, int]:
     """`(block, chats, groups rendered, tokens)` over `groups` (best first): the
-    exchanges in order until one crosses `budget` (that one goes in too — the first
-    always does), everything after it left out; ("", [], 0, 0) for an empty list. A
+    exchanges in order, stopping before the exchange that would cross `budget` (the
+    first exchange always goes in), everything from it on left out; ("", [], 0, 0) for an empty list. A
     group header is never emitted without its exchange; `chats` is `[{sid, date}]`,
     a chat once even when two of its topics are two groups."""
     if not groups:

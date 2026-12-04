@@ -56,6 +56,9 @@ function mountTable(opts?: { readOnly?: boolean; commentator?: boolean }): { vie
 
 // jsdom has no layout and no elementFromPoint; the cell mount path asks for it.
 beforeEach(() => { document.elementFromPoint = () => null; });
+// jsdom has no ResizeObserver or scrollIntoView; a first click now enters cell selection, which watches the table.
+vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+Element.prototype.scrollIntoView ??= () => {};
 
 afterEach(() => {
   delete (document as { elementFromPoint?: unknown }).elementFromPoint;
@@ -86,6 +89,8 @@ const press = (el: Element) => {
   try { el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true })); }
   finally { document.elementFromPoint = () => null; }
 };
+// The first click selects a cell, the second edits it.
+const openCell = (el: Element) => { press(el); press(el); };
 const firstCell = (parent: HTMLElement) => parent.querySelector('td') as HTMLElement;
 const cellEditors = (parent: HTMLElement) => parent.querySelectorAll('.cm-table-block-cell-editor .cm-editor');
 
@@ -118,7 +123,7 @@ describe('TableBlockWidget — a host that is not editable', () => {
   // TEST-WHY: refused-principal — access dropping while a cell is open must leave no live editor, since the eq() widget is never rebuilt.
   it('a mounted cell editor is denied once editability is lost', async () => {
     const { view, parent } = mountTable();
-    press(firstCell(parent));
+    openCell(firstCell(parent));
     expect(cellEditors(parent)).toHaveLength(1);
     view.dispatch({ effects: editableSlot.reconfigure(EV.editable.of(false)) });
     await Promise.resolve();
@@ -130,7 +135,7 @@ describe('TableBlockWidget — Backspace row delete', () => {
   const backspace = (cell: EditorView) => cell.contentDOM.dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }));
   const mountCell = (parent: HTMLElement, el: Element) => {
-    press(el);
+    openCell(el);
     return EV.findFromDOM(el.querySelector('.cm-editor') as HTMLElement)!;
   };
 
@@ -176,7 +181,7 @@ describe('TableBlockWidget — Ctrl+Z in a cell', () => {
     mounted.push({ view, parent });
     view.dispatch({ changes: { from: 0, insert: 'H' } });
     manager.stopCapturing();
-    press(firstCell(parent));
+    openCell(firstCell(parent));
     const cell = EV.findFromDOM(cellEditors(parent)[0] as HTMLElement)!;
     cell.dispatch({ changes: { from: 1, insert: '1' } });
     manager.stopCapturing();
@@ -230,7 +235,7 @@ describe('TableBlockWidget — link marks are identical in host text and in a ce
     const host = linkMarks(hostLine);
     expect(host.length).toBeGreaterThan(0);
     expect(linkMarks(renderCellStatic(sample) as ParentNode)).toEqual(host);
-    press(firstCell(parent));
+    openCell(firstCell(parent));
     const cell = parent.querySelector('.cm-table-block-cell-editor .cm-editor .cm-content')!;
     expect(linkMarks(cell)).toEqual(host);
   });

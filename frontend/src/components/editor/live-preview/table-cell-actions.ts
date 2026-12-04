@@ -5,6 +5,7 @@
  */
 import type { EditorView } from '@codemirror/view';
 import type * as Y from 'yjs';
+import { beginUndoGroup } from '../../../collab/document-undo';
 import { getViewEntity } from '../../../editor/active-editor';
 import { useAppStore } from '../../../store/app-store';
 import { t } from '../../../i18n';
@@ -122,17 +123,47 @@ function moveAlong(tableId: string, axis: Axis, cell: CellAddr, dir: -1 | 1): Ce
   };
 }
 
-/** Delete the clicked row / column; focus moves to the cell that takes its place (the
- *  next line along the axis — the previous one when the last went). The last remaining
- *  row / column is never deleted. */
-function deleteAlong(tableId: string, axis: Axis, cell: CellAddr): CellOp {
+/** Delete the lines `ids` along `axis` as ONE undo step; focus moves to the first line after
+ *  the range (the last one before it when the range reached the end), in the clicked cell's
+ *  column / row. Never deletes every line — the entry is disabled then. */
+function deleteAlong(tableId: string, axis: Axis, cell: CellAddr, ids: string[]): CellOp {
   return (doc, order) => {
     const a = AXES[axis];
-    const ids = a.ids(order);
-    if (ids.length <= 1) return null;
-    const i = ids.indexOf(a.id(cell));
-    a.remove(doc, tableId, a.id(cell));
-    return a.at(cell, ids[i + 1] ?? ids[i - 1]);
+    const all = a.ids(order);
+    const keep = all.filter((id) => !ids.includes(id));
+    if (!keep.length) return null;
+    const last = Math.max(...ids.map((id) => all.indexOf(id)));
+    const next = all.slice(last + 1).find((id) => keep.includes(id)) ?? keep[keep.length - 1];
+    const endUndo = beginUndoGroup(doc);
+    try {
+      for (const id of ids) a.remove(doc, tableId, id);
+    } finally {
+      endUndo();
+    }
+    return a.at(cell, next);
+  };
+}
+
+/** The lines along `axis` the selection's rectangle spans, else the clicked cell's line. */
+function linesToDelete(order: CellOrder, cell: CellAddr, selection: CellAddr[] | null, axis: Axis): string[] {
+  const a = AXES[axis];
+  const all = a.ids(order);
+  const corners = selectionCorners(order, selection);
+  if (!corners) return [a.id(cell)];
+  const [i, j] = corners.map((c) => all.indexOf(a.id(c)));
+  return all.slice(i, j + 1);
+}
+
+/** `Delete row(s)` / `Delete column(s)`: plural label over a range, disabled over all lines. */
+function deleteEntry(tableId: string, order: CellOrder, cell: CellAddr, selection: CellAddr[] | null, axis: Axis,
+  run: (op: CellOp) => void): CellMenuEntry {
+  const ids = linesToDelete(order, cell, selection, axis);
+  const [one, many] = axis === 'row' ? ['tableDeleteRow', 'tableDeleteRows'] as const : ['tableDeleteColumn', 'tableDeleteColumns'] as const;
+  return {
+    label: ids.length > 1 ? t(many, { count: ids.length }) : t(one),
+    icon: axis === 'row' ? 'deleteRow' : 'deleteColumn',
+    disabled: ids.length >= AXES[axis].ids(order).length,
+    run: () => run(deleteAlong(tableId, axis, cell, ids)),
   };
 }
 
@@ -240,10 +271,8 @@ export function cellMenuEntries(
     { label: t('tableMoveColumnRight'), icon: 'moveColumnRight', disabled: moveOff('col', 1),
       run: () => run(moveAlong(tableId, 'col', cell, 1)) },
     'separator',
-    { label: t('tableDeleteRow'), icon: 'deleteRow', disabled: order.rowIds.length <= 1,
-      run: () => run(deleteAlong(tableId, 'row', cell)) },
-    { label: t('tableDeleteColumn'), icon: 'deleteColumn', disabled: order.colIds.length <= 1,
-      run: () => run(deleteAlong(tableId, 'col', cell)) },
+    deleteEntry(tableId, order, cell, selection, 'row', run),
+    deleteEntry(tableId, order, cell, selection, 'col', run),
     'separator',
     { label: t('tableDeleteTable'), icon: 'deleteTable', danger: true, run: deleteTable },
   ];

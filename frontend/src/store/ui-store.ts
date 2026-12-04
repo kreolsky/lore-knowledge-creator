@@ -36,8 +36,6 @@ export type SidebarTab = 'docs' | 'toc' | 'chats';
 export type ChatModeTab = 'doc' | 'settings';
 
 interface PersistedUIState {
-  sidebarTab: SidebarTab;
-  sidebarOpen: boolean;
   lastDocId?: string;
   lastDocPosition?: EditorPosition;
   collapsedDocIds?: string[];
@@ -54,8 +52,6 @@ interface PersistedUIState {
   searchDocMode?: SearchDocMode;
   // The user's own agent-sound toggle for this project (never shared with members).
   soundEnabled?: boolean;
-  chatModeRightTab?: ChatModeTab;
-  chatModeRightOpen?: boolean;
   chatDocPinned?: boolean;
 }
 
@@ -68,15 +64,10 @@ const compactMql: MediaQueryList | null =
     ? window.matchMedia(COMPACT_LAYOUT_QUERY) : null;
 
 export const UI_DEFAULTS: PersistedUIState = {
-  sidebarTab: 'docs',
-  sidebarOpen: true,
   collapsedDocIds: [],
   documents: {},
   lastActiveChatSessionId: null,
   soundEnabled: false,
-  chatModeRightTab: 'doc',
-  // WHY closed: entering chat mode shows the chat list and the chat only; the document panel is opened on demand (operator ruling).
-  chatModeRightOpen: false,
   chatDocPinned: false,
 };
 
@@ -124,8 +115,6 @@ function buildUIBlob(uiState: UIState, appCtx: AppContext): PersistedUIState | n
   const currentPos = docId ? uiState.documentPositions[docId] : undefined;
 
   return {
-    sidebarTab: uiState.sidebarTab,
-    sidebarOpen: uiState.sidebarOpen,
     lastDocId: currentPos ? docId : existing.lastDocId,
     lastDocPosition: currentPos ?? existing.lastDocPosition,
     collapsedDocIds: uiState.collapsedDocIds,
@@ -140,10 +129,59 @@ function buildUIBlob(uiState: UIState, appCtx: AppContext): PersistedUIState | n
     searchMode: uiState.searchMode,
     searchDocMode: uiState.searchDocMode,
     soundEnabled: uiState.soundEnabled,
-    chatModeRightTab: uiState.chatModeRightTab,
-    chatModeRightOpen: uiState.chatModeRightOpen,
     chatDocPinned: uiState.chatDocPinned,
   };
+}
+
+type DeviceLayout = Pick<UIState, 'sidebarTab' | 'sidebarOpen' | 'chatModeRightTab' | 'chatModeRightOpen'>;
+
+const SIDEBAR_TABS: readonly SidebarTab[] = ['docs', 'toc', 'chats'];
+
+function deviceLayoutKey(userId: string, projectId: string): string {
+  return `lore.layout.${userId}.${projectId}`;
+}
+
+function defaultDeviceLayout(): DeviceLayout {
+  // WHY: a browser with nothing stored opens a phone in chat mode and a desktop in document mode (operator ruling).
+  const compact = compactMql?.matches ?? false;
+  // WHY closed: entering chat mode shows the chat list and the chat only; the document panel is opened on demand (operator ruling).
+  return { sidebarTab: compact ? 'chats' : 'docs', sidebarOpen: true, chatModeRightTab: 'doc', chatModeRightOpen: false };
+}
+
+// INVARIANT(persisted): the layout (mode tab, left panel, chat-mode right panel) is kept per browser in localStorage, never in the server prefs blob.
+// Why: a phone wants chat mode and a desktop document mode in the same project; a server-synced mode followed the user to the wrong device.
+function readDeviceLayout(userId: string, projectId: string): DeviceLayout {
+  const fallback = defaultDeviceLayout();
+  try {
+    const raw = localStorage.getItem(deviceLayoutKey(userId, projectId));
+    const stored = raw ? JSON.parse(raw) as Partial<DeviceLayout> : {};
+    return {
+      sidebarTab: SIDEBAR_TABS.includes(stored.sidebarTab as SidebarTab) ? stored.sidebarTab as SidebarTab : fallback.sidebarTab,
+      sidebarOpen: typeof stored.sidebarOpen === 'boolean' ? stored.sidebarOpen : fallback.sidebarOpen,
+      chatModeRightTab: stored.chatModeRightTab === 'doc' || stored.chatModeRightTab === 'settings' ? stored.chatModeRightTab : fallback.chatModeRightTab,
+      chatModeRightOpen: typeof stored.chatModeRightOpen === 'boolean' ? stored.chatModeRightOpen : fallback.chatModeRightOpen,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveDeviceLayout(uiState: UIState): void {
+  const appCtx = _appBridge?.getAppContext();
+  const userId = appCtx?.currentUser?.user_id;
+  const projectId = appCtx?.currentProject?.project_id;
+  if (!userId || !projectId) return;
+  const layout: DeviceLayout = {
+    sidebarTab: uiState.sidebarTab,
+    sidebarOpen: uiState.sidebarOpen,
+    chatModeRightTab: uiState.chatModeRightTab,
+    chatModeRightOpen: uiState.chatModeRightOpen,
+  };
+  try {
+    localStorage.setItem(deviceLayoutKey(userId, projectId), JSON.stringify(layout));
+  } catch {
+    // Storage blocked: the layout still applies for this visit, only the next visit falls back to the default.
+  }
 }
 
 let _saveUITimeout: ReturnType<typeof setTimeout> | null = null;
@@ -358,6 +396,7 @@ export interface UIState {
   setPanelWidth: (side: 'left' | 'right' | 'chatsLeft', width: number) => void;
   loadGlobalPrefs: () => Promise<void>;
   saveUIStateNow: () => void;
+  saveDeviceLayoutNow: () => void;
   saveGlobalPrefsNow: () => void;
   applyProjectPrefs: (serverPrefs: Partial<PersistedUIState>) => void;
   loadProjectPrefs: (userId: string, projectId: string) => void;
@@ -433,11 +472,14 @@ export const useUIStore = create<UIState>((set, get) => ({
   },
   setChatModeRightTab: (tab) => {
     set({ chatModeRightTab: tab });
-    triggerSaveUI(get());
+    saveDeviceLayout(get());
   },
   setChatModeRightOpen: (open) => {
     set({ chatModeRightOpen: open });
-    triggerSaveUI(get());
+    saveDeviceLayout(get());
+  },
+  saveDeviceLayoutNow: () => {
+    saveDeviceLayout(get());
   },
   setChatDocPinned: (value) => {
     set({ chatDocPinned: value });
@@ -466,8 +508,6 @@ export const useUIStore = create<UIState>((set, get) => ({
       serverDocPositions[merged.lastDocId] = merged.lastDocPosition;
     }
     set({
-      sidebarTab: merged.sidebarTab,
-      sidebarOpen: merged.sidebarOpen,
       collapsedDocIds: merged.collapsedDocIds ?? [],
       documents: merged.documents ?? {},
       lastActiveChatSessionId: merged.lastActiveChatSessionId ?? null,
@@ -476,8 +516,6 @@ export const useUIStore = create<UIState>((set, get) => ({
       searchMode: (merged.searchMode as SearchMode) ?? 'fulltext',
       searchDocMode: (merged.searchDocMode as SearchDocMode) ?? 'fulltext',
       soundEnabled: merged.soundEnabled ?? false,
-      chatModeRightTab: merged.chatModeRightTab ?? 'doc',
-      chatModeRightOpen: merged.chatModeRightOpen ?? false,
       chatDocPinned: merged.chatDocPinned ?? false,
       documentPositions: serverDocPositions,
     });
@@ -497,6 +535,7 @@ export const useUIStore = create<UIState>((set, get) => ({
         // reference never restored on open.
         const cp = appCtx.currentProject?.project_id;
         if (cp && cp !== projectId) return;
+        set(readDeviceLayout(userId, projectId));
         if (!serverPrefs || Object.keys(serverPrefs).length === 0) return;
 
         const merged = { ...UI_DEFAULTS, ...serverPrefs };
@@ -527,8 +566,8 @@ export const useUIStore = create<UIState>((set, get) => ({
     set({
       projectPrefsLoaded: false,
       ...(isProjectSwitch ? {
-        sidebarTab: UI_DEFAULTS.sidebarTab,
-        sidebarOpen: UI_DEFAULTS.sidebarOpen,
+        sidebarTab: defaultDeviceLayout().sidebarTab,
+        sidebarOpen: defaultDeviceLayout().sidebarOpen,
         collapsedDocIds: UI_DEFAULTS.collapsedDocIds ?? [],
       } : {}),
       documents: {},
