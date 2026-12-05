@@ -169,7 +169,7 @@ async def run_extractor_dry(params: "ExtractorParams") -> dict:
     Same flow + resolution as `run_extractor`, minus the write side effects:
     populates `shared["extracted_data"]` (the post-compute final dict — what the
     benchmark scores against gold) and returns it + the rendered markdown + any
-    duplicate-variable warnings. A dry/benchmark run therefore provably matches a
+    duplicate-variable warnings + the per-key field status + the config version. A dry/benchmark run therefore provably matches a
     real run's inputs (determinism is guaranteed at utils.py temperature=0) while
     never polluting the project.
 
@@ -192,6 +192,8 @@ async def run_extractor_dry(params: "ExtractorParams") -> dict:
         "extracted_data": shared.get("extracted_data", {}),
         "rendered_markdown": shared.get("rendered_markdown", ""),
         "variable_duplicates": shared.get("variable_duplicates") or [],
+        "field_status": shared.get("field_status", {}),
+        "config_version": shared.get("config_version"),
     }
 
 

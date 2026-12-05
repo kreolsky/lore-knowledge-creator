@@ -6,6 +6,8 @@ Config resolution order:
 3. title_template from agent_config DB record overrides defaults
 """
 # SYSTEM: pipeline-config — config resolution from YAML documents + child docs
+import hashlib
+import json
 import logging
 import re
 
@@ -352,6 +354,19 @@ async def parse_pipeline_config_from_doc(config_doc_id: str) -> dict:
         "pipeline": config.get("pipeline", "extractor"),
         "prompt": config.get("prompt", DEFAULT_PROMPT),
     }
+
+
+def config_version(config_doc: dict, child_rows: list[dict]) -> str:
+    """Short fingerprint of a config: its own content plus every child's
+    (title, content). Any edit changes it, the template included."""
+    # WHY: children sort by the (title, content) PAIR — two children may share a
+    # title (_child_row tolerates it, first match wins), and sorting by title
+    # alone would let DB row order change the hash with no edit.
+    children = sorted(
+        ((row.get("title") or ""), (row.get("content") or "")) for row in child_rows
+    )
+    payload = json.dumps([config_doc.get("content") or "", children], ensure_ascii=False)
+    return hashlib.sha256(payload.encode()).hexdigest()[:12]
 
 
 async def fetch_child_rows(config_doc_id: str) -> list[dict]:

@@ -155,7 +155,7 @@ def _categorical_schema_prop(kind: str, options: list[str], description: str) ->
 
     INVARIANT: enum/prefix stay emptyable. Why: a plain string naturally permits "" so
     the model can signal "not stated" (Rule 2) and a field's `default:` still fires via
-    normalize_extracted — the empty escape that a forced-choice enum needed is now free.
+    apply_defaults — the empty escape that a forced-choice enum needed is now free.
     """
     # multiselect keeps its enum grammar; absence is [] (no escape value needed).
     if kind == "multiselect":
@@ -212,7 +212,7 @@ def build_json_schema(
         # was never spoken). Why null, NOT a "string" union: a string union let the
         # model dump raw non-numeric text ('day_cycle_raw' → 'шестой'), crashing a
         # `calculate:` input on float(). null permits ABSENCE without permitting junk.
-        # normalize_extracted maps None → default BEFORE ComputeNode (see INVARIANT in
+        # apply_defaults maps None → default BEFORE ComputeNode (see INVARIANT in
         # nodes.py), so compute always sees a number.
         schema_type: str | list[str] = (
             [json_type, "null"] if json_type in ("number", "integer") else json_type
@@ -432,10 +432,10 @@ def canonicalize_extracted(
 ) -> dict:
     """Map free-extracted categorical strings to their canonical option (Variant 4).
 
-    Runs AFTER ExtractionNode, BEFORE normalize_extracted/ComputeNode. For every field
+    Runs AFTER ExtractionNode, BEFORE collapse_extracted/ComputeNode. For every field
     with configured ``options`` (enum/prefix), the free transcription is snapped to the
     closest option deterministically — no LLM (see _canonicalize_one). multiselect is
-    skipped (its list shape is joined by normalize_extracted). A non-confident match
+    skipped (its list shape is joined by collapse_extracted). A non-confident match
     keeps the free string (prod-like accuracy); empty passes through to default:.
     """
     effective_enums = enums or {}
@@ -530,26 +530,23 @@ def _sort_by_options(items: list, options: list[str]) -> list:
     return sorted(items, key=lambda item: index.get(item, len(index)))
 
 
-def normalize_extracted(
+def collapse_extracted(
     extracted: dict,
     kinds: dict[str, str] | None = None,
-    defaults: dict[str, str] | None = None,
     enums: dict[str, list[str]] | None = None,
     separators: dict[str, str] | None = None,
 ) -> dict:
-    """Collapse categorical extraction shapes to display strings and apply defaults.
+    """Collapse categorical extraction shapes to display strings.
 
     Runs AFTER extraction, BEFORE Compute/Render (which only ``str()`` values):
     - multiselect list  → separator-joined string (see _join_items), ordered by
       ``enums[name]`` when supplied; the separator comes from ``separators[name]``
       (the variable's ``separator:`` key), default ", ".
     - prefix object      → "prefix detail".strip().
-    - any field whose collapsed value is empty AND has a ``default:`` → the default.
 
     Non-categorical keys pass through untouched. See SYSTEM: extractor.
     """
     effective_kinds = kinds or {}
-    effective_defaults = defaults or {}
     effective_enums = enums or {}
     effective_separators = separators or {}
     result = dict(extracted)
@@ -571,11 +568,35 @@ def normalize_extracted(
             prefix = value.get("prefix", "") or ""
             detail = value.get("detail", "") or ""
             result[name] = f"{prefix} {detail}".strip()
+    return result
 
-    for name, default in effective_defaults.items():
+
+def field_status(collapsed: dict, defaults: dict[str, str] | None = None) -> dict[str, str]:
+    """Per-key provenance of a COLLAPSED extraction, before defaults apply.
+
+    non-empty → ``extracted``; empty with a default → ``default``; empty with no
+    default → ``empty``. Keys in ``defaults`` the model did not return count as
+    empty, since apply_defaults fills them too.
+    """
+    effective_defaults = defaults or {}
+    # WHY: the same _is_empty apply_defaults uses, so status and substitution
+    # cannot disagree; a prefix object reads as empty only after collapse.
+    return {
+        name: (
+            "extracted" if not _is_empty(collapsed.get(name))
+            else "default" if name in effective_defaults
+            else "empty"
+        )
+        for name in {*collapsed, *effective_defaults}
+    }
+
+
+def apply_defaults(collapsed: dict, defaults: dict[str, str] | None = None) -> dict:
+    """Fill every key whose collapsed value is empty AND has a ``default:``."""
+    result = dict(collapsed)
+    for name, default in (defaults or {}).items():
         if _is_empty(result.get(name)):
             result[name] = default
-
     return result
 
 

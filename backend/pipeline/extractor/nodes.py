@@ -13,6 +13,7 @@ from libs.pocketflow import AsyncNode
 from db import fetch_one
 from models import is_ref_row
 from pipeline.core.config import (
+    config_version,
     fetch_child_rows,
     parse_pipeline_config_from_doc,
     resolve_child_docs,
@@ -25,11 +26,13 @@ from pipeline.core.config import (
 )
 from pipeline.extractor.compute import apply_mark_tables, process_calculations
 from pipeline.extractor.utils import (
+    apply_defaults,
     apply_dictionary,
     build_json_schema,
     call_llm_structured,
     canonicalize_extracted,
-    normalize_extracted,
+    collapse_extracted,
+    field_status,
     render_prompt,
     render_template,
 )
@@ -71,6 +74,8 @@ class SetupNode(AsyncNode):
         config = await parse_pipeline_config_from_doc(config_doc_id)
 
         child_rows = await fetch_child_rows(config_doc_id)
+        config_doc = await fetch_one("documents", config_doc_id)
+        version = config_version(config_doc or {}, child_rows)
 
         child_docs = await resolve_child_docs(config_doc_id, rows=child_rows)
         (
@@ -129,6 +134,7 @@ class SetupNode(AsyncNode):
             "reference_title": reference_title,
             "pipeline_config": config,
             "child_docs": child_docs,
+            "config_version": version,
         }
 
     async def post_async(self, shared, prep_res, exec_res):
@@ -181,7 +187,7 @@ class ExtractionNode(AsyncNode):
         return extracted
 
     async def post_async(self, shared, prep_res, exec_res):
-        # WHY: canonicalize_extracted → normalize_extracted (list-join / default)
+        # WHY: canonicalize_extracted → collapse_extracted → apply_defaults
         # MUST run here — before ComputeNode/RenderNode, which only str() values. Why: a
         # calculate: expr may reference a normalized field, and render would otherwise emit
         # ['a','b']. Canonicalize FIRST so free enum/prefix strings snap to their option
@@ -191,13 +197,19 @@ class ExtractionNode(AsyncNode):
             shared.get("variable_enums", {}),
             shared.get("variable_kinds", {}),
         )
-        normalized = normalize_extracted(
+        collapsed = collapse_extracted(
             canonical,
             shared.get("variable_kinds", {}),
-            shared.get("variable_defaults", {}),
             shared.get("variable_enums", {}),
             shared.get("variable_separators", {}),
         )
+        defaults = shared.get("variable_defaults", {})
+        # WHY: field status is read AFTER collapse and BEFORE defaults —
+        # before collapse an empty prefix object reads as non-empty; after
+        # defaults every defaulted field reads as `extracted`, so the clinic
+        # could not tell what the doctor actually said.
+        shared["field_status"] = field_status(collapsed, defaults)
+        normalized = apply_defaults(collapsed, defaults)
         logger.info("[ExtractionNode] normalized_data=%s", normalized)
         shared["extracted_data"] = normalized
 
@@ -316,6 +328,7 @@ class RefineNode(AsyncNode):
         if not exec_res:
             return
         merged = dict(shared.get("extracted_data", {}))
+        statuses = dict(shared.get("field_status", {}))
         replaced: list[str] = []
         for result in exec_res:
             refine_fields = result["fields"]
@@ -324,20 +337,21 @@ class RefineNode(AsyncNode):
                 shared.get("variable_enums", {}),
                 shared.get("variable_kinds", {}),
             )
-            # WHY: defaults are scoped to the pass — normalize_extracted
+            # WHY: defaults are scoped to the pass — apply_defaults
             # applies a default to ANY empty key it sees, so an unscoped dict would
             # stamp non-refine defaults over untouched first-pass values.
             refine_defaults = {
                 name: default for name, default in shared.get("variable_defaults", {}).items()
                 if name in refine_fields
             }
-            normalized = normalize_extracted(
+            collapsed = collapse_extracted(
                 canonical,
                 shared.get("variable_kinds", {}),
-                refine_defaults,
                 shared.get("variable_enums", {}),
                 shared.get("variable_separators", {}),
             )
+            pass_status = field_status(collapsed, refine_defaults)
+            normalized = apply_defaults(collapsed, refine_defaults)
             # INVARIANT: each pass overwrites ONLY its declared keys — a field
             # outside the pass must never move (movement elsewhere is a wiring
             # defect). Why: overwrite of the listed keys is unconditional — the
@@ -347,8 +361,10 @@ class RefineNode(AsyncNode):
             for name in refine_fields:
                 if name in normalized:
                     merged[name] = normalized[name]
+                    statuses[name] = pass_status[name]
                     replaced.append(name)
         shared["extracted_data"] = merged
+        shared["field_status"] = statuses
         logger.info("[RefineNode] replaced keys=%s", replaced)
 
 
@@ -385,6 +401,12 @@ class ComputeNode(AsyncNode):
 
     async def post_async(self, shared, prep_res, exec_res):
         shared["extracted_data"] = exec_res
+        # Every key the extraction passes did not status is a calculate: output
+        # or a mark-table `<var>_<attr>` key; the dictionary adds no keys.
+        statuses = shared.get("field_status", {})
+        shared["field_status"] = {
+            name: statuses.get(name, "computed") for name in exec_res
+        }
 
 
 class RenderNode(AsyncNode):

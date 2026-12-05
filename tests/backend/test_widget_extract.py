@@ -1,8 +1,8 @@
-"""Widget extract batch API — POST /api/widget/extract + GET /api/widget/extract/{job_id}.
+"""Widget extract batch API — POST /api/widget/extract, its status and feedback.
 
-Plan widget-extract-batch-api (CIR T2): a clinic-side utility POSTs one recording
-under a widget API key and receives config variables as JSON, with NO document
-created. job_id IS the reference id; job state lives in file_meta.extract.
+A clinic-side utility POSTs one recording under a widget API key and receives
+config variables as JSON, with NO document created. job_id IS the reference id;
+job state lives in file_meta.extract.
 """
 
 import io
@@ -213,6 +213,12 @@ async def test_get_other_documents_reference_403(
         headers={"Authorization": f"Bearer {token_b}"},
     )
     assert resp.status_code == 403
+    feedback = await client.post(
+        f"/api/widget/extract/{mine.json()['job_id']}/feedback",
+        json={"variables": {}},
+        headers={"Authorization": f"Bearer {token_b}"},
+    )
+    assert feedback.status_code == 403
 
     own = await client.get(
         f"/api/widget/extract/{mine.json()['job_id']}",
@@ -237,3 +243,47 @@ async def test_key_without_widget_capability_403(
 
     resp = await _post_extract(client, agent_only_token, '{"id": "sess-h"}')
     assert resp.status_code == 403
+
+
+# ─── doctor feedback: accepted only for a done job, last write wins ──────────
+
+
+# TEST-WHY: cross-process-contract — the worker's 'done' write gates the web route's feedback store, and the stored copy is replaced, never merged, nor grown past the cap.
+@pytest.mark.asyncio
+async def test_feedback_409_before_done_then_stored_and_replaced(
+    client, admin_user, project_with_doc, enqueue_recorder,
+):
+    pid, _, _ = project_with_doc
+    _, admin_token = admin_user
+    doc_id, token = await _setup(client, admin_token, pid)
+    job_id = (await _post_extract(client, token, '{"id": "sess-fb"}')).json()["job_id"]
+    url = f"/api/widget/extract/{job_id}/feedback"
+    auth = {"Authorization": f"Bearer {token}"}
+
+    early = await client.post(url, json={"variables": {"a": "1"}}, headers=auth)
+    assert early.status_code == 409
+    assert "feedback" not in await _extract_state(job_id)
+
+    from db import get_db
+
+    db = await get_db()
+    await db.query(
+        "UPDATE type::record('documents', $id) SET file_meta.extract.status = 'done'",
+        {"id": job_id},
+    )
+
+    bad = await client.post(url, json={"variables": ["a"]}, headers=auth)
+    assert bad.status_code == 400
+
+    first = await client.post(url, json={"variables": {"a": "1", "b": "2"}}, headers=auth)
+    assert first.status_code == 200, first.text
+    assert first.json() == {"job_id": job_id, "feedback": "stored"}
+    second = await client.post(url, json={"variables": {"a": "3"}}, headers=auth)
+    assert second.status_code == 200
+    stored = (await _extract_state(job_id))["feedback"]
+    assert stored["variables"] == {"a": "3"}
+    assert stored.get("received_at") is not None
+
+    huge = await client.post(url, json={"variables": {"a": "x" * 100_001}}, headers=auth)
+    assert huge.status_code == 413
+    assert (await _extract_state(job_id))["feedback"]["variables"] == {"a": "3"}

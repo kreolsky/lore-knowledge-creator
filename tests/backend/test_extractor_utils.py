@@ -11,10 +11,11 @@ from pipeline.core.config import (
     resolve_variables_sections,
 )
 from pipeline.extractor.utils import (
+    apply_defaults,
     build_json_schema,
     call_llm_structured,
     canonicalize_extracted,
-    normalize_extracted,
+    collapse_extracted,
     render_template,
     render_title_template,
 )
@@ -122,27 +123,56 @@ def test_canonicalize_prefix_free_string_snaps_to_option():
     assert "в типичном месте" in out["o"]
 
 
-# ── normalize_extracted ─────────────────────────────────────────────────────
+# ── collapse_extracted / apply_defaults / field status ─────────────────────
 
 
 _ACCESS_OPTIONS = ["трансвагинальный", "трансабдоминальный", "трансректальный"]
 
 
-def test_normalize_extracted_multiselect_unknown_item_appends_last():
-    out = normalize_extracted(
+def test_collapse_extracted_multiselect_unknown_item_appends_last():
+    out = collapse_extracted(
         {"a": ["неизвестный", "трансабдоминальный", "трансвагинальный"]},
         {"a": "multiselect"},
-        {},
         enums={"a": _ACCESS_OPTIONS},
     )
     assert out["a"] == "трансвагинальный, трансабдоминальный, неизвестный"
 
 
-def test_normalize_extracted_prefix_empty_applies_default():
-    out = normalize_extracted(
-        {"a": {"prefix": "", "detail": ""}}, {"a": "prefix"}, {"a": "не расширен"}
-    )
+def test_prefix_empty_applies_default():
+    collapsed = collapse_extracted({"a": {"prefix": "", "detail": ""}}, {"a": "prefix"})
+    out = apply_defaults(collapsed, {"a": "не расширен"})
     assert out["a"] == "не расширен"
+
+
+# TEST-WHY: pure-logic-edge — status is read between collapse and defaults: an empty prefix object must read `default`, not `extracted`, and calculate/mark keys `computed`.
+@pytest.mark.asyncio
+async def test_field_status_rule_over_extraction_and_compute():
+    from pipeline.extractor.nodes import ComputeNode, ExtractionNode
+
+    shared = {
+        "variable_kinds": {"canal": "prefix"},
+        "variable_enums": {"canal": ["не расширен"]},
+        "variable_defaults": {"canal": "не расширен", "parity": "0"},
+        "calculations": {"length_x2": "={{length}} * 2"},
+        "typography": {},
+        "ranges": {"length": [{"name": "норма", "min": 40, "flag": ""}]},
+    }
+    raw = {
+        "canal": {"prefix": "", "detail": ""},  # empty after collapse, has default
+        "parity": None,                          # empty, has default
+        "comment": "",                           # empty, no default
+        "length": 52,                            # said
+    }
+    await ExtractionNode().post_async(shared, None, raw)
+    compute = ComputeNode()
+    prep = await compute.prep_async(shared)
+    await compute.post_async(shared, prep, await compute.exec_async(prep))
+
+    assert shared["field_status"] == {
+        "canal": "default", "parity": "default", "comment": "empty",
+        "length": "extracted", "length_x2": "computed", "length_flag": "computed",
+    }
+    assert set(shared["field_status"]) == set(shared["extracted_data"])
 
 
 # ── render_template ────────────────────────────────────────────────────────

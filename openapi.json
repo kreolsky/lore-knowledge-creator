@@ -24454,7 +24454,7 @@
     },
     "/api/widget/extract": {
       "post": {
-        "description": "Upload one recording under a widget key; receive a job that turns it into\nthe config's variables as JSON — no document is created.\n\n`session` is a JSON form field: {\"id\": \"<external session id>\", \"protocol\":\n\"<reserved, T4>\"}. The session id is the idempotency key: a replay returns\nthe SAME job (reset + re-enqueued if that job failed).\n\n# see SYSTEM: capability-tiers — 'ai' gate (ai ⊃ voice: the extraction runs a\n# model on the transcript). Principal = the widget key owner.",
+        "description": "Upload one recording under a widget key; receive a job that turns it into\nthe config's variables as JSON — no document is created.\n\n`session` is a JSON form field: {\"id\": \"<external session id>\"}. The\nsession id is the idempotency key: a replay returns the SAME job (reset +\nre-enqueued if that job failed).\n\n# see SYSTEM: capability-tiers — 'ai' gate (ai ⊃ voice: the extraction runs a\n# model on the transcript). Principal = the widget key owner.",
         "operationId": "widget_extract_api_widget_extract_post",
         "parameters": [
           {
@@ -24502,7 +24502,7 @@
     },
     "/api/widget/extract/{job_id}": {
       "get": {
-        "description": "Poll a widget-extract job. `variables` is null unless status == done.",
+        "description": "Poll a widget-extract job. `variables`, `field_status` and `trace` are\nnull unless status == done (and for jobs finished before they existed).",
         "operationId": "widget_extract_status_api_widget_extract__job_id__get",
         "parameters": [
           {
@@ -24545,6 +24545,63 @@
           }
         },
         "summary": "Widget Extract Status"
+      }
+    },
+    "/api/widget/extract/{job_id}/feedback": {
+      "post": {
+        "description": "Store the doctor-approved variables beside a done job's result.\n\nStored verbatim; a repeat replaces the previous copy. Nothing is compared or\nclassified on receipt: the benchmark reviews the accumulated triples later.",
+        "operationId": "widget_extract_feedback_api_widget_extract__job_id__feedback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Widget Extract Feedback"
       }
     },
     "/api/widget/info": {
@@ -24631,6 +24688,44 @@
           }
         },
         "summary": "Widget Note"
+      }
+    },
+    "/api/widget/schema": {
+      "get": {
+        "description": "The key's protocol shape: every key a done job's `variables` can carry,\nwith its source and, for variables, kind/options/default.",
+        "operationId": "widget_schema_api_widget_schema_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Widget Schema"
       }
     },
     "/api/widget/status/{reference_id}": {

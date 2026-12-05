@@ -110,6 +110,21 @@ async def _stt_phase(db, reference_id: str, ref: dict, record_failure) -> str | 
     return transcription
 
 
+async def _extract_trace(source_doc_id: str, version: str, model: str | None) -> dict:
+    """Which rules and models produced a result."""
+    import settings
+
+    # WHY: both model names mirror what the calls actually sent — STT_MODEL is
+    # what transcribe_audio posts, and `model or CHAT_MODEL` is the exact
+    # fallback call_llm_structured applies.
+    return {
+        "document_id": source_doc_id,
+        "config_version": version,
+        "stt_model": await settings.get("STT_MODEL"),
+        "llm_model": model or await settings.get("CHAT_MODEL"),
+    }
+
+
 async def _dry_extract_phase(db, reference_id: str, *, source_doc_id: str,
                              config_doc_id: str, target_doc_id: str, pid: str,
                              title_template: str | None, model: str | None,
@@ -142,13 +157,19 @@ async def _dry_extract_phase(db, reference_id: str, *, source_doc_id: str,
         await dead_letter(record_failure(e), e)
 
     # variables = extracted_data after Compute, before Render — the dict
-    # normalize_extracted already fills with default: for every config variable.
+    # apply_defaults already fills with default: for every config variable.
+    trace = await _extract_trace(source_doc_id, result["config_version"], model)
     await db.query(
         "UPDATE type::record('documents', $id) SET "
         "file_meta.extract.status = 'done', "
         "file_meta.extract.variables = $vars, "
+        "file_meta.extract.field_status = $status, "
+        "file_meta.extract.trace = $trace, "
         "file_meta.extract.finished_at = time::now()",
-        {"id": reference_id, "vars": result["extracted_data"]},
+        {
+            "id": reference_id, "vars": result["extracted_data"],
+            "status": result["field_status"], "trace": trace,
+        },
     )
     logger.info(
         "widget_extract done for ref %s (%d variables)",
@@ -161,10 +182,10 @@ async def _dry_extract_phase(db, reference_id: str, *, source_doc_id: str,
 # transcription_complete → extraction chain — hangs forever on a dropped
 # cross-process event and fires the wet hook (a document appears); and a task on
 # the transcription queue would hold an STT slot for the ~60 s of LLM. One
-# recording per appointment is the load; revisit when T5 batches. The LLM half
+# recording per appointment is the load; revisit under batch load. The LLM half
 # also runs WITHOUT the _extractor_concurrency semaphore (that guard is the
 # web-process MCP path's); arq's max_jobs on the default worker is the only
-# bound — what T5's runner inherits and must decide on.
+# bound — what a batch runner inherits and must decide on.
 async def widget_extract_task(
     ctx, reference_id: str, *,
     source_doc_id: str, config_doc_id: str, target_doc_id: str,

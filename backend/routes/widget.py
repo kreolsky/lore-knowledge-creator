@@ -1,9 +1,8 @@
-"""Widget routes — desktop recorder upload, status, note, batch extract."""
+"""Widget routes — desktop recorder upload, status, note, batch extract, schema, feedback."""
 # ARCH: API-key auth (not JWT). Desktop widget authenticates via per-document
 # API keys resolved by get_api_key_context, bypassing session cookies entirely.
-# ARCH (plan widget-extract-batch-api): /api/widget/extract is a SEPARATE surface
-# from /api/widget/upload on purpose — upload promises the transcription_complete
-# → wet-extraction path; extract promises NO document. The two coexist on one key.
+# ARCH: /api/widget/extract is a SEPARATE surface from /api/widget/upload on
+# purpose — upload promises the transcription_complete → wet-extraction path; extract promises NO document. The two coexist on one key.
 # ARCH: /api/widget/note is the note ingress —
 # a system note that ARRIVED FROM OUTSIDE. It flags the key owner via
 # inbox.mark_arrived (notes default ON) and emits note_session_created inline
@@ -14,9 +13,10 @@
 import json
 import logging
 import mimetypes
+from typing import Any
 
 from documents.service import find_reference_by_idempotency_key
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
 from files_util import (
     AUDIO_CHUNK_SIZE,
     detect_media_type,
@@ -25,7 +25,14 @@ from files_util import (
 )
 from inbox import KIND_NOTE, KIND_REF, mark_arrived
 from notes_service import create_system_note
-from pipeline.extractor.params import resolve_extractor_params
+from pipeline.core.config import (
+    config_version,
+    fetch_child_rows,
+    mark_table_attr_keys,
+    resolve_ranges_doc,
+    resolve_variables_sections,
+)
+from pipeline.extractor.params import extractor_config_rows, resolve_extractor_params
 from pipeline.extractor.runner import PIPELINE_AUTHOR_ID
 from pydantic import BaseModel, ValidationError
 from tiers import require_tier
@@ -51,6 +58,12 @@ logger = logging.getLogger(__name__)
 # other bound. 100_000 chars ≈ a long session transcript; a real recording's
 # text lands well below it.
 MAX_WIDGET_NOTE_BODY = 100_000
+
+# WHY: doctor feedback is stored whole in the reference's file_meta, so one key
+# cannot pile unbounded blobs there; a real approved protocol is a few KB.
+MAX_WIDGET_FEEDBACK_BYTES = 100_000
+
+_ONE_CONFIG_DETAIL = "one agent config per widget document"
 
 
 class WidgetNoteBody(BaseModel):
@@ -290,15 +303,11 @@ async def _resolve_single_extract_config(reference_id: str, ctx: dict):
 
     Uses the SAME resolver the editor and MCP use (incl. its require_project_full
     gate on the key-owning user) — 0 rows raises the resolver's own 400. >1 row
-    is ambiguous for this surface until T4 adds the protocol switch.
+    is ambiguous for this surface: the key IS the protocol.
     """
     params_list = await resolve_extractor_params(reference_id, ctx["user"])
     if len(params_list) > 1:
-        raise HTTPException(
-            status_code=400,
-            detail="session.protocol is not implemented yet; "
-                   "one agent config per widget document",
-        )
+        raise HTTPException(status_code=400, detail=_ONE_CONFIG_DETAIL)
     return params_list[0]
 
 
@@ -418,9 +427,9 @@ async def widget_extract(
     """Upload one recording under a widget key; receive a job that turns it into
     the config's variables as JSON — no document is created.
 
-    `session` is a JSON form field: {"id": "<external session id>", "protocol":
-    "<reserved, T4>"}. The session id is the idempotency key: a replay returns
-    the SAME job (reset + re-enqueued if that job failed).
+    `session` is a JSON form field: {"id": "<external session id>"}. The
+    session id is the idempotency key: a replay returns the SAME job (reset +
+    re-enqueued if that job failed).
 
     # see SYSTEM: capability-tiers — 'ai' gate (ai ⊃ voice: the extraction runs a
     # model on the transcript). Principal = the widget key owner.
@@ -450,12 +459,11 @@ async def widget_extract(
     return await _create_extract_job(file, mime, original_name, ctx, sess, idem)
 
 
-@router.get("/api/widget/extract/{job_id}")
-async def widget_extract_status(
-    job_id: str,
-    ctx: dict = Depends(get_api_key_context),
-):
-    """Poll a widget-extract job. `variables` is null unless status == done."""
+async def _owned_job(job_id: str, ctx: dict) -> dict:
+    """The job's reference row, if it lives under this key's document.
+
+    404 — not a reference; 403 — a reference of another document.
+    """
     ref = await fetch_one("documents", job_id)
     if not ref or not is_ref_row(ref):
         raise HTTPException(status_code=404, detail="Job not found")
@@ -464,13 +472,112 @@ async def widget_extract_status(
             status_code=403,
             detail="Reference does not belong to this key's document",
         )
+    return ref
 
-    state = _extract_state(ref)
+
+@router.get("/api/widget/extract/{job_id}")
+async def widget_extract_status(
+    job_id: str,
+    ctx: dict = Depends(get_api_key_context),
+):
+    """Poll a widget-extract job. `variables`, `field_status` and `trace` are
+    null unless status == done (and for jobs finished before they existed)."""
+    state = _extract_state(await _owned_job(job_id, ctx))
     status = state.get("status")
+    done = status == "done"
     return {
         "job_id": job_id,
         "status": status,
-        "variables": state.get("variables") if status == "done" else None,
+        "variables": state.get("variables") if done else None,
+        "field_status": state.get("field_status") if done else None,
+        "trace": state.get("trace") if done else None,
         "transcript_ref": job_id,
         "error": state.get("error"),
     }
+
+
+@router.post("/api/widget/extract/{job_id}/feedback")
+async def widget_extract_feedback(
+    job_id: str,
+    body: Any = Body(...),
+    ctx: dict = Depends(get_api_key_context),
+):
+    """Store the doctor-approved variables beside a done job's result.
+
+    Stored verbatim; a repeat replaces the previous copy. Nothing is compared or
+    classified on receipt: the benchmark reviews the accumulated triples later.
+    """
+    # WHY: hand-validated, not a pydantic model — the partner contract names 400
+    # for a malformed body (as for `session`), and a model would answer 422.
+    variables = body.get("variables") if isinstance(body, dict) else None
+    if not isinstance(variables, dict):
+        raise HTTPException(
+            status_code=400,
+            detail='body must be a JSON object: {"variables": {...}}',
+        )
+    state = _extract_state(await _owned_job(job_id, ctx))
+    if state.get("status") != "done":
+        raise HTTPException(status_code=409, detail="Feedback is accepted only for a done job")
+    size = len(json.dumps(variables, ensure_ascii=False).encode())
+    if size > MAX_WIDGET_FEEDBACK_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Feedback too large (max {MAX_WIDGET_FEEDBACK_BYTES} bytes)",
+        )
+    db = await get_db()
+    await db.query(
+        "UPDATE type::record('documents', $id) SET "
+        "file_meta.extract.feedback = { variables: $vars, received_at: time::now() }",
+        {"id": job_id, "vars": variables},
+    )
+    return {"job_id": job_id, "feedback": "stored"}
+
+
+@router.get("/api/widget/schema")
+async def widget_schema(ctx: dict = Depends(get_api_key_context)):
+    """The key's protocol shape: every key a done job's `variables` can carry,
+    with its source and, for variables, kind/options/default."""
+    rows = await extractor_config_rows(ctx["scope_root"], ctx["project_id"], ctx["user"])
+    if len(rows) > 1:
+        raise HTTPException(status_code=400, detail=_ONE_CONFIG_DETAIL)
+    config_doc_id = extract_id(rows[0].get("config_doc_id"))
+    doc = await fetch_one("documents", ctx["scope_root"])
+    config_doc = await fetch_one("documents", config_doc_id)
+    if not config_doc:
+        raise HTTPException(status_code=400, detail="Agent config document not found")
+    child_rows = await fetch_child_rows(config_doc_id)
+    return {
+        "document_id": ctx["scope_root"],
+        "document_title": doc.get("title") if doc else None,
+        "config_version": config_version(config_doc, child_rows),
+        "fields": await _schema_fields(config_doc_id, child_rows),
+    }
+
+
+async def _schema_fields(config_doc_id: str, child_rows: list[dict]) -> list[dict]:
+    """variable, calculate and mark entries, in the order the run emits them."""
+    (variables, types, calculations, enums, kinds, defaults, _, _, _) = (
+        await resolve_variables_sections(config_doc_id, rows=child_rows)
+    )
+    fields = [
+        {"name": name, "source": "variable",
+         "kind": kinds.get(name) or types.get(name),
+         "options": enums.get(name), "default": defaults.get(name)}
+        for name in variables
+    ]
+    fields += [_bare_field(name, "calculate") for name in calculations]
+    # Same binding rule and naming as apply_mark_tables (compute.py): a table
+    # named after a variable or calculate: output, with output attributes,
+    # emits `<table>_<attr>`.
+    ranges = await resolve_ranges_doc(config_doc_id, rows=child_rows)
+    bound = {*variables, *calculations}
+    fields += [
+        _bare_field(f"{table_name}_{attr}", "mark")
+        for table_name, table in ranges.items() if table_name in bound
+        for attr in mark_table_attr_keys(table)
+    ]
+    return fields
+
+
+def _bare_field(name: str, source: str) -> dict:
+    return {"name": name, "source": source, "kind": None, "options": None, "default": None}

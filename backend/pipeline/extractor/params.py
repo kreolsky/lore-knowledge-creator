@@ -64,6 +64,27 @@ class ExtractorParams:
     config_id: str | None = None
 
 
+async def extractor_config_rows(doc_id: str, project_id: str, user: dict) -> list[dict]:
+    """The extractor agent_configs rows on a document, behind the launch gate.
+
+    Raises 403 (require_project_full) or 400 (no agent config for the document).
+    """
+    # INVARIANT(security): pipeline permission is checked ONCE, HERE, at launch — writes
+    # made while it runs are never re-authorized per step, on any calling surface.
+    # Why: consent is given at activation ("run this pipeline, writing here"); the scope
+    # limit on the output point keeps it meaningful. A key-scope narrowing is not the model.
+    await require_project_full(project_id, user)
+
+    db = await get_db()
+    rows = await db.query(
+        f"SELECT * FROM agent_configs WHERE document_id = $did AND {EXTRACTOR_ROWS} AND deleted_at IS NONE",
+        {"did": doc_id},
+    )
+    if not rows:
+        raise HTTPException(status_code=400, detail="No agent config for this document")
+    return rows
+
+
 async def resolve_extractor_params(reference_id: str, user: dict) -> list[ExtractorParams]:
     """Resolve every matching agent_configs row for a reference.
 
@@ -87,19 +108,7 @@ async def resolve_extractor_params(reference_id: str, user: dict) -> list[Extrac
         raise HTTPException(status_code=400, detail="Reference has no parent document")
 
     project_id = extract_id(ref.get("project_id", ""))
-    # INVARIANT(security): pipeline permission is checked ONCE, HERE, at launch — writes
-    # made while it runs are never re-authorized per step, on any calling surface.
-    # Why: consent is given at activation ("run this pipeline, writing here"); the scope
-    # limit on the output point keeps it meaningful. A key-scope narrowing is not the model.
-    await require_project_full(project_id, user)
-
-    db = await get_db()
-    rows = await db.query(
-        f"SELECT * FROM agent_configs WHERE document_id = $did AND {EXTRACTOR_ROWS} AND deleted_at IS NONE",
-        {"did": doc_id},
-    )
-    if not rows:
-        raise HTTPException(status_code=400, detail="No agent config for this document")
+    rows = await extractor_config_rows(doc_id, project_id, user)
 
     return [
         ExtractorParams(
@@ -116,4 +125,4 @@ async def resolve_extractor_params(reference_id: str, user: dict) -> list[Extrac
     ]
 
 
-__all__ = ["EXTRACTOR_ROWS", "ExtractorParams", "resolve_extractor_params"]
+__all__ = ["EXTRACTOR_ROWS", "ExtractorParams", "extractor_config_rows", "resolve_extractor_params"]

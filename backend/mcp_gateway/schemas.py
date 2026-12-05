@@ -307,6 +307,15 @@ _GATEWAY_OUTPUT_SCHEMAS: dict[str, dict] = {
             "extracted_data": {"type": "object"},
             "rendered_markdown": {"type": "string"},
             "variable_duplicates": {"type": "array", "items": {"type": "string"}},
+            "field_status": {
+                "type": "object",
+                "description": "Per extracted_data key: extracted | default | empty | computed.",
+                "additionalProperties": {"type": "string"},
+            },
+            "config_version": {
+                "type": "string",
+                "description": "Fingerprint of the config content; any config edit changes it.",
+            },
             "resolved": {
                 "type": "object",
                 "description": "The resolved inputs the run used (parity evidence).",

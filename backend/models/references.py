@@ -1,4 +1,4 @@
-"""Pydantic models: references domain (split out of the former models.py).
+"""Pydantic models: references domain.
 
 # ARCH: these typed models are the request/response boundary of the /api/references
 # facade — a PERMANENT public-API abstraction, not a compat shim. Internally
@@ -65,12 +65,10 @@ class WidgetSession(BaseModel):
     The `id` is the clinic-side appointment/session id: it becomes the
     idempotency key component, so a replay of the same id returns the SAME job
     instead of a duplicate row (the collision class of 883 docs / 867 values in
-    cir/docs/00-handoff.md). `protocol` is reserved for T4 (protocol → config
-    selection): accepted and stored, never read.
+    cir/docs/00-handoff.md).
     """
 
     id: str
-    protocol: str | None = None
 
     @field_validator("id")
     @classmethod

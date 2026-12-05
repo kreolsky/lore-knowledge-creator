@@ -1,6 +1,6 @@
 """widget_extract_task — STT + dry extractor on one arq job, no document.
 
-Plan widget-extract-batch-api: the task transcribes the widget recording, writes
+The task transcribes the widget recording, writes
 the transcript through set_content (backplane-visible), then runs the DRY
 extractor and stores variables in file_meta.extract. It NEVER emits
 transcription_complete (that is the wet hook's trigger) and never creates a
@@ -82,6 +82,7 @@ async def _run_task(task_kwargs=None, *, transcribe_return="transcript text",
 
     dry_return = dry_return or {
         "extracted_data": {"Doctor": "House"}, "rendered_markdown": "", "variable_duplicates": [],
+        "field_status": {"Doctor": "extracted"}, "config_version": "abc123def456",
     }
     transcribe = AsyncMock(return_value=transcribe_return)
     if transcribe_error:
@@ -130,6 +131,9 @@ async def test_happy_path_writes_statuses_variables_and_nested_queries(test_db):
     ref, extract = await _state()
     assert extract["status"] == "done"
     assert extract["variables"] == {"Doctor": "House"}
+    assert extract["field_status"] == {"Doctor": "extracted"}
+    assert extract["trace"]["document_id"] == SRC_DOC
+    assert extract["trace"]["config_version"] == "abc123def456"
     assert extract["session"] == {"id": "sess-task"}
     assert extract.get("finished_at") is not None
     assert ref["processing_status"] == "processing"  # set_content is mocked in this test
