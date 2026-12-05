@@ -10,6 +10,10 @@ import logging
 
 import settings
 from artifacts import ARTIFACT_CONTENT_GATE
+from textmatch import (
+    FTS_SCORE_SQL,
+    fts_any_token_pred,
+)
 
 # The stop-word set, stop-word stripper and snippet-anchor ladder live in
 # textmatch.py (shared with the UI search route — agent layering must not be
@@ -95,7 +99,7 @@ def _build_direct_hit(r: dict, *, snippet: str) -> dict:
 
 
 async def _union_candidate_rows(
-    db, *, select_cands: str, contains_pred: str,
+    db, *, select_cands: str, select_scored: str, contains_pred: str,
     project_id: str, query: str, scope_params: dict, warnings: list[str],
 ) -> list:
     """Semantic mode's FTS∪CONTAINS union scan, with the CONTAINS fallback.
@@ -109,19 +113,19 @@ async def _union_candidate_rows(
     # themselves the same way; a CONTAINS-only recall that reads as full recall
     # is exactly the silent degradation this surface bans.
     """
-    # `$qfts` is the stop-word-stripped query — SurrealDB FULLTEXT matches ANY
-    # token (OR), so a natural-language query fan-outs to every doc sharing a
+    # `$qfts` is the stop-word-stripped query — the FULLTEXT disjunct matches ANY
+    # token (fts_any_token_pred), so a natural-language query fan-outs to every doc sharing a
     # function word. Stripping cuts `'что…владельца'` 111→6 on the dev project
     # (S1.0). Falls back to the raw query when stripping empties it, so a query
     # of only stop words still searches.
     qfts = _strip_stop_words(query) or query
     try:
         cand_rows = await db.query(
-            select_cands
-            + "AND ((title @0@ $qfts OR (" + ARTIFACT_CONTENT_GATE + " AND content @1@ $qfts)) "
+            select_scored
+            + "AND (" + fts_any_token_pred("qfts", ARTIFACT_CONTENT_GATE) + " "
             "OR string::lowercase(title ?? '') CONTAINS string::lowercase($q) "
             "OR (" + ARTIFACT_CONTENT_GATE + " AND string::lowercase(content ?? '') CONTAINS string::lowercase($q))) "
-            "LIMIT 200",
+            "ORDER BY fts_score DESC LIMIT 200",
             {"pid": project_id, "q": query, "qfts": qfts, **scope_params},
         )
         if isinstance(cand_rows, str):
@@ -139,7 +143,15 @@ async def _union_candidate_rows(
         )
 
 
-def _candidate_sql(allowed: set[str] | None) -> tuple[str, dict]:
+_CANDIDATE_COLS = (
+    "meta::id(id) AS id, title, content, is_reference, parent_id, "
+    "is_memory, updated_at, sort_key"
+)
+
+
+def _candidate_sql(
+    allowed: set[str] | None, cols: str = _CANDIDATE_COLS,
+) -> tuple[str, dict]:
     """The candidate-pool SELECT + its subtree-scope params (T5: scope the pool
     to the subtree when scoped). Content rides along — the snippet and the
     content-tier scoring need it."""
@@ -148,8 +160,7 @@ def _candidate_sql(allowed: set[str] | None) -> tuple[str, dict]:
     )
     scope_params: dict = {"allowed": list(allowed)} if allowed is not None else {}
     select_cands = (
-        "SELECT meta::id(id) AS id, title, content, is_reference, parent_id, "
-        "is_memory, updated_at, sort_key FROM documents "
+        "SELECT " + cols + " FROM documents "
         "WHERE project_id = $pid AND deleted_at IS NONE "
         + scope_clause
     )
@@ -260,8 +271,11 @@ async def _lexical_candidate_rows(
             project_id=project_id, query=query, scope_params=scope_params,
         )
     else:
+        select_scored, _ = _candidate_sql(
+            allowed, _CANDIDATE_COLS + f", {FTS_SCORE_SQL} AS fts_score")
         cand_rows = await _union_candidate_rows(
-            db, select_cands=select_cands, contains_pred=contains_pred,
+            db, select_cands=select_cands, select_scored=select_scored,
+            contains_pred=contains_pred,
             project_id=project_id, query=query, scope_params=scope_params,
             warnings=warnings,
         )

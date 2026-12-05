@@ -111,7 +111,7 @@ export function createAgentSlice(set: Set, get: Get): AgentSlice {
       // persona (see INVARIANT in backend/chat_sessions/update.py), compaction
       // continuations included, which share no thread_id the client could match —
       // a same-scope re-read (keeps the active chat) replaces the list so every
-      // row's origin_persona_id and persona_memory mark follow what the server wrote.
+      // row follows what the server wrote.
       const projectId = useAppStore.getState().currentProject?.project_id;
       if (projectId) await get().loadSessions(projectId, get().documentId ?? undefined);
     },

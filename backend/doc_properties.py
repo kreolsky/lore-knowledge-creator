@@ -60,6 +60,7 @@ from page_lock import locked_doc_ids
 
 import event_bus
 from db import get_db
+from db.tree import get_descendant_ids
 from scope import resolve_search_subtree
 
 logger = logging.getLogger(__name__)
@@ -232,6 +233,23 @@ _VISIBLE_WHERE = (
     "AND (props IS NOT NONE OR props_error IS NOT NONE)"
 )
 
+#: The title of a folder whose subtree no property query sees.
+TRASH_FOLDER_TITLE = ".trash"
+
+
+async def _trashed_ids(db, project_id: str) -> set[str]:
+    """Ids of every live `.trash` folder of the project and of its descendants."""
+    folders = await db.query(
+        "SELECT meta::id(id) AS id FROM documents WHERE project_id = $pid "
+        "AND title = $title AND deleted_at IS NONE",
+        {"pid": project_id, "title": TRASH_FOLDER_TITLE},
+    ) or []
+    hidden: set[str] = set()
+    for folder in folders:
+        hidden.add(folder["id"])
+        hidden.update(await get_descendant_ids(folder["id"], project_id))
+    return hidden
+
 
 def _json_equal(stored, wanted) -> bool:
     """Exact equality on the JSON value: `1` matches `1`, not `"1"`;
@@ -277,10 +295,15 @@ async def visible_header_docs(
         f"FROM documents WHERE {_VISIBLE_WHERE} ORDER BY created_at, id",
         {"pid": project_id},
     )
-    locked = await locked_doc_ids(user["user_id"])
+    # WHY: a document inside a `.trash` folder (any depth, any level of the
+    # tree) is not visible to a property query.
+    # `.trash` is where an agent with a read-write key "deletes" a task — no
+    # agent tool reaches the product trash (`deleted_at`) — so a task moved there
+    # must not be offered again by next_task / find_documents.
+    hidden = await locked_doc_ids(user["user_id"]) | await _trashed_ids(db, project_id)
     return [
         row for row in rows or []
-        if row.get("id") not in locked
+        if row.get("id") not in hidden
         and (allowed is None or row.get("id") in allowed)
     ]
 

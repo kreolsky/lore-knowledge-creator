@@ -1270,6 +1270,18 @@ DEFINE FIELD IF NOT EXISTS memory.threads[*].title ON chat_sessions TYPE option<
 DEFINE FIELD IF NOT EXISTS memory.error ON chat_sessions TYPE option<string>;
 -- How many «In effect now» regime lines the block carried; > 0 marks it final like chats.
 DEFINE FIELD IF NOT EXISTS memory.regimes ON chat_sessions TYPE option<int>;
+-- Topics the agent marked open in THIS conversation on the user's words (`open_topic`,
+-- routes/tool_api/chat_recall.py) — on the session because the chat may have no toc yet.
+-- «Left open» lists them beside the labelled ones; close_topic closes them in place.
+DEFINE FIELD IF NOT EXISTS opened_topics ON chat_sessions TYPE option<array<object>>;
+DEFINE FIELD IF NOT EXISTS opened_topics[*].message_id ON chat_sessions TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS opened_topics[*].title ON chat_sessions TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS opened_topics[*].outcome ON chat_sessions TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS opened_topics[*].outcome_quote ON chat_sessions TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS opened_topics[*].opened_by ON chat_sessions TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS opened_topics[*].opened_at ON chat_sessions TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS opened_topics[*].closed_at ON chat_sessions TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS opened_topics[*].closed_in ON chat_sessions TYPE option<string>;
 
 -- ARCH: what earlier conversations this chat was reminded of on its own — the
 -- persona auto-recall (backend/chat_auto_recall.py):
@@ -1368,6 +1380,9 @@ DEFINE FIELD IF NOT EXISTS topics[*].facts[*].text       ON chat_tocs TYPE optio
 DEFINE FIELD IF NOT EXISTS topics[*].facts[*].message_id ON chat_tocs TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS topics[*].closed_at   ON chat_tocs TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS topics[*].closed_in   ON chat_tocs TYPE option<string>;
+-- The user's words that left an open/postponed topic so — without them it is not open
+-- (is_open, jobs/tasks/chat_topics_answer.py).
+DEFINE FIELD IF NOT EXISTS topics[*].outcome_quote ON chat_tocs TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS version       ON chat_tocs TYPE option<int>;
 DEFINE INDEX IF NOT EXISTS idx_chat_tocs_user_project ON chat_tocs FIELDS user_id, project_id;
 

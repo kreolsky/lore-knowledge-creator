@@ -39,7 +39,7 @@ async def test_falls_back_to_substring_when_fts_unavailable(client, fts_project,
     orig_query = db.query
 
     async def flaky(sql, *args, **kwargs):
-        if "@0@" in sql:
+        if "@0,OR@" in sql:
             raise RuntimeError("simulated: FTS index absent")
         return await orig_query(sql, *args, **kwargs)
 
@@ -80,6 +80,23 @@ async def _seed_doc(test_db, *, doc_id: str, project_id: str, title: str,
 
 
 # S1 — the lexical layer gets morphology =====================================
+
+
+# TEST-WHY: cross-process-contract — SurrealDB v4 turned a bare `@N@` into an all-tokens match, so a not-yet-embedded doc vanished on any query word it lacked; this binds the real engine's any-token semantics.
+async def test_lexical_layer_matches_any_query_token(test_db, fts_project):
+    pid, uid, _token = fts_project
+    await _seed_doc(
+        test_db, doc_id="kestrel-any", project_id=pid,
+        title="Kestrel Station log",
+        content="## Hydroponics\nHumidity is held at 68 percent.",
+    )
+    from agent.readonly_executors import _search_materials_exec
+
+    res = await _search_materials_exec(
+        project_id=pid, user=_user(uid), query="hydroponics humidity level", k=5,
+    )
+    direct_ids = [h["document_id"] for h in res["hits"] if h.get("source") in ("direct", "both")]
+    assert direct_ids[:1] == ["kestrel-any"], res
 
 
 # S2 — fuse the layers by rank (RRF) =========================================

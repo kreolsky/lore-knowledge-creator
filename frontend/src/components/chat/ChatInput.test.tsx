@@ -57,7 +57,8 @@ vi.mock('../../hooks/useSimpleVoiceRecording', () => ({
   useSimpleVoiceRecording: () => ({ recording: false, transcribing: false, toggleRecording: vi.fn(), cancelRecording }),
 }));
 vi.mock('./chat-input-hooks', () => ({
-  useSystemPrompts: () => ({ systemPrompts: [], activeSystemPromptTitle: null }),
+  useSystemPrompts: () => ({ systemPrompts: [] }),
+  personaTitle: () => null,
   useAttachmentBudget: () => ({
     projectedAttachmentBytes: 0,
     attachmentsOverLimit: false,

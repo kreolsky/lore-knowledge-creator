@@ -22,6 +22,8 @@ from agent_tools.specs.chat_recall import (
     CLOSE_TOPIC_TOOL,
     EXPORT_CHAT_TOOL,
     LIST_MY_CHATS_TOOL,
+    LIST_OPEN_TOPICS_TOOL,
+    OPEN_TOPIC_TOOL,
     READ_MY_CHAT_TOOL,
     SEARCH_MY_CHATS_TOOL,
     VIEW_CHAT_IMAGE_TOOL,
@@ -103,12 +105,14 @@ from models import (
     ToolImportSubtreeMd,
     ToolListDocumentVersions,
     ToolListMyChats,
+    ToolListOpenTopics,
     ToolListPipelines,
     ToolListSecrets,
     ToolMoveChat,
     ToolMoveDocument,
     ToolNextReference,
     ToolNextTask,
+    ToolOpenTopic,
     ToolPipelineRuns,
     ToolReadDocument,
     ToolReadMyChat,
@@ -491,12 +495,22 @@ register(ToolEntry(
     handler_path="routes.tool_api.chat_recall:tool_export_chat",
     surfaces=_AGENT_HTTP,
 ))
-# close_topic: the pack's one write — a «Left open» topic THIS chat received,
-# closed by the user's words. Mutating without `apply`, so never held; the
-# scope is the calling chat's own memory record (the handler's INVARIANT).
+# The open-topics trio: close_topic / open_topic write on the user's words
+# (mutating without `apply`, so never held; scopes are the handlers' INVARIANTs),
+# list_open_topics reads what «Left open» gave this chat, or everything.
 register(ToolEntry(
     spec=CLOSE_TOPIC_TOOL, request_model=ToolCloseTopic,
     handler_path="routes.tool_api.chat_recall:tool_close_topic",
+    surfaces=_AGENT_HTTP,
+))
+register(ToolEntry(
+    spec=OPEN_TOPIC_TOOL, request_model=ToolOpenTopic,
+    handler_path="routes.tool_api.chat_recall:tool_open_topic",
+    surfaces=_AGENT_HTTP,
+))
+register(ToolEntry(
+    spec=LIST_OPEN_TOPICS_TOOL, request_model=ToolListOpenTopics,
+    handler_path="routes.tool_api.chat_recall:tool_list_open_topics",
     surfaces=_AGENT_HTTP,
 ))
 # The fact-saving pair: agent-only, the memory skill's capture from THIS

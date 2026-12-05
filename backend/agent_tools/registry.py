@@ -13,7 +13,7 @@
 # bool) and read with no default — a tool that omits it fails at registration.
 # Why: the derivation `mutating_names()` is the single source for
 # agent.tools.MUTATING_TOOLS; a silent default would let a new tool
-# fall out of the mutating set (no `apply` injection — the call falls to the model default `confirm` (`backend/models/tools.py:210`), so a user's `auto` preference is ignored and every call asks; a read-tool timeout that cuts that parked approval ask after 120 s; no empty-arguments guard) with nothing failing.
+# fall out of the mutating set (no `apply` injection — the call falls to the model default `confirm` (`backend/models/tools/tasks.py:25`), so a user's `auto` preference is ignored and every call asks; a read-tool timeout that cuts that parked approval ask after 120 s; no empty-arguments guard) with nothing failing.
 """
 from __future__ import annotations
 

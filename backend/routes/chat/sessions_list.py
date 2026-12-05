@@ -17,7 +17,6 @@ from surrealdb import AsyncSurreal
 from access import get_document_access, get_project_access
 from auth import get_current_user
 from db import extract_id, fetch_one, get_ancestor_ids, get_db
-from jobs.tasks.chat_topics import mark_persona_memory
 from models import is_ref_row
 from routes.chat._router import router
 from routes.chat.messages import load_session_messages
@@ -376,9 +375,6 @@ async def list_sessions(
         )
         for r in page
     ]
-    # The list row marks a chat whose persona has conversation memory ON (the
-    # persona's frontmatter is server-side only; its title the client has).
-    await mark_persona_memory(db, user["user_id"], project_id, serialized)
     await _mark_running(page, serialized)
     if not with_active_messages:
         return serialized

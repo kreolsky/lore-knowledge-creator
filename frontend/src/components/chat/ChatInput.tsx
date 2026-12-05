@@ -23,7 +23,7 @@ import type { LinkTarget } from '../../events/event-types';
 import { contextNudgeCrossed, contextNudgeThresholds } from '../../utils/context-nudge';
 import { attachImage } from '../../chat/attach-image';
 import { effectiveCap, appendDraft } from '../../store/chat-store/misc-slice';
-import { useSystemPrompts, useAttachmentBudget } from './chat-input-hooks';
+import { useSystemPrompts, useAttachmentBudget, personaTitle } from './chat-input-hooks';
 import { useMemoryPersonas } from './useMemoryPersonas';
 
 
@@ -156,14 +156,9 @@ export function ChatInput() {
   const activeSystemPromptId = activeSession?.system_prompt_id ?? null;
   const effectiveSystemPromptId = activeSession ? activeSystemPromptId : ghostSystemPromptId;
   const documents = useAppStore(s => s.documents);
-  // ARCH: a persona is
-  // any DIRECT child document of the Personas folder (the reserved doc whose
-  // system_role === 'system_prompt'), identified by parent_id — NOT by a role
-  // tag. Plain docs (no is_system/role) added there are selectable personas. The
-  // legacy project prompts-folder picker (projects.system_prompts_doc_id) is
-  // removed. Personas ≡ system prompts: chat_sessions.system_prompt_id is the
-  // selected persona doc id. (Derived state lives in useSystemPrompts.)
-  const { systemPrompts, activeSystemPromptTitle } = useSystemPrompts(documents, effectiveSystemPromptId);
+  // see ARCH in chat-input-hooks.ts useSystemPrompts
+  const { systemPrompts } = useSystemPrompts(documents);
+  const activeSystemPromptTitle = personaTitle(documents, effectiveSystemPromptId);
   const memoryPersonas = useMemoryPersonas(projectId, systemPrompts);
   // The trigger shows Brain for a memory-ON persona, ScrollText otherwise — only the icon differs.
   // Default (no persona) is the id '' — memory can be on for it through the admin/profile layers.
@@ -230,12 +225,7 @@ export function ChatInput() {
   // silent 413 at send time.
   const { projectedAttachmentBytes, attachmentsOverLimit } = useAttachmentBudget(maxAttachmentMb, images);
 
-  // INVARIANT: a selected persona ALONE permits an  Why: a persona is a complete instruction with doc metadata attached, so a persona-scoped turn may send an empty body; without a persona an empty send is blocked.
-  // empty message — a persona is a complete instruction and the working
-  // document's metadata is always attached to a doc-scoped turn. The legacy
-  // `&& hasContext` clause is dropped. Why: the common flow is "pick a persona
-  // + an open document"; requiring extra attached content would block it. Pure
-  // logic lives in chat/send-gate.ts (unit-tested).
+  // see INVARIANT in chat/send-gate.ts
   const canSend = computeCanSend({
     text,
     imagesCount: images.length,

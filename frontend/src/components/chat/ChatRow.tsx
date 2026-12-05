@@ -13,6 +13,7 @@ import { formatDate } from '../../utils/format';
 import { InlineRenameInput, IconButton, ListPill, RowActions, type ListPillActiveColor } from '../ui';
 import { useArmedAction } from '../../hooks/useArmedAction';
 import { ListRow } from './ListRow';
+import { personaTitle } from './chat-input-hooks';
 
 interface ChatRowProps {
   session: ChatSession;
@@ -37,9 +38,11 @@ interface ChatRowProps {
   // the list can anchor + lazy-fetch the last message.
   onBodyHover?: (sessionId: string, el: HTMLElement) => void;
   onBodyHoverLeave?: (e?: React.MouseEvent) => void;
+  /** The chat's persona has conversation memory ON — the Brain mark. */
+  memoryOn?: boolean;
 }
 
-export const ChatRow = memo(function ChatRow({ session, isActive, activeColor = 'accent', onSelect, onDelete, onRename, onParentHover, onParentHoverLeave, onBodyHover, onBodyHoverLeave }: ChatRowProps) {
+export const ChatRow = memo(function ChatRow({ session, isActive, activeColor = 'accent', onSelect, onDelete, onRename, onParentHover, onParentHoverLeave, onBodyHover, onBodyHoverLeave, memoryOn = false }: ChatRowProps) {
   const { t } = useTranslation();
   const references = useAppStore(s => s.references);
   const documents = useAppStore(s => s.documents);
@@ -101,21 +104,19 @@ export const ChatRow = memo(function ChatRow({ session, isActive, activeColor = 
     : (isRef ? t('refParentLabel', { title: rawTitle }) : rawTitle);
 
   // The chat's persona (system_prompt_id; null = Default, not shown). Its title
-  // comes from the document tree, the memory flag from the list row.
-  const personaTitle = useMemo<string | null>(
-    () => session.system_prompt_id
-      ? documents.find(d => d.document_id === session.system_prompt_id)?.title ?? null
-      : null,
+  // comes from the document tree, the memory flag from the list (memoryOn).
+  const personaName = useMemo(
+    () => personaTitle(documents, session.system_prompt_id),
     [session.system_prompt_id, documents],
   );
-  const personaLabel = personaTitle ? (
+  const personaLabel = personaName ? (
     // WHY: a plain inline span, not inline-flex — an inline-flex box takes the
     // icon's bottom edge as its baseline and lifts the title off the meta line.
     // The 1em icon (11px = text-ui-xs) sits at -0.125em, centring it on the
     // digits/caps; align-middle centres on half x-height and drops it ~1px.
     <span className="text-text-muted">
-      {session.persona_memory && <Brain size={11} className="inline-block align-[-0.125em] mr-0.5" aria-label={t('chatPersonaMemoryMark')} />}
-      {personaTitle}
+      {memoryOn && <Brain size={11} className="inline-block align-[-0.125em] mr-0.5" aria-label={t('chatPersonaMemoryMark')} />}
+      {personaName}
     </span>
   ) : null;
 

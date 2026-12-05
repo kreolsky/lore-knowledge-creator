@@ -13,6 +13,7 @@ import { emit } from '../../events';
 import { useTranslation } from '../../i18n';
 import { useArmedAction } from '../../hooks/useArmedAction';
 import { ChatBar } from './shared/ChatBar';
+import { personaTitle } from './chat-input-hooks';
 
 export function ChatHeader() {
   const sessions = useChatStore(s => s.sessions);
@@ -88,12 +89,8 @@ export function ChatHeader() {
     const messages = selectBranchPath(useChatStore.getState());
     const documents = useAppStore.getState().documents;
     const model = activeSession?.model || '';
-    // ARCH: the persona label now derives from the
-    // session's SELECTED persona doc (system_prompt_id), not the retired project
-    // prompts-folder. Personas ≡ system prompts.
-    const promptsDocTitle = activeSession?.system_prompt_id
-      ? documents.find(d => d.document_id === activeSession.system_prompt_id)?.title ?? ''
-      : '';
+    // The persona label is the session's selected persona doc (system_prompt_id).
+    const promptsDocTitle = personaTitle(documents, activeSession?.system_prompt_id) ?? '';
 
     const parts: string[] = [];
     if (activeSession?.title) {

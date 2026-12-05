@@ -236,7 +236,7 @@ def _join_items(items: list, separator: str = ", ") -> str:
     """Render a list by joining every gap with separator (default ", ").
 
     A config that wants «X и Y и Z» declares `separator: " и "` on the variable
-    (config.py::_normalize_variable_entry), which lands here verbatim.
+    (config/variables.py::_normalize_variable_entry), which lands here verbatim.
     """
     return separator.join(str(i) for i in items)
 

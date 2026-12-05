@@ -17,12 +17,14 @@ import textwrap
 import agent_skills
 from helpers import skill_frontmatter
 from pipeline.core.config import (
-    _extract_sections,
     _parse_yaml_from_code_block,
-    _ranges_tables_from_content,
-    _resolve_variable_dicts,
     mark_table_attr_keys,
     validate_mark_tables,
+)
+from pipeline.core.config.ranges import _ranges_tables_from_content
+from pipeline.core.config.variables import (
+    _extract_sections,
+    _resolve_variable_dicts,
 )
 
 _CONTENT = (agent_skills.CONFIGS_DIR / "skill_extractor_config.md").read_text(

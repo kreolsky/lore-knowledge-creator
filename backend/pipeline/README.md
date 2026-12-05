@@ -57,7 +57,7 @@ Task failures create an error note attached to the source document via `_create_
 ## Adding a new pipeline
 
 1. Create `pipeline/<name>/` with `flow.py`, `nodes.py`, `runner.py`, `utils.py`.
-2. Reuse `core/config.py` resolvers — they are pipeline-agnostic.
+2. Reuse the `core/config/` package resolvers — they are pipeline-agnostic.
 3. If the new pipeline needs new defaults, extend `core/constants.py` (don't hardcode in nodes).
 4. If it triggers off a new event, write a handler in `runner.py` that filters `agent_configs` by `trigger_event = '<event>'`, and subscribe it in `event_bus` setup (see how `on_transcription_complete` is registered). There is no event allowlist constant — `trigger_event` is a free-form field on the row.
 5. Schema: if storage shape differs from `agent_configs`, add a new table in `surreal/schema.surql`. If you only need a new `trigger_event`, no schema change is required.

@@ -66,7 +66,7 @@ async def test_fts_disjunct_failure_appends_degraded_warning(test_db):
 
     async def fake_query(stmt, params=None):
         s = stmt.lower()
-        if "@0@" in s:
+        if "@0,or@" in s:
             raise RuntimeError("simulated: FTS index absent")
         if "limit 200" in s:
             return [{"id": "d1", "title": "doc", "content": "body",

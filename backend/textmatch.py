@@ -19,8 +19,31 @@ from difflib import SequenceMatcher
 
 from fastapi import HTTPException
 
+
+def fts_any_token_pred(param: str, content_gate: str) -> str:
+    """The FULLTEXT title-OR-content predicate over `$<param>`, matching ANY token.
+
+    # WHY: the match operators carry `,OR` explicitly (`@0,OR@`, `@1,OR@`).
+    # SurrealDB v4 defaults a bare `@N@` to ALL tokens — one query word absent
+    # from the document drops it, so a not-yet-embedded document was unfindable by
+    # "hydroponics humidity level" while "hydroponics humidity" found it, and the
+    # agent answered "not found". The numbered operators pair each field to its
+    # index — the required form for a cross-index OR; `search::score(0|1)` reads
+    # them (FTS_SCORE_SQL).
+    """
+    return (
+        f"(title @0,OR@ ${param} OR ({content_gate} AND content @1,OR@ ${param}))"
+    )
+
+
+# BM25 relevance of a row matched by fts_any_token_pred; 0 for a row that came in
+# by another disjunct (CONTAINS). Ordering the candidate pool by it keeps the LIMIT
+# cutting the weakest any-token matches, not arbitrary ones.
+FTS_SCORE_SQL = "((search::score(0) ?? 0) + (search::score(1) ?? 0))"
+
+
 # Russian stop-word set for the FTS operand. SurrealDB FULLTEXT matches ANY token
-# (OR semantics), so a natural-language query fan-outs to every doc sharing a
+# (fts_any_token_pred), so a natural-language query fan-outs to every doc sharing a
 # particle/conjunction — `'что известно про замок и его владельца'` matched 111 of
 # 240 docs (46%) on the dev project, all in the default rank tier (S1.0 measurement,
 # 2026-08). Stripping the high-frequency function words cut that to 6 with no harm to

@@ -15,9 +15,10 @@ def _parsed(text: str, window: list[dict]) -> list[dict]:
 
 # TEST-WHY: pure-logic-edge — a second window's equal title must join the frozen topic while the first window's unfrozen exchanges are relabelled, never kept twice.
 def test_second_window_stitches_by_title_and_drops_stale_unfrozen_labels():
-    chat = [_ex(m) for m in ("m0", "m1", "m2", "m3")]
+    chat = [_ex("m0", "томаты, вернёмся к ним потом")] + [_ex(m) for m in ("m1", "m2", "m3")]
     first = _parsed(
-        '<think>x</think>[{"title": "Томаты", "synopsis": "s", "turns": [0, 7], "outcome": "open"}, '
+        '<think>x</think>[{"title": "Томаты", "synopsis": "s", "turns": [0, 7], "outcome": "open", '
+        '"outcome_quote": "вернёмся к ним потом"}, '
         '{"title": "Цепь", "synopsis": "c", "turns": [2], "kind": "nonsense"}]',
         chat[:3],
     )

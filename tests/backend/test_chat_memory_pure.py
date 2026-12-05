@@ -8,6 +8,7 @@ from chat_memory import (
     THREADS_WINDOW_DAYS,
     _regime_lines,
     _threads_text,
+    open_threads,
     render_block,
 )
 from routes.chat.completions_harness import _memory_needs_build
@@ -43,26 +44,32 @@ def test_whole_chats_until_the_one_crossing_the_budget():
 NEWEST = datetime(2026, 11, 21, tzinfo=timezone.utc)
 
 
-def _thread_chat(n: int, days_ago: int, *topics: tuple[str, str, str]) -> dict:
-    """A chat whose last message is `days_ago` before the newest chat's; each topic is (title, kind, outcome)."""
+def _thread_chat(n: int, days_ago: int, *topics: tuple) -> dict:
+    """A chat whose last message is `days_ago` before NEWEST; each topic is (title, kind, outcome[, quote])."""
     last_at = NEWEST - timedelta(days=days_ago)
     return {"sid": f"c{n}", "title": f"Chat {n}", "last_at": last_at,
-            "topics": [{"title": t, "kind": k, "outcome": o, "synopsis": "s" * 120, "message_ids": [f"m{n}{i}"]}
-                       for i, (t, k, o) in enumerate(topics)]}
+            "topics": [{"title": t[0], "kind": t[1], "outcome": t[2], "synopsis": "s" * 120,
+                        "message_ids": [f"m{n}{i}"], **({"outcome_quote": t[3]} if len(t) > 3 else {})}
+                       for i, t in enumerate(topics)]}
 
 
-# TEST-WHY: pure-logic-edge — the «Left open» section keeps open and postponed topics only, drops smalltalk, done and rejected ones and chats past the window counted from the NEWEST chat (not today), orders by chat date and then later topic first, respects the limit and 0; render_block places it after the header and charges it to the budget, so threads cost chats.
+# TEST-WHY: pure-logic-edge — «Left open» keeps only open/postponed topics backed by the user's words (outcome_quote), drops an unquoted `open`, smalltalk, done and rejected ones and chats past the window counted from NOW, orders by chat date then later topic first, respects the limit and 0, and `limit=None` lifts limit and window; render_block charges the section to the budget, so threads cost chats.
 def test_threads_section_keeps_open_within_the_window_and_the_limit():
-    newest = _thread_chat(0, 0, ("Свежее решено", "decision", "done"))
+    q = "вернёмся к этому"
+    newest = _thread_chat(0, 0, ("Свежее решено", "decision", "done"), ("Просто кончилось", "bug", "open"))
     chats = [
         newest,
-        _thread_chat(1, 2, ("Ранняя отложена", "plan", "postponed"),
-                     ("Поздняя открыта · с точкой", "bug", "open"), ("Привет", "smalltalk", "open")),
-        _thread_chat(2, 4, ("Тоже открыта", "feature", "open"), ("Отклонено", "idea", "rejected")),
-        _thread_chat(3, THREADS_WINDOW_DAYS, ("На границе окна", "plan", "open")),
-        _thread_chat(4, THREADS_WINDOW_DAYS + 1, ("За окном", "bug", "open")),
+        _thread_chat(1, 2, ("Ранняя отложена", "plan", "postponed", q),
+                     ("Поздняя открыта · с точкой", "bug", "open", q), ("Привет", "smalltalk", "open", q)),
+        _thread_chat(2, 4, ("Тоже открыта", "feature", "open", q), ("Отклонено", "idea", "rejected", q)),
+        _thread_chat(3, THREADS_WINDOW_DAYS, ("На границе окна", "plan", "open", q)),
+        _thread_chat(4, THREADS_WINDOW_DAYS + 1, ("За окном", "bug", "open", q)),
     ]
-    text = _threads_text(list(reversed(chats)), 5)  # the caller's order is not trusted
+
+    def text_of(cs, limit):
+        return _threads_text(open_threads(cs, limit, now=NEWEST))
+
+    text = text_of(list(reversed(chats)), 5)  # the caller's order is not trusted
     assert text.startswith(THREADS_HEADER + "\n")
     head = len(THREADS_HEADER.split("\n"))  # the title line and its paragraph
     lines = text.split("\n")[head:]
@@ -72,11 +79,14 @@ def test_threads_section_keeps_open_within_the_window_and_the_limit():
         "- 2026-11-17 · [open] Тоже открыта (chat c2, from message m20)",
         "- 2026-10-22 · [open] На границе окна (chat c3, from message m30)",
     ]
-    assert _threads_text(chats, 2).split("\n")[head:] == lines[:2]
-    assert _threads_text(chats, 0) == ""
-    assert _threads_text([], 5) == ""
-    settled = [newest, _thread_chat(1, 1, ("Всё сделано", "plan", "done"), ("Привет", "smalltalk", "open"))]
-    assert _threads_text(settled, 5) == "", "nothing left open — no section at all"
+    assert text_of(chats, 2).split("\n")[head:] == lines[:2]
+    assert text_of(chats, 0) == ""
+    assert text_of([], 5) == ""
+    assert [t["title"] for _, t in open_threads(chats, None)][-1] == "За окном", "all = no window"
+    assert text_of(chats, 5) != _threads_text(open_threads(chats, 5, now=NEWEST + timedelta(days=3))), \
+        "the window moves with today, not with the newest chat"
+    settled = [newest, _thread_chat(1, 1, ("Всё сделано", "plan", "done"), ("Привет", "smalltalk", "open", q))]
+    assert text_of(settled, 5) == "", "nothing left open — no section at all"
 
     for chat in chats:
         chat["date"] = chat["last_at"].date().isoformat()

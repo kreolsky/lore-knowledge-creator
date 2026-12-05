@@ -18,9 +18,9 @@
 # and a size (next_window), a full window freezes, a partial one only labels. A
 # toc of an older TOC_VERSION is re-labelled whole, after every due tail, and
 # stays readable until its replacement is complete. The model is the one the
-# chat ran on. The prompt and the exchange rendering are the bench's
-# chunk-v8 exactly as measured (scripts/chat-topics-bench/bench.py) — editing
-# either un-measures the labeller.
+# chat ran on. The exchange rendering is the bench's chunk-v8
+# (scripts/chat-topics-bench/bench.py); the prompt is NOT the measured chunk-v8 —
+# the bench's numbers do not describe it until it is re-run.
 """
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from string import Template
 
 import settings
 from agent_config import parse_persona
@@ -56,7 +57,15 @@ from token_usage import UsageActor, usage_actor
 
 from db import get_db
 from jobs.tasks.chat_topics_answer import (
+    ATTITUDE_MAX,
     CHAT_TOPICS_WINDOW,
+    FACT_MAX,
+    FACTS_MAX,
+    KINDS,
+    MARKS_MAX,
+    OUTCOMES,
+    QUOTE_MAX,
+    THREAD_OUTCOMES,
     TOC_VERSION,
     merge_window,
     next_window,
@@ -81,8 +90,42 @@ CHAT_TOPICS_RERUNS = 3
 # text as (head, tail) — an answer's end carries how the topic ended.
 USER_CLIP, ASSISTANT_CLIP, ANSWER_MAX_TOKENS = 1500, (400, 200), 8000
 
-_PROMPT = (Path(__file__).resolve().parents[2] / "configs" / "chat_topics_prompt.md"
-           ).read_text(encoding="utf-8").rstrip("\n") + "\n\n"
+# WHY the closed lists and limits are substituted from chat_topics_answer: the prompt
+# and the check that enforces it cannot drift. A hint per name, keyed by the closed list
+# itself — a name added to KINDS/OUTCOMES without a hint fails at import.
+_KIND_HINTS = {
+    "feature": "a new capability or an improvement",
+    "bug": "an error, a breakage",
+    "idea": "an idea, a reflection",
+    "decision": "a choice between options",
+    "question": "a question and an explanation",
+    "plan": "a plan of work or of things to do",
+    "personal": "personal: life, tastes, feelings",
+    "smalltalk": "an exchange with no subject that continues no topic: a greeting at the start, chit-chat",
+    "other": "",
+}
+_OUTCOME_HINTS = {
+    "done": "done, or the question is settled",
+    "open": "the user themselves said they will come back to it («вернёмся к этому») or that the question stays open",
+    "postponed": "the user themselves put it off: «потом», «не сейчас», «давай позже»",
+    "rejected": "rejected",
+    "none": "no outcome; a conversation that just broke off or ended without a result is none, not open",
+}
+assert tuple(_KIND_HINTS) == KINDS and tuple(_OUTCOME_HINTS) == OUTCOMES
+
+
+def _hinted(hints: dict[str, str]) -> str:
+    return ", ".join(f"{name} ({hint})" if hint else name for name, hint in hints.items())
+
+
+_PROMPT = Template(
+    (Path(__file__).resolve().parents[2] / "configs" / "chat_topics_prompt.md")
+    .read_text(encoding="utf-8")
+).substitute(
+    kinds=_hinted(_KIND_HINTS), outcomes=_hinted(_OUTCOME_HINTS),
+    thread_outcomes=" or ".join(THREAD_OUTCOMES), quote_max=QUOTE_MAX,
+    marks_max=MARKS_MAX, attitude_max=ATTITUDE_MAX, facts_max=FACTS_MAX, fact_max=FACT_MAX,
+).rstrip("\n") + "\n\n"
 _STITCH = ("Темы предыдущей части разговора: {titles}.\n"
            "Если обмены продолжают одну из этих тем — повтори её название дословно.\n\n")
 _BYOK_PREFIX = "byok:"
@@ -152,40 +195,45 @@ async def memory_personas(db, user_id: str, project_id: str) -> set[str]:
     return on | {p["id"] for p in personas if remembers(parse_persona(p.get("content") or ""))}
 
 
-async def mark_persona_memory(db, user_id: str, project_id: str, sessions: list[dict]) -> list[dict]:
-    """Set each serialized session's `persona_memory` — whether its persona has
-    conversation memory ON for `user_id`, the viewer (the list row's brain mark).
-    WHY: every response that hands the client a session row carries it — the
-    client replaces the row wholesale (create inserts it, PATCH swaps it), so a
-    row without the key loses the mark until the next list reload."""
-    remembering = await memory_personas(db, user_id, project_id)
-    for s in sessions:
-        s["persona_memory"] = (s.get("system_prompt_id") or "") in remembering
-    return sessions
+# WHY `verified` is wider than `labelled`: every filter of `labelled` is a READ-time
+# switch the user can flip back (memory on, re-index, the branch pick) while the
+# toc survives it (INVARIANT(persisted) in verify_tocs) — a chat edited while
+# hidden from the labeller must still be pruned, or the edited-away synopsis
+# returns with the switch.
+async def pair_chats(
+    db, user_id: str, project_id: str, personas: set[str],
+) -> tuple[dict[str, list[dict]], list[dict]]:
+    """`(verified, labelled)` over the chats active (a message sent, edited or
+    deleted) within CHAT_TOPICS_BACKFILL_DAYS. Exchanges are the light ones
+    (group_exchanges over `_LIGHT_SQL` rows).
 
-
-async def labelled_chats(db, user_id: str, project_id: str, personas: set[str]) -> list[dict]:
-    """`[{sid, persona_id, forked_from, last_at, model, exchanges}]` newest first: the
-    newest branch (newest_branch_per_thread) of every thread of the user with
-    a memory-ON origin persona that holds messages, is not `unindexed` and was
-    active (a message sent, edited or deleted) within CHAT_TOPICS_BACKFILL_DAYS.
-    `exchanges` are the light ones (group_exchanges over `_LIGHT_SQL` rows),
-    `model` the chat's latest, `forked_from` the branch's source session."""
-    if not personas:
-        return []
+    `labelled`, newest first, `[{sid, persona_id, forked_from, last_at, model,
+    exchanges}]` (`model` the chat's latest, `forked_from` the branch's source):
+    the newest branch (newest_branch_per_thread) of every thread of the user with
+    a memory-ON origin persona that holds messages and is not `unindexed`.
+    `verified`, exchanges by chat id: every chat of the user holding a chat_tocs
+    row, whatever its persona, memory switch, `unindexed` flag or branch — `[]`
+    for a chat with no message left."""
     rows = await db.query(
         "SELECT meta::id(id) AS sid, thread_id, origin_persona_id, created_at, "
         "unindexed, forked_from_session FROM chat_sessions WHERE user_id = $uid AND project_id = $pid "
         "AND deleted_at IS NONE AND is_note = false",
         {"uid": user_id, "pid": project_id},
     ) or []
+    tocs = await db.query(
+        "SELECT chat_id FROM chat_tocs WHERE user_id = $uid AND project_id = $pid",
+        {"uid": user_id, "pid": project_id},
+    ) or []
+    toc_ids = {t["chat_id"] for t in tocs}
+    rows = [{**r, "root": r.get("thread_id") or r["sid"]} for r in rows]
     # WHY both filters before the pick: they leave the pick's input equal to
     # visible_sessions' (the block's), and the persona and unindexed are
     # per-conversation, so they never split a thread.
-    rows = [{**r, "root": r.get("thread_id") or r["sid"]} for r in rows
-            if not r.get("unindexed") and r.get("origin_persona_id") in personas]
-    last_at = await last_message_at(db, [r["sid"] for r in rows])
-    shown = newest_branch_per_thread(rows, last_at)
+    eligible = [r for r in rows
+                if not r.get("unindexed") and r.get("origin_persona_id") in personas]
+    verify_rows = [r for r in rows if r["sid"] in toc_ids]
+    last_at = await last_message_at(db, [r["sid"] for r in eligible + verify_rows])
+    shown = newest_branch_per_thread(eligible, last_at)
     # WHY after the pick: the window is per conversation — a thread whose newest
     # branch went quiet is skipped whole; an older branch never stands in for it.
     # WHY activity, not last_at: these chats are also the ones verify_tocs prunes,
@@ -193,23 +241,35 @@ async def labelled_chats(db, user_id: str, project_id: str, personas: set[str]) 
     # in verify_tocs); last_at stays the branch pick, shared with the memory block.
     days = await settings.get("CHAT_TOPICS_BACKFILL_DAYS")
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    active = await last_activity_at(db, [r["sid"] for r in shown])
-    shown = [r for r in shown if active[r["sid"]] >= cutoff]
-    if not shown:
-        return []
-    light = await db.query(_LIGHT_SQL, {"ids": [r["sid"] for r in shown]}) or []
+    active = await last_activity_at(db, [r["sid"] for r in shown + verify_rows])
+    recent = {sid for sid, at in active.items() if at >= cutoff}
+    chats = await _light_chats(
+        db, {r["sid"]: r for r in shown + verify_rows if r["sid"] in recent}, last_at)
+    labelled = [chats[r["sid"]] for r in shown if r["sid"] in chats]
+    verified = {r["sid"]: chats[r["sid"]]["exchanges"] if r["sid"] in chats else []
+                for r in verify_rows if r["sid"] in recent}
+    return verified, sorted(labelled, key=lambda c: c["last_at"], reverse=True)
+
+
+async def _light_chats(
+    db, rows: dict[str, dict], last_at: dict[str, datetime],
+) -> dict[str, dict]:
+    """The chat dicts of the `rows` (by session id) that hold a live message,
+    each with its light exchanges."""
+    if not rows:
+        return {}
+    light = await db.query(_LIGHT_SQL, {"ids": sorted(rows)}) or []
     by_chat: dict[str, list[dict]] = {}
     for m in light:
         by_chat.setdefault(m["chat_id"], []).append(m)
-    chats = []
-    for r in shown:
-        if r["sid"] not in by_chat:
-            continue
-        exchanges, model = group_exchanges(by_chat[r["sid"]])
-        chats.append({"sid": r["sid"], "persona_id": r["origin_persona_id"],
+    chats = {}
+    for sid, msgs in by_chat.items():
+        r = rows[sid]
+        exchanges, model = group_exchanges(msgs)
+        chats[sid] = {"sid": sid, "persona_id": r["origin_persona_id"],
                       "forked_from": r.get("forked_from_session"),
-                      "last_at": last_at[r["sid"]], "model": model, "exchanges": exchanges})
-    return sorted(chats, key=lambda c: c["last_at"], reverse=True)
+                      "last_at": last_at.get(sid), "model": model, "exchanges": exchanges}
+    return chats
 
 
 # ─── exchanges and the model answer ─────────────────────────────────────────
@@ -569,10 +629,11 @@ async def _pair_pass(db, user_id: str, project_id: str, run: dict, first: set[st
     """One seed + verify + label pass, the chats in `first` taken first, stale
     tocs with no due tail last, chats on a model the router refused skipped;
     counts into `run`, returns how many tocs were pruned."""
-    chats = await labelled_chats(db, user_id, project_id, await memory_personas(db, user_id, project_id))
+    verified, chats = await pair_chats(
+        db, user_id, project_id, await memory_personas(db, user_id, project_id))
     await seed_branch_tocs(db, user_id, project_id, chats)
     dropped, tocs = await verify_tocs(db, user_id, project_id,
-                                      {c["sid"]: c["exchanges"] for c in chats})
+                                      {**verified, **{c["sid"]: c["exchanges"] for c in chats}})
     if chats and not await instance_skill_disabled(db, CHAT_RECALL_SKILL):
         now = datetime.now(timezone.utc)
         owed = [(c, label_due(c, tocs.get(c["sid"]), now)) for c in chats]

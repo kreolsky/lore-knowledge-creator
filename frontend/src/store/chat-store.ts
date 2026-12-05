@@ -72,6 +72,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   pendingInputFocus: false,
   modelPickerOpen: false,
+  memoryPersonaIds: new Set(),
+  memoryPersonasProject: null,
   pendingImages: [],
   pendingImageMeta: {},
   pressingImages: 0,

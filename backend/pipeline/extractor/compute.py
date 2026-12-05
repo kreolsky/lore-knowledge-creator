@@ -4,7 +4,7 @@ Supports arithmetic (+, -, *, /, **) and functions (round, abs, range).
 Variables are referenced via {{name}} syntax and substituted before AST
 evaluation.
 
-The `ranges` config tables (resolve_ranges_doc in backend/pipeline/core/config.py)
+The `ranges` config tables (resolve_ranges_doc in backend/pipeline/core/config/ranges.py)
 have TWO deterministic consumers:
 - `range(value, table[, key])` inside `calculate:` — returns the NAME of the
   interval the value fell in ("" when it falls in none or the measurement
@@ -469,7 +469,7 @@ def apply_mark_tables(result: dict, tables: dict | None) -> dict:
     Pure: returns a new dict. Called between process_calculations and
     apply_dictionary (see the ARCH note in the module docstring) — validation
     of the table shape happened at Setup (validate_mark_tables in
-    backend/pipeline/core/config.py).
+    backend/pipeline/core/config/ranges.py).
     """
     if not tables:
         return dict(result)

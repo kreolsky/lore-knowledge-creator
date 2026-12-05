@@ -1,9 +1,8 @@
 """Closing a «Left open» topic — the labeller's save keeps a close that landed under it,
-and `close_topic` reaches only the topics the calling chat received.
+and `close_topic` reaches any open topic of the caller's visible chats and nothing else.
 
 Every refusal drives the REFUSED principal: the topic row is present and open, so
-only the calling chat's own record (or the visible-set wall) stands between the
-call and the write.
+only the visible-set wall (or an ambiguous address) stands between the call and the write.
 """
 import hashlib
 import secrets
@@ -17,8 +16,9 @@ EX = [{"id": m, "hash": f"h-{m}"} for m in ("u1", "u2", "u3")]
 
 
 def _topic(title: str, ids: list[str], outcome: str = "open", **fields) -> dict:
+    quote = {"outcome_quote": "потом"} if outcome in ("open", "postponed") else {}
     return {"title": title, "synopsis": "s", "kind": "question", "outcome": outcome,
-            "marks": [], "frozen": False, "message_ids": ids, **fields}
+            "marks": [], "frozen": False, "message_ids": ids, **quote, **fields}
 
 
 def _toc(topics: list[dict], labelled: list[str], frozen: list[str] | None = None) -> dict:
@@ -104,37 +104,31 @@ async def _toc_row(db, chat_id: str, uid: str, pid: str, topics: list[dict]) -> 
     )
 
 
-def _memory(threads: list[dict]) -> dict:
-    return {"message_id": "u0", "persona_id": "P", "error": None, "regimes": 0,
-            "chats": [{"sid": "a1", "date": "2026-12-01"}], "threads": threads}
-
-
 async def _close(client, token: str, chat_id: str, message_id: str, outcome: str = "done",
-                 session_id: str | None = None):
+                 session_id: str | None = None, title: str | None = None):
     headers = {"Authorization": f"Bearer {token}"}
     if session_id:
         headers["X-Agent-Session-Id"] = session_id
-    return await client.post("/api/tool/close_topic",
-                             json={"chat_id": chat_id, "message_id": message_id, "outcome": outcome},
-                             headers=headers)
+    body = {"chat_id": chat_id, "message_id": message_id, "outcome": outcome,
+            **({"title": title} if title else {})}
+    return await client.post("/api/tool/close_topic", json=body, headers=headers)
 
 
-# TEST-WHY: refused-principal — close_topic writes only a topic the CALLING chat received under «Left open»: an external key, a call without a chat, a chat that received nothing or another topic, and a shared address the titles do not settle are all refused 403 with the topic left open; the chat that received it closes it once, a repeat or a topic no longer open changes nothing, and a chat hidden since is refused.
-async def test_close_topic_reaches_only_a_topic_the_calling_chat_received(
+# TEST-WHY: refused-principal — close_topic writes any open topic of the caller's VISIBLE chats and nothing else: an external key, a chat outside the visible set, an unquoted `open` (not open), and a shared address the title does not settle (an opened entry under a labelled topic does not count) and, from the calling chat itself, its labelled topics are refused or no-ops with the topic left open; a quoted topic and an agent-opened entry close once (the latter from its own chat too), a repeat changes nothing, and a chat hidden since is refused.
+async def test_close_topic_reaches_any_open_topic_of_a_visible_chat(
         client, test_db, admin_user, project_with_doc):
     pid, _, uid = project_with_doc
-    await _chat(test_db, "a1", uid, pid)
+    await _chat(test_db, "a1", uid, pid, opened_topics=[{
+        "message_id": "m9", "title": "O", "outcome": "open", "outcome_quote": "держим открытым",
+        "opened_by": "a1", "opened_at": "2026-12-01T00:00:00+00:00"}, {
+        "message_id": "m3", "title": "shadowed", "outcome": "open", "outcome_quote": "q",
+        "opened_by": "a1", "opened_at": "2026-12-01T00:00:00+00:00"}])
     await _toc_row(test_db, "a1", uid, pid, [
         _topic("X", ["m1"]), _topic("W", ["m1"]), _topic("Y", ["m3"]),
-        _topic("Z", ["m4"], "none"),
+        _topic("Z", ["m4"], "none"), _topic("U", ["m5"], outcome_quote=None),
     ])
-    received = {"X": {"sid": "a1", "message_id": "m1", "title": "X"},
-                "Y": {"sid": "a1", "message_id": "m3", "title": "Y"},
-                "W": {"sid": "a1", "message_id": "m1", "title": "W"},
-                "Z": {"sid": "a1", "message_id": "m4", "title": "Z"}}
-    await _chat(test_db, "b", uid, pid, memory=_memory([received["X"], received["Y"]]))
-    await _chat(test_db, "c", uid, pid, memory=_memory([received["Z"]]))
-    await _chat(test_db, "d", uid, pid, memory=_memory([received["X"], received["W"]]))
+    await _chat(test_db, "b", uid, pid)
+    await _chat(test_db, "theirs", "someone-else", pid)
     key = await _key(uid, pid)
 
     def refused(resp, reason: str) -> None:
@@ -143,34 +137,36 @@ async def test_close_topic_reaches_only_a_topic_the_calling_chat_received(
 
     refused(await _close(client, await _key(uid, pid, internal=False), "a1", "m1", session_id="b"),
             "only to the in-app assistant")
-    refused(await _close(client, key, "a1", "m1"), "not received")
-    refused(await _close(client, key, "a1", "m1", session_id="c"), "not received")
-    refused(await _close(client, key, "a1", "m3", session_id="c"), "not received")
-    refused(await _close(client, key, "no-such-chat", "m1", session_id="b"), "not received")
-    # X and W share their first exchange and d received both: the address does not say which
-    refused(await _close(client, key, "a1", "m1", session_id="d"), "do not say which one")
-    # Z was received, but the labeller has since given it no open outcome: already off the list
-    resp = await _close(client, key, "a1", "m4", session_id="c")
-    assert resp.status_code == 200 and resp.json() == {"closed": True, "title": "Z"}
-    assert [(t["title"], t["outcome"]) for t in await _stored(test_db, "a1")] == [
-        ("X", "open"), ("W", "open"), ("Y", "open"), ("Z", "none")], "a refusal or a no-op writes nothing"
+    refused(await _close(client, key, "no-such-chat", "m1", session_id="b"), "not one of your visible chats")
+    refused(await _close(client, key, "theirs", "m1", session_id="b"), "not one of your visible chats")
+    refused(await _close(client, key, "a1", "m1", session_id="b"), "pass the `title`")
+    # Z has no open outcome, U is `open` without the user's words: neither is on the list
+    for mid, title in (("m4", "Z"), ("m5", "U")):
+        resp = await _close(client, key, "a1", mid, session_id="b")
+        assert resp.status_code == 200 and resp.json() == {"closed": True, "title": title}
+    assert [(t["title"], t["outcome"], t.get("closed_at")) for t in await _stored(test_db, "a1")] == [
+        ("X", "open", None), ("W", "open", None), ("Y", "open", None), ("Z", "none", None),
+        ("U", "open", None)], "a refusal or a no-op writes nothing"
 
-    resp = await _close(client, key, "a1", "m1", session_id="b")  # b received X alone at m1
+    resp = await _close(client, key, "a1", "m1", session_id="b", title="X")
     assert resp.status_code == 200 and resp.json() == {"closed": True, "title": "X"}
-    x, w, y, _ = await _stored(test_db, "a1")
+    x, w, *_ = await _stored(test_db, "a1")
     assert (x["outcome"], x["closed_in"]) == ("done", "b")
     assert datetime.fromisoformat(x["closed_at"]).utcoffset() is not None, "when, in UTC"
     assert w["outcome"] == "open" and w.get("closed_at") is None, "the sibling topic is untouched"
-    assert (y["outcome"], y.get("closed_at")) == ("open", None)
+    again = await _close(client, key, "a1", "m1", outcome="rejected", session_id="b", title="X")
+    assert again.status_code == 200 and (await _stored(test_db, "a1"))[0] == x, "a repeat is a no-op"
 
-    again = await _close(client, key, "a1", "m1", outcome="rejected", session_id="b")
-    assert again.status_code == 200 and again.json() == {"closed": True, "title": "X"}
-    assert (await _stored(test_db, "a1"))[0] == x, "a repeat close is a no-op"
-    resp = await _close(client, key, "a1", "m3", outcome="rejected", session_id="b")
-    assert resp.status_code == 200 and resp.json() == {"closed": True, "title": "Y"}
-    assert (await _stored(test_db, "a1"))[2]["outcome"] == "rejected"
+    # from inside a1 itself: its labelled topics stay out of reach, its own open mark does not
+    resp = await _close(client, key, "a1", "m3", session_id="a1")
+    refused(resp, "no topic of that chat starts at that message")
+    resp = await _close(client, key, "a1", "m9", outcome="rejected", session_id="a1")
+    assert resp.status_code == 200 and resp.json() == {"closed": True, "title": "O"}
+    rows = await test_db.query("SELECT opened_topics FROM type::record('chat_sessions', 'a1')")
+    o = rows[0]["opened_topics"][0]
+    assert (o["outcome"], o["closed_in"]) == ("rejected", "a1")
 
     await test_db.query("UPDATE type::record('chat_sessions', 'a1') SET unindexed = true")
-    refused(await _close(client, key, "a1", "m3", session_id="b"), "no longer visible")
+    refused(await _close(client, key, "a1", "m3", session_id="b"), "not one of your visible chats")
     # chat_tocs is not in the suite's per-test cleanup — the row goes with the test
     await test_db.query("DELETE type::record('chat_tocs', 'a1')")

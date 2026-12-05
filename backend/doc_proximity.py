@@ -103,7 +103,7 @@ def rank_rows(
     rows: list[dict], *, anchor_id: str | None, query: str,
     parent_map: dict | None = None,
 ) -> list[dict]:
-    """Stable-rank candidate rows by tier → distance → recency → sort_key → id.
+    """Stable-rank candidate rows by tier → distance → FTS score → recency → sort_key → id.
 
     `rows` are pre-filtered candidates (title OR content substring match). The
     anchor distance tier is skipped when `anchor_id` is None (no-anchor fallback,
@@ -133,9 +133,13 @@ def rank_rows(
     def sort_key(r: dict) -> tuple:
         tier = r["_tier"]
         dist = tree_distance(anchor_id, r.get("id"), full_map) if anchor_id else 0
+        # WHY: inside a tier an any-token FTS hit carrying more of the query
+        # outranks a newer row matching one common word; rows without a score
+        # (CONTAINS-only pools) tie at 0 and keep the recency order.
+        relevance = -float(r.get("fts_score") or 0)
         recency = -_ts(r.get("updated_at"))
         sort_key_v = str(r.get("sort_key") or "")
         doc_id = str(r.get("id") or "")
-        return (tier, dist, recency, sort_key_v, doc_id)
+        return (tier, dist, relevance, recency, sort_key_v, doc_id)
 
     return sorted(rows, key=sort_key)

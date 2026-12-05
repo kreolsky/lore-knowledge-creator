@@ -17,6 +17,7 @@ from auth import get_current_user
 from db import get_db
 from jobs.tasks.chat_topics import memory_personas
 from jobs.tasks.chat_topics_answer import topic_at
+from jobs.tasks.chat_topics_seed import topics_with_opened
 from routes.chat._router import router
 from routes.chat.sessions import _require_session_access
 
@@ -101,18 +102,14 @@ def _received(record: dict | None, visible: dict) -> dict | None:
 async def _threads(db, record: dict, visible: dict, session_id: str, session: dict) -> list[dict]:
     """The recorded «Left open» threads whose chats are still visible, as the
     client reads them: the chat's date from the record, the topic's title and
-    outcome as its table of contents holds them NOW — `outcome` null and the
+    outcome as its table of contents (or the agent's `open_topic` entry) holds them NOW — `outcome` null and the
     recorded title when the labeller has since dropped or re-addressed it — and
     `closed_in_this_chat`, true when a `close_topic` call of this conversation
     closed it (a branch or continuation of the closing chat included)."""
     kept = [t for t in record.get("threads") or [] if t["sid"] in visible]
     if not kept:
         return []
-    rows = await db.query(
-        "SELECT meta::id(id) AS cid, topics FROM $ids.map(|$x| type::record('chat_tocs', $x))",
-        {"ids": sorted({t["sid"] for t in kept})},
-    ) or []
-    topics = {r["cid"]: r.get("topics") or [] for r in rows if r.get("cid")}
+    topics = await topics_with_opened(db, [t["sid"] for t in kept])
     dates = {c["sid"]: c["date"] for c in record.get("chats") or []}
     own = await conversation_session_ids(db, session_id, session)
     out = []

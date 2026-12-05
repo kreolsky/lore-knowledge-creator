@@ -257,6 +257,10 @@ export interface ChatState {
   // `model_forbidden` so the user picks an available model (ChatInput
   // controls the Dropdown with it).
   modelPickerOpen: boolean;
+  // The project's memory-ON persona ids ('' = Default) — the ONE client copy,
+  // read by the persona picker and the chat list's Brain marks.
+  memoryPersonaIds: ReadonlySet<string>;
+  memoryPersonasProject: string | null;
   pendingImages: string[];
   // Sizes of the pressed images for the chip label, keyed by data URL. Absent for
   // an image returned from the queue: only the size label goes missing.
@@ -430,6 +434,7 @@ export interface ChatState {
   // Actions — models
   loadModels: () => Promise<void>;
   setModelPickerOpen: (v: boolean) => void;
+  loadMemoryPersonas: (projectId: string, key: string) => Promise<void>;
 
   // Actions — agent mode
   // (proposal apply actions were deleted with the proposal cluster —

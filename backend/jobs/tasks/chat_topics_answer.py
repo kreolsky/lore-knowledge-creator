@@ -19,7 +19,8 @@ CHAT_TOPICS_WINDOW_CHARS = 60_000
 KINDS = ("feature", "bug", "idea", "decision", "question", "plan", "personal", "smalltalk", "other")
 OUTCOMES = ("done", "open", "postponed", "rejected", "none")
 # The outcomes that count as a topic the person left hanging: what «Left open» lists
-# (chat_memory) and what close_topic may close.
+# (chat_memory) and what close_topic may close — only together with the user's words
+# behind them (is_open).
 THREAD_OUTCOMES = ("open", "postponed")
 MARKS_MAX, QUOTE_MAX, ATTITUDE_MAX, ABOUT_MAX = 3, 120, 40, 80
 FACTS_MAX, FACT_MAX = 5, 200
@@ -120,6 +121,33 @@ def _stands_in(quote: str, text: str) -> bool:
     return False
 
 
+def verified_outcome(raw: dict, message_ids: list[str], said: dict[str, str]) -> tuple[str, str | None]:
+    """The item's outcome and, for an open or postponed one, the user's words that
+    left it so — `(outcome, quote)`; an open/postponed outcome whose `outcome_quote`
+    does not stand in the topic's user messages becomes `none`."""
+    outcome = raw.get("outcome") if raw.get("outcome") in OUTCOMES else OUTCOMES[-1]
+    if outcome not in THREAD_OUTCOMES:
+        return outcome, None
+    quote = raw.get("outcome_quote")
+    quote = " ".join(quote.split()) if isinstance(quote, str) else ""
+    # INVARIANT(persisted): a topic is open only on the user's own words, quoted from its exchanges.
+    # Why: the labeller marked every chat that ended without a result `open` (prod: 6 of 48
+    # topics, none of them left open by the user) — «Left open» listed finished chats.
+    texts = [said[m] for m in message_ids if m in said]
+    if quote and len(quote) <= QUOTE_MAX and any(_stands_in(_fold(quote), t) for t in texts):
+        return outcome, quote
+    return OUTCOMES[-1], None
+
+
+def is_open(topic: dict) -> bool:
+    """True for a topic «Left open» lists and close_topic may close: an open or
+    postponed outcome backed by the user's words (`outcome_quote`, or `opened_by`
+    for a topic the agent opened on them), not closed. A stored outcome without
+    either — labelled before the quote rule — reads as not open."""
+    return (topic.get("outcome") in THREAD_OUTCOMES and not topic.get("closed_at")
+            and bool(topic.get("outcome_quote") or topic.get("opened_by")))
+
+
 def _join_synopsis(earlier: str, later: str) -> str:
     """Equal (folded) ⇒ the earlier; else both, or the later alone when the two together
     exceed SYNOPSIS_JOIN_MAX — it carries how the topic ended, and the earlier
@@ -142,6 +170,10 @@ def _join(earlier: dict, later: dict) -> dict:
     joined["synopsis"] = _join_synopsis(earlier["synopsis"], later["synopsis"])
     if later["outcome"] != "none" or "outcome" not in earlier:
         joined["outcome"] = later["outcome"]
+        # WHY the quote goes with its outcome: it is the evidence for THAT outcome.
+        joined.pop("outcome_quote", None)
+        if later.get("outcome_quote"):
+            joined["outcome_quote"] = later["outcome_quote"]
     if later["outcome"] != "none":
         # WHY the close goes with the outcome it closed: the topic was continued and
         # the labeller's fresh verdict stands — the same ruling as an edit reopening it.
@@ -276,10 +308,11 @@ def parse_topics(text: str, window: list[dict]) -> tuple[list[dict], int, int, i
         if not ids:
             continue
         facts = [f for f in (_clean_fact(r, own) for r in raw_facts) if f][:FACTS_MAX]
+        outcome, outcome_quote = verified_outcome(item, ids, said)
         topic = {
             "title": item["title"].strip(), "synopsis": str(item.get("synopsis") or "").strip(),
             "kind": item.get("kind") if item.get("kind") in KINDS else KINDS[-1],
-            "outcome": item.get("outcome") if item.get("outcome") in OUTCOMES else OUTCOMES[-1],
+            "outcome": outcome, **({"outcome_quote": outcome_quote} if outcome_quote else {}),
             "marks": verified_marks(raw, ids, said)[:MARKS_MAX], "message_ids": ids,
             **({"facts": facts} if facts else {}),
         }
@@ -303,6 +336,10 @@ def _trimmed(topic: dict, frozen: list[str], said: dict[str, str]) -> dict:
     kept = {**topic, "message_ids": [m for m in topic["message_ids"] if m in frozen]}
     if kept.get("marks"):
         kept["marks"] = verified_marks(kept["marks"], kept["message_ids"], said)
+    if kept.get("outcome_quote"):
+        kept["outcome"], quote = verified_outcome(kept, kept["message_ids"], said)
+        if quote is None:
+            kept.pop("outcome_quote")
     if kept.get("facts"):
         facts = [f for f in kept["facts"] if f["message_id"] in frozen]
         if facts:

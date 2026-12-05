@@ -1,8 +1,10 @@
-"""Chat topics — a branch's toc seeded from its source's, the toc upsert both paths share, and the one-topic close.
+"""Chat topics — a branch's toc seeded from its source's, the toc upsert both paths share, and the one-topic open and close.
 
 # WHY a module of its own: seeding is the one chat-topics step with no model
 # call; save_toc lives here so chat_topics imports it without a cycle, and
-# close_stored_topic beside it because it is the toc's only other writer.
+# close_stored_topic beside it because it is the toc's only other writer. The
+# agent-opened topics (`chat_sessions.opened_topics`) are read and written here
+# too: they are the other half of what «Left open» and close_topic address.
 """
 from __future__ import annotations
 
@@ -64,7 +66,7 @@ async def close_stored_topic(db, chat_id: str, first_id: str, title: str, outcom
     rows = await db.query(
         "UPDATE type::record('chat_tocs', $cid) SET topics = topics.map(|$t| "
         "IF $t.message_ids[0] = $mid AND $t.title = $title AND $t.outcome INSIDE $open "
-        "AND $t.closed_at IS NONE "
+        "AND $t.closed_at IS NONE AND $t.outcome_quote IS NOT NONE "
         "THEN $t ++ {outcome: $outcome, closed_at: $at, closed_in: $by} ELSE $t END) "
         "RETURN AFTER",
         {"cid": chat_id, "mid": first_id, "title": title, "open": list(THREAD_OUTCOMES),
@@ -72,6 +74,61 @@ async def close_stored_topic(db, chat_id: str, first_id: str, title: str, outcom
     ) or []
     topics = (rows[0].get("topics") or []) if rows else []
     return any(t.get("closed_in") == closed_in and t.get("closed_at") == closed_at for t in topics)
+
+
+async def topics_with_opened(db, chat_ids: list[str]) -> dict[str, list[dict]]:
+    """Per chat id, its labelled topics followed by the topics the agent opened in it
+    (`opened_topics`, each shaped as a topic: `message_ids` = `[message_id]`,
+    `opened: true`). Callers pass ids already admitted by `visible_sessions`."""
+    if not chat_ids:
+        return {}
+    ids = sorted(set(chat_ids))
+    tocs = await db.query(
+        "SELECT meta::id(id) AS cid, topics FROM $ids.map(|$x| type::record('chat_tocs', $x))",
+        {"ids": ids}) or []
+    sessions = await db.query(
+        "SELECT meta::id(id) AS cid, opened_topics FROM $ids.map(|$x| type::record('chat_sessions', $x))",
+        {"ids": ids}) or []
+    out: dict[str, list[dict]] = {cid: [] for cid in ids}
+    for r in tocs:
+        if r.get("cid") in out:
+            out[r["cid"]].extend(r.get("topics") or [])
+    for r in sessions:
+        if r.get("cid") in out:
+            out[r["cid"]].extend({**o, "message_ids": [o["message_id"]], "opened": True}
+                                 for o in r.get("opened_topics") or [] if o.get("message_id"))
+    return out
+
+
+async def store_opened_topic(db, session_id: str, entry: dict) -> bool:
+    """Append `entry` (`{message_id, title, outcome, outcome_quote, opened_by,
+    opened_at}`) to the session's `opened_topics` unless an open entry with the
+    same message and title is already there; True when this call added it.
+    One conditional statement, as close_stored_topic."""
+    rows = await db.query(
+        "UPDATE type::record('chat_sessions', $sid) SET opened_topics = "
+        "IF (opened_topics ?? []).any(|$t| $t.message_id = $e.message_id AND $t.title = $e.title "
+        "AND $t.closed_at IS NONE) THEN opened_topics ELSE (opened_topics ?? []).append($e) END "
+        "RETURN AFTER",
+        {"sid": session_id, "e": entry}) or []
+    kept = (rows[0].get("opened_topics") or []) if rows else []
+    return any(t.get("opened_at") == entry["opened_at"] and t.get("message_id") == entry["message_id"]
+               for t in kept)
+
+
+async def close_opened_topic(db, chat_id: str, first_id: str, title: str, outcome: str,
+                             closed_in: str, closed_at: str) -> bool:
+    """close_stored_topic over the session's `opened_topics` entry at `first_id`
+    titled `title`; True when this call is what closed it."""
+    rows = await db.query(
+        "UPDATE type::record('chat_sessions', $cid) SET opened_topics = (opened_topics ?? []).map(|$t| "
+        "IF $t.message_id = $mid AND $t.title = $title AND $t.closed_at IS NONE "
+        "THEN $t ++ {outcome: $outcome, closed_at: $at, closed_in: $by} ELSE $t END) "
+        "RETURN AFTER",
+        {"cid": chat_id, "mid": first_id, "title": title,
+         "outcome": outcome, "at": closed_at, "by": closed_in}) or []
+    kept = (rows[0].get("opened_topics") or []) if rows else []
+    return any(t.get("closed_in") == closed_in and t.get("closed_at") == closed_at for t in kept)
 
 
 def seed_toc(source: dict, origins: dict[str, str], exchanges: list[dict]) -> dict | None:

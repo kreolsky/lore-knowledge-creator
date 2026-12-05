@@ -3,7 +3,7 @@
  * ONE transport: the turn is DRIVER-owned — POST /completions answers JSON
  * and the frames arrive as project-WS chat_frame envelopes, dispatched
  * through createTurnSink into the frame handlers + the assembler feed. */
-import type { ChatFile, ChatMemoryRecord, ChatMessage, ChatRecallRecord, ChatSession } from '../../types';
+import type { ChatFile, ChatMemoryRecord, ChatMessage, ChatRecallRecord } from '../../types';
 import { apiClient } from '../../api/client';
 import { useAppStore } from '../app-store';
 import { t } from '../../i18n';
@@ -635,21 +635,15 @@ export function contextWarningText(ev: { code?: unknown; detail?: unknown }): st
 
 /** The send reply's `memory` and `recall` (the row's records after the turn)
  * onto the session row — the header's brain and the list's memory and recall
- * rows read them. A reply without a key (an older server) changes nothing. */
-export function applyReplyRecords(set: Set, sessionId: string, reply: unknown): void {
-  const records = replyRecords(reply);
-  if (!records) return;
+ * rows read them. */
+export function applyReplyRecords(
+  set: Set, sessionId: string,
+  reply: { memory: ChatMemoryRecord | null; recall: ChatRecallRecord | null },
+): void {
+  const { memory, recall } = reply;
   set(s => ({
-    sessions: s.sessions.map(ss => (ss.session_id === sessionId ? { ...ss, ...records } : ss)),
+    sessions: s.sessions.map(ss => (ss.session_id === sessionId ? { ...ss, memory, recall } : ss)),
   }));
-}
-
-function replyRecords(reply: unknown): Pick<ChatSession, 'memory' | 'recall'> | null {
-  if (!reply || typeof reply !== 'object') return null;
-  const out: Pick<ChatSession, 'memory' | 'recall'> = {};
-  if ('memory' in reply) out.memory = (reply as { memory?: ChatMemoryRecord | null }).memory;
-  if ('recall' in reply) out.recall = (reply as { recall?: ChatRecallRecord | null }).recall;
-  return Object.keys(out).length ? out : null;
 }
 
 async function _harnessCompletion(

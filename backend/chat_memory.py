@@ -4,13 +4,13 @@ Order: by last message, newest first; a persona with `chat_memory_order: documen
 puts the chats under the current document's subtree first.
 
 The block OPENS with «Left open» (`chat_threads`, off by default): the newest topics
-the person left `open` or `postponed`, each one pointer line with its date — what
-stood THEN, so the persona picks up the thread without being reminded. How many
-is the persona's; the lines cost the same budget as the chats below them. The
-threads shown are recorded on the chat (`memory.threads`): they are the only
-topics the agent may close, by the user's own words (`close_topic`,
-routes/tool_api/chat_recall.py) — and the block being built once, the close
-shows from the NEXT chat on.
+the person left open on their own words (`is_open`: the labeller's quoted ones and
+the ones the agent opened with `open_topic`), each one pointer line with its date —
+what stood THEN, so the persona picks up the thread without being reminded. How
+many is the persona's; the lines cost the same budget as the chats below them. The
+threads shown are recorded on the chat (`memory.threads`) — what the chat's memory
+row shows and `list_open_topics` serves by default; the block being built once, a
+close (`close_topic`, routes/tool_api/chat_recall.py) shows from the NEXT chat on.
 
 Before both comes «In effect now» (`regimes_under`): the `type: regime` documents
 under the persona's regimes folder whose `expires_at` has not passed — current
@@ -38,7 +38,7 @@ from chat_sessions.recall_search import root_documents, visible_sessions
 from config import count_tokens_approx
 from db import get_db
 from doc_properties import FRONTMATTER_RE, visible_header_docs
-from jobs.tasks.chat_topics_answer import THREAD_OUTCOMES
+from jobs.tasks.chat_topics_answer import is_open
 from scope import subtree_doc_ids
 
 logger = logging.getLogger(__name__)
@@ -57,10 +57,10 @@ HEADER = (
     "refers to a conversation not listed here, find it with `search_my_chats` or `list_my_chats`."
 )
 
-# The «Left open» section: the window it draws from and its header; which outcomes
-# count as a thread left hanging is the labeller's own list (THREAD_OUTCOMES,
-# jobs/tasks/chat_topics_answer.py). WHY the window hangs off the NEWEST chat
-# and not today: a person back after two months still sees where they stopped.
+# The «Left open» section: the window it draws from and its header; what counts as
+# a thread left hanging is `is_open` (jobs/tasks/chat_topics_answer.py).
+# WHY the window counts back from now (operator ruling): a chat the person has not
+# returned to in that time is not needed.
 # WHY the header sends the agent to the NEWER chats and a search rather than to the
 # original: the original says the item is open — only a later chat can show it
 # settled; and `read_my_chat` pages by turn (`from_turn`), only `search_my_chats`
@@ -198,11 +198,14 @@ def _shown_topics(chat: dict) -> list[dict]:
 
 
 def _topic_line(topic: dict) -> str:
-    """`- [kind, outcome] title — synopsis · about: attitude («quote») (from message …)`,
-    empty parts and `other` / `none` left out. Facts are not rendered: they cost the
-    block 17 → 10 chats per budget on the memory bench; the tools serve them."""
-    tags = [t for t in (topic.get("kind"), topic.get("outcome")) if t and t not in ("other", "none")]
-    head = f"[{', '.join(tags)}] " if tags else ""
+    """`- [kind] title — synopsis · about: attitude («quote») (from message …)`,
+    empty parts and `other` left out. Facts are not rendered: they cost the
+    block 17 → 10 chats per budget on the memory bench; the tools serve them.
+    WHY no outcome: «Left open» is the block's one statement of what is open — an
+    `open` tag here listed topics the section had left out, and the agent read
+    them back as open."""
+    kind = topic.get("kind")
+    head = f"[{kind}] " if kind and kind != "other" else ""
     # WHY `·` is replaced: HEADER tells the agent to trust what follows it, and the
     # title and synopsis are the model's words, not a verified quote.
     body = f"{topic['title']} — {topic['synopsis']}".replace("·", "-")
@@ -219,32 +222,43 @@ def _chat_text(chat: dict) -> str:
     return "\n".join(lines)
 
 
-def _open_threads(chats: list[dict], limit: int) -> list[tuple[dict, dict]]:
-    """The chats' topics left `open` or `postponed` — `(chat, topic)` pairs, the
-    chat's `last_at` newest first and a chat's later topics first, only from
-    chats within THREADS_WINDOW_DAYS of the newest chat's `last_at`, the first
-    `limit` (0 = none). `smalltalk` never counts (see _shown_topics)."""
-    if limit <= 0 or not chats:
+def _chat_threads(chat: dict) -> list[dict]:
+    """The chat's open topics, later first: its labelled ones, then the ones the
+    agent opened in it (`opened_topics`) at a first message no labelled topic of
+    the chat starts at. `smalltalk` never counts (see _shown_topics)."""
+    labelled = [t for t in reversed(_shown_topics(chat)) if is_open(t)]
+    starts = {(t.get("message_ids") or [None])[0] for t in chat["topics"]}
+    opened = [{**o, "message_ids": [o["message_id"]]}
+              for o in reversed(chat.get("opened_topics") or [])
+              if o.get("message_id") and o["message_id"] not in starts and is_open(o)]
+    return labelled + opened
+
+
+def open_threads(chats: list[dict], limit: int | None,
+                  now: datetime | None = None) -> list[tuple[dict, dict]]:
+    """The chats' open topics (`is_open`) — `(chat, topic)` pairs, the chat's
+    `last_at` newest first and a chat's later topics first, only from chats whose
+    last message is within THREADS_WINDOW_DAYS of `now`, the first `limit`
+    (0 = none). `limit=None` lifts both the limit and the window."""
+    if limit == 0 or not chats:
         return []
-    ordered = sorted(chats, key=lambda c: c["last_at"], reverse=True)
-    newest = ordered[0]["last_at"]
+    since = None if limit is None else (now or datetime.now(timezone.utc)) - timedelta(days=THREADS_WINDOW_DAYS)
+    ordered = sorted((c for c in chats if c["last_at"]), key=lambda c: c["last_at"], reverse=True)
     threads = [
         (chat, topic)
         for chat in ordered
-        if newest - chat["last_at"] <= timedelta(days=THREADS_WINDOW_DAYS)
-        for topic in reversed(_shown_topics(chat))
-        if topic.get("outcome") in THREAD_OUTCOMES
+        if since is None or chat["last_at"] >= since
+        for topic in _chat_threads(chat)
     ]
-    return threads[:limit]
+    return threads if limit is None else threads[:limit]
 
 
-def _threads_text(chats: list[dict], limit: int) -> str:
-    """The «Left open» section over `_open_threads`: one pointer line per thread —
+def _threads_text(threads: list[tuple[dict, dict]]) -> str:
+    """The «Left open» section over `open_threads`' pairs: one pointer line per thread —
     the chat's date, the outcome, the title, the chat and the message it was
     raised in; "" when there is none. Title only, no synopsis: the line is a
     pointer (~25 tokens), and the chat's own entry carries the synopsis when
     the chat fits the budget."""
-    threads = _open_threads(chats, limit)
     if not threads:
         return ""
     lines = [THREADS_HEADER]
@@ -291,23 +305,22 @@ def render_block(
     return "\n\n".join(parts), shown
 
 
-def _memory_record(shown: list[dict], open_threads: list[tuple[dict, dict]]) -> dict:
+def _memory_record(shown: list[dict], left_open: list[tuple[dict, dict]]) -> dict:
     """The chat's memory record `{chats, threads}`: `chats` — the budgeted chats, then
     the threads' chats that did not fit the budget (the «Persona memory» row lists
     every chat the agent received a line from); `threads` — the «Left open» topics
     it received, `{sid, message_id, title}` as their lines addressed them.
 
-    WHY the threads are recorded: they are the ONLY topics the agent may later
-    close (`close_topic` reads this list and refuses everything else) — the
-    address is the first message, the title only tells apart the topics that
-    share one. A topic with no first message is not recorded: nothing can
-    address it."""
+    WHY the threads are recorded: they are what the chat's memory row shows and
+    what `list_open_topics` serves by default — the address is the first message,
+    the title only tells apart the topics that share one. A topic with no first
+    message is not recorded: nothing can address it."""
     record = {c["sid"]: {"sid": c["sid"], "date": c["date"]} for c in shown}
-    for chat, _ in open_threads:
+    for chat, _ in left_open:
         record.setdefault(chat["sid"], {"sid": chat["sid"], "date": chat["date"]})
     threads = [{"sid": chat["sid"], "message_id": topic["message_ids"][0],
                 "title": topic["title"]}
-               for chat, topic in open_threads if topic.get("message_ids")]
+               for chat, topic in left_open if topic.get("message_ids")]
     return {"chats": list(record.values()), "threads": threads}
 
 
@@ -318,7 +331,7 @@ async def _persona_candidates(
     the owner may re-bind), with their topics and last message time — every
     read runs over `visible`'s ids only (INVARIANT in persona_chats)."""
     meta = await db.query(
-        "SELECT meta::id(id) AS sid, origin_persona_id "
+        "SELECT meta::id(id) AS sid, origin_persona_id, opened_topics "
         "FROM $ids.map(|$x| type::record('chat_sessions', $x))",
         {"ids": sorted(visible)},
     ) or []
@@ -335,6 +348,7 @@ async def _persona_candidates(
     return [
         {"sid": sid, "root": visible[sid]["root"], "title": visible[sid]["title"],
          "document_id": visible[sid]["document_id"], "topics": topics.get(sid, []),
+         "opened_topics": mine[sid].get("opened_topics") or [],
          "created_at": visible[sid]["created_at"], "last_at": last_at.get(sid)}
         for sid in mine
     ]
@@ -401,17 +415,19 @@ async def build_memory_block(
         logger.info("chat memory block chat=%s persona=%s: visible=%d, none bound to this persona regimes=%d",
                     session_id, persona_id, visible, regimes_count)
         return regimes, {"chats": [], "threads": []}
+    for chat in picked:
+        chat["date"] = chat["last_at"].date().isoformat() if chat["last_at"] else ""
+    # WHY threads over `picked`, not `chats`: a chat whose only open topic the agent
+    # opened (`opened_topics`) may have no toc yet.
+    left_open = open_threads(picked, threads)
     chats = sorted((c for c in picked if _shown_topics(c)), key=lambda c: c["last_at"], reverse=True)
     if order == "document" and viewer_doc:
         subtree = set(await subtree_doc_ids(viewer_doc, project_id))
         chats.sort(key=lambda c: c["document_id"] not in subtree)  # stable: subtree first
-    for chat in chats:
-        chat["date"] = chat["last_at"].date().isoformat()
-    open_threads = _open_threads(chats, threads)
-    block, shown = render_block(chats, budget, threads=_threads_text(chats, threads), regimes=regimes)
+    block, shown = render_block(chats, budget, threads=_threads_text(left_open), regimes=regimes)
     logger.info(
         "chat memory block chat=%s persona=%s candidates=%d labelled=%d threads=%d regimes=%d tokens=%d",
-        session_id, persona_id, len(picked), len(chats), len(open_threads), regimes_count,
+        session_id, persona_id, len(picked), len(chats), len(left_open), regimes_count,
         count_tokens_approx(block),
     )
-    return block, _memory_record(shown, open_threads)
+    return block, _memory_record(shown, left_open)

@@ -17,7 +17,6 @@ from chat_sessions.serialize import (
 )
 from db import fetch_doc_meta
 from event_bus import emit
-from jobs.tasks.chat_topics import mark_persona_memory
 from models import SessionUpdate
 
 logger = logging.getLogger(__name__)
@@ -329,8 +328,6 @@ async def update_session_command(
         await schedule_chat_index(session["user_id"], session["project_id"])
     out = serialize_session(rows[0], await build_session_ref_map(db, rows[0]),
                             viewer_id=user["user_id"])
-    if session.get("is_note") is not True:
-        await mark_persona_memory(db, user["user_id"], session["project_id"], [out])
     # ARCH: the reparent's live update rides the COMMAND, so the human PATCH
     # and the agent's move_chat push the user's sockets the same frame.
     if moved is not None:

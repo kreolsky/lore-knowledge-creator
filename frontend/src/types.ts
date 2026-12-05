@@ -184,8 +184,6 @@ export interface Document {
   last_save_failed_at?: string | null;
   // Reserved agent-brain subtree markers. Present on
   // system docs returned by the tree payload; undefined for ordinary documents.
-  // The persona picker selects direct children of the Personas folder (the doc
-  // with system_role === 'system_prompt') by parent_id — not by role tag.
   is_system?: boolean;
   system_role?: string | null;
   // True ⇒ chats rooted in this document's subtree are hidden outside it: from
@@ -194,13 +192,13 @@ export interface Document {
   // boundary just changes what sees it. Absent = false. Drives the doc-tree
   // EyeOff mark + the Access-tab checkbox.
   chats_unindexed?: boolean;
-  // Caller's own non-internal key capabilities on this doc (server-derived,
-  // plan "glimmering-knitting-pebble"). Omitted when no key exists. Drives the
+  // Caller's own non-internal key capabilities on this doc (server-derived).
+  // Omitted when no key exists. Drives the
   // doc-tree key indicator and ParentPickerPopup's reparent warning.
   key_capabilities?: string[];
   // Owner-only flag: this doc is covered by a live anonymous public link
-  // (document_shares). Drives the orange doc-tree icon (plan
-  // "orange-tree-icon"); absent for non-owners and unshared docs. Precedence
+  // (document_shares). Drives the orange doc-tree icon;
+  // absent for non-owners and unshared docs. Precedence
   // vs key_capabilities is resolved in utils/key-icon.ts (agent > public > widget).
   public_share?: boolean;
   // PUBLIC SHARE ONLY: live Yjs tables subtree (JSON) captured server-side by
@@ -295,8 +293,8 @@ export interface Reference {
   updated_at: string;
   created_at: string;
   /**
-   * The reference CREATOR's identity + denormalized nickname (plan
-   * reference-card-author-nickname). Surfaced so RefCard can show "<nick>" as the
+   * The reference CREATOR's identity + denormalized nickname.
+   * Surfaced so RefCard can show "<nick>" as the
    * last meta segment for someone ELSE's reference. Absent (undefined/null) for
    * impersonal/legacy creations → the UI renders no author segment.
    */
@@ -401,7 +399,7 @@ export type HaltReason =
   | 'context_limit'
   | 'disconnected';
 
-// ARCH (plan reasoning-effort-selector): the gateway's per-model reasoning
+// ARCH: the gateway's per-model reasoning
 // capability — a GET /chat/models `reasoning` map entry, projected backend-side
 // from the gateway's /v1/capabilities. effort_levels are the model's ADVERTISED
 // levels, rendered verbatim by the composer dropdown (the router owns the
@@ -459,7 +457,7 @@ export interface ChatSession {
   // 'harness'), written once at create. There is no UI picker (the pilot is
   // operator/API-only); the client renders it, the backend routes on it.
   system_prompt_id: string | null;
-  // ARCH (plan reasoning-effort-selector): the per-session reasoning effort.
+  // ARCH: the per-session reasoning effort.
   // null = Default (no reasoning_effort on the wire, the provider's default
   // applies); an explicit
   // value must be in the target model's advertised list (the PATCH guard 400s
@@ -498,13 +496,6 @@ export interface ChatSession {
   // Kept out of the agent's chat-recall search index (server-authoritative,
   // one value per conversation).
   unindexed?: boolean;
-  // The persona whose conversation memory holds this chat (one value per
-  // conversation): a persona document id, '' = Default (no memory); absent
-  // until the chat's first turn stamps it.
-  origin_persona_id?: string | null;
-  // List rows only: the selected persona (system_prompt_id) has conversation
-  // memory ON (server-parsed frontmatter). Absent on create/update responses.
-  persona_memory?: boolean;
   // List rows only (AI chats): dsh's agent runs a turn for this chat at read
   // time — seeds the list's 'working' mark after a reload.
   running?: boolean;
@@ -514,7 +505,7 @@ export interface ChatSession {
   // The auto-recall this chat received (server-authored; the send reply carries
   // it after the turn that recorded it). null/absent = none recorded.
   recall?: ChatRecallRecord | null;
-  // ARCH (plan session-title-from-the-harness): the title pin — a PATCH title
+  // ARCH: the title pin — a PATCH title
   // (user rename) sets it backend-side, and the harness titler's relayed
   // revision skips pinned rows. Frontend never writes it; declared because
   // `SELECT *` ships the column to the client.

@@ -214,7 +214,7 @@ def test_render_title_template_bad_tz_falls_back_to_utc():
 @pytest.mark.asyncio
 async def test_parse_pipeline_config_from_doc_malformed_yaml_raises():
     mock_doc = {"content": "```yaml\n: : not a dict\n```"}
-    with patch("pipeline.core.config.fetch_one", return_value=mock_doc):
+    with patch("pipeline.core.config.docs.fetch_one", return_value=mock_doc):
         with pytest.raises((ValueError, Exception)):
             await parse_pipeline_config_from_doc("cfg-bad")
 
@@ -236,7 +236,7 @@ async def test_resolve_instructions_doc():
     ]
     mock_db = AsyncMock()
     mock_db.query = AsyncMock(return_value=rows)
-    with patch("pipeline.core.config.get_db", return_value=mock_db):
+    with patch("pipeline.core.config.docs.get_db", return_value=mock_db):
         result = await resolve_instructions_doc("cfg-1")
     assert result == "Use UK English spelling"
 
@@ -336,7 +336,7 @@ refine:
     ]
     mock_db = AsyncMock()
     mock_db.query = AsyncMock(return_value=rows)
-    with patch("pipeline.core.config.get_db", return_value=mock_db):
+    with patch("pipeline.core.config.docs.get_db", return_value=mock_db):
         (
             variables, types, calculations, enums, kinds, defaults, separators,
             duplicates, refine,
@@ -368,7 +368,7 @@ refine:
     ]
     mock_db = AsyncMock()
     mock_db.query = AsyncMock(return_value=rows)
-    with patch("pipeline.core.config.get_db", return_value=mock_db):
+    with patch("pipeline.core.config.docs.get_db", return_value=mock_db):
         (
             variables, types, calculations, enums, kinds, defaults, separators,
             duplicates, refine,

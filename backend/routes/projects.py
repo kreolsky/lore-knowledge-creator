@@ -13,7 +13,7 @@ from project_members_service import group_member_ids
 from share_guard import system_root_id
 from sort_keys import key_between
 from surrealdb import AsyncSurreal
-from textmatch import anchor_pattern, fts_operand
+from textmatch import FTS_SCORE_SQL, anchor_pattern, fts_any_token_pred, fts_operand
 
 from access import (
     emit_access_changed_recomputed,
@@ -532,10 +532,8 @@ async def get_project(project_id: str, user: dict = Depends(get_current_user), d
     }
 
 
-_SEARCH_PROJECTION = (
-    "SELECT id, title, content, is_reference, parent_id, media_type, created_at, updated_at "
-    "FROM documents "
-)
+_SEARCH_COLS = "id, title, content, is_reference, parent_id, media_type, created_at, updated_at"
+_SEARCH_PROJECTION = "SELECT " + _SEARCH_COLS + " FROM documents "
 
 
 async def _contains_scan(
@@ -569,14 +567,13 @@ async def search_documents(
     """Full-text search across project documents and references.
 
     Uses the FULLTEXT indexes (idx_documents_fts_title/_content) for the scan; ranking
-    stays Python-side match_count (see below). The @0@/@1@ numbered match operators pair
-    each field to its index — the required form for a cross-index OR.
+    stays Python-side match_count (see below); the pool is the 50 best by BM25.
 
-    WHY the operand preprocessing: SurrealDB FULLTEXT matches ANY token (OR), so the
-    RAW query fan-outs to every doc sharing a stop word or a sub-3-char token — the
-    "title + 0 badge, no text" garbage cards. The operand drops those tokens
-    (textmatch.fts_operand); a query left with NO operand (`ИИ-1.2` → ии/1/2) runs the
-    literal contains scan directly — a deliberate mode, not a degradation.
+    WHY the operand preprocessing: the FULLTEXT scan matches ANY token
+    (textmatch.fts_any_token_pred), so the RAW query fan-outs to every doc sharing
+    a stop word or a sub-3-char token — the "title + 0 badge, no text" garbage
+    cards. The operand drops those tokens (textmatch.fts_operand); a query left
+    with NO operand (`ИИ-1.2` → ии/1/2) runs the literal contains scan directly — a deliberate mode, not a degradation.
 
     WHY exact: case-insensitive literal substring, no FTS/tokenization/stemming — the
     query is used VERBATIM (mirrors the agent's mode="exact").
@@ -616,11 +613,11 @@ async def search_documents(
         if operand:
             try:
                 doc_rows = await db.query(
-                    _SEARCH_PROJECTION +
+                    "SELECT " + _SEARCH_COLS + f", {FTS_SCORE_SQL} AS fts_score FROM documents " +
                     "WHERE project_id = $pid AND deleted_at IS NONE "
                     + scope_clause +
-                    "AND (title @0@ $q OR (" + ARTIFACT_CONTENT_GATE + " AND content @1@ $q)) "
-                    "ORDER BY updated_at DESC LIMIT 50",
+                    "AND " + fts_any_token_pred("q", ARTIFACT_CONTENT_GATE) + " "
+                    "ORDER BY fts_score DESC LIMIT 50",
                     {"pid": project_id, "q": operand, **scope_params},
                 )
                 if isinstance(doc_rows, str):

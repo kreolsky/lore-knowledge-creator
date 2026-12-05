@@ -6,9 +6,9 @@ indexed fields (edges.py), `external` from the GFM
 read-model text (mentions.extract_external_links). Nothing but the stored pair
 ever reaches the DB, so no writer can drift the graph.
 
-Why a leaf module: the pydantic Literal on ToolGetLinks.kinds (models/tools.py)
+Why a leaf module: the pydantic Literal on ToolGetLinks.kinds (models/tools/read.py)
 and the advertised enum in agent_tools/specs/read.py must BOTH derive from
-ALL_EDGE_KINDS, but models/tools.py cannot import edges.py (models/__init__
+ALL_EDGE_KINDS, but models/tools/read.py cannot import edges.py (models/__init__
 imports tools, edges imports mentions, mentions imports models — the cycle
 breaks on import order). Every kind list in the tree derives from these tuples.
 """

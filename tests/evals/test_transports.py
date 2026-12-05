@@ -90,7 +90,7 @@ def test_import_file_is_mutating_so_the_default_dispatch_injects_apply():
 
 def test_agent_dispatch_injects_apply_for_a_mutating_tool():
     """Mirrors what the Pi driver does at the retired line-A driver's server.ts:239. Without it
-    the body's `apply` defaults to confirm (models/tools.py:113) and every write
+    the body's `apply` defaults to confirm (models/tools/tasks.py:25) and every write
     becomes a proposal the model can neither see nor apply — a configuration that
     never occurs in production, so measuring it would measure the harness."""
     http = FakeHttp({"ok": True})

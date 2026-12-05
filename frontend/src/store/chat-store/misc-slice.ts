@@ -41,6 +41,12 @@ export function appendDraft(get: Get, text: string): void {
   get().setDraft(draft ? `${draft}\n\n${text}` : text);
 }
 
+// The `projectId|key` of the latest memory-personas read; `memoryPersonasInFlight`
+// while it runs. WHY in-flight only: readers mounted together share one request,
+// a later mount re-reads (a profile memory setting can change in the Cabinet).
+let memoryPersonasLoadKey: string | null = null;
+let memoryPersonasInFlight = false;
+
 type MiscSlice = Pick<
   ChatState,
   | 'addPendingImage'
@@ -49,6 +55,7 @@ type MiscSlice = Pick<
   | 'setDraft'
   | 'loadModels'
   | 'setModelPickerOpen'
+  | 'loadMemoryPersonas'
   | 'reset'
 >;
 
@@ -106,7 +113,39 @@ export function createMiscSlice(set: Set, get: Get): MiscSlice {
       set({ modelPickerOpen: v });
     },
 
+    /**
+     * Ids of the project's personas for which conversation memory is ON for the
+     * current user (GET /chat/memory-personas) — `''` for Default.
+     * WHY `key` (each persona's updated_at): a persona's frontmatter can override
+     * the cascade, so an edit of a persona must re-read it.
+     * A failed read toasts and leaves the set empty — the marks are absent, not stale.
+     */
+    async loadMemoryPersonas(projectId: string, key: string) {
+      const loadKey = `${projectId}|${key}`;
+      if (memoryPersonasInFlight && memoryPersonasLoadKey === loadKey) return;
+      memoryPersonasLoadKey = loadKey;
+      memoryPersonasInFlight = true;
+      // WHY clear on a project switch: no Brain mark is carried across projects.
+      if (get().memoryPersonasProject !== projectId) {
+        set({ memoryPersonaIds: new Set(), memoryPersonasProject: projectId });
+      }
+      try {
+        const res: { persona_ids: string[] } = await apiClient.get(
+          `/chat/memory-personas?project_id=${encodeURIComponent(projectId)}`,
+        );
+        if (memoryPersonasLoadKey === loadKey) set({ memoryPersonaIds: new Set(res.persona_ids) });
+      } catch {
+        if (memoryPersonasLoadKey !== loadKey) return;
+        set({ memoryPersonaIds: new Set() });
+        useAppStore.getState().showToast(t('chatMemoryPersonasFailed'), 'error');
+      } finally {
+        if (memoryPersonasLoadKey === loadKey) memoryPersonasInFlight = false;
+      }
+    },
+
     reset() {
+      memoryPersonasLoadKey = null;
+      memoryPersonasInFlight = false;
       const controller = get().streaming?.controller ?? null;
       if (controller) controller.abort();
       // Clear every self-registered module-level cache (children-map + active-
@@ -151,6 +190,8 @@ export function createMiscSlice(set: Set, get: Get): MiscSlice {
         ghostSystemPromptId: null,
         ghostModel: '',
         ghostReasoningEffort: null,
+        memoryPersonaIds: new Set(),
+        memoryPersonasProject: null,
       });
     },
   };

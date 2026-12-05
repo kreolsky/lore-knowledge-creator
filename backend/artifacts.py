@@ -56,7 +56,7 @@ def artifact_origin() -> str:
 #: The persisted artifact kind. ONE owner for the literal: the predicate,
 #: the SQL gate below, and every writer's assignment read it from here. The
 #: agent tool contract keeps its own `node_type="html"` literal
-#: (backend/models/tools.py) — that names the TOOL argument, not the stored
+#: (backend/models/tools/mutate.py) — that names the TOOL argument, not the stored
 #: kind; the i18n keys and user-visible strings are untouched.
 ARTIFACT_MEDIA_TYPE = "html"
 
