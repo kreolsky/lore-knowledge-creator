@@ -5,18 +5,20 @@
  * (the second segment of the group path; the tab itself is the header crumb);
  * one key = one cabinet field
  * block: label + source chip (`| default` / `| .env` / `| override`) + help +
- * control + explicit Save (+ Reset when overridden) + inline result line.
+ * control + explicit Save (+ a Reset icon when overridden) + inline result line.
  * A `choices` key picks its value from a Dropdown instead of typing it; a
  * `visible_if` row (e.g. one provider's key) shows only while the key it
  * names holds that value — the SAVED value, so it switches on Save. A `text`
  * key (a pasted workflow, a prompt) is a full-width monospace textarea with
- * its buttons wrapping below it.
+ * its buttons wrapping below it. A key with a `ceiling` is drawn as one row
+ * with its cap (two short-labelled fields, one Save); the cap's own row goes.
  * Restart keys are read-only (disabled input + the .env note) — their readers
  * are boot-frozen, so an override row could never take effect.
  */
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, CenterHeading, Dropdown, FieldCheckbox, FieldInput, FieldTextarea } from '../ui';
+import { RotateCcw } from 'lucide-react';
+import { Button, CenterHeading, Dropdown, FieldCheckbox, FieldInput, FieldTextarea, IconButton } from '../ui';
 import {
   listAdminSettings, putAdminSetting, resetAdminSetting,
   type AdminSettingEntry, type SettingsTabId,
@@ -70,9 +72,10 @@ export function SettingsSection({ tab }: { tab: SettingsTabId }) {
   // with the same key made React duplicate/pin the heading across tab switches.
   const groups = useMemo(() => {
     const valueOf = new Map((entries ?? []).map(e => [e.key, e.value]));
+    const capKeys = new Set((entries ?? []).flatMap(e => (e.ceiling ? [e.ceiling] : [])));
     const bySection = new Map<string, AdminSettingEntry[]>();
     for (const e of entries ?? []) {
-      if (e.tab !== tab) continue;
+      if (e.tab !== tab || capKeys.has(e.key)) continue;
       if (e.visible_if && valueOf.get(e.visible_if.key) !== e.visible_if.value) continue;
       const list = bySection.get(e.section);
       if (list) list.push(e);
@@ -80,6 +83,7 @@ export function SettingsSection({ tab }: { tab: SettingsTabId }) {
     }
     return Array.from(bySection, ([section, list]) => ({ section, entries: list }));
   }, [entries, tab]);
+  const byKey = useMemo(() => new Map((entries ?? []).map(e => [e.key, e])), [entries]);
 
   return (
     <>
@@ -92,14 +96,25 @@ export function SettingsSection({ tab }: { tab: SettingsTabId }) {
             <div data-section-title={grp.section} className={i === 0 ? '' : 'mt-8'}>
               <CenterHeading>{grp.section}</CenterHeading>
             </div>
-            {grp.entries.map(entry => (
+            {grp.entries.map(entry => {
+              const cap = entry.ceiling ? byKey.get(entry.ceiling) : undefined;
+              return cap ? (
+                <PairField
+                  key={`${entry.key}#${reloadSeq}`}
+                  entry={entry}
+                  cap={cap}
+                  onSaved={handleSaved}
+                  onReset={reload}
+                />
+              ) : (
               <SettingField
                 key={`${entry.key}#${reloadSeq}`}
                 entry={entry}
                 onSaved={handleSaved}
                 onReset={reload}
               />
-            ))}
+              );
+            })}
           </Fragment>
         ))}
       </div>
@@ -210,15 +225,104 @@ function SettingField({ entry, onSaved, onReset }: {
           </Button>
         )}
         {!readOnly && entry.source === 'override' && (
-          <Button disabled={busy} onClick={reset}>
-            {t('settingsReset')}
-          </Button>
+          <IconButton disabled={busy} onClick={reset} title={t('settingsReset')} aria-label={t('settingsReset')}>
+            <RotateCcw size={14} />
+          </IconButton>
         )}
       </div>
       {msg && <p className={`text-xs mt-1 ${msg.ok ? 'text-green' : 'text-red'}`}>{msg.text}</p>}
       {readOnly && (
         <p className="text-xs mt-1 text-text-dim">{t('settingsRestartNote', { env: entry.env })}</p>
       )}
+    </div>
+  );
+}
+
+/** A default + its cap in one row: the default's label and help, two int fields
+ * with short labels and their own source chips, one Save for both. Only the
+ * changed values are PUT; Reset drops the overrides of both. */
+function PairField({ entry, cap, onSaved, onReset }: {
+  entry: AdminSettingEntry;
+  cap: AdminSettingEntry;
+  onSaved: (updated: AdminSettingEntry) => void;
+  onReset: () => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const [texts, setTexts] = useState([String(entry.value), String(cap.value)]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const pair = [entry, cap];
+  const parseOk = texts.every(x => /^-?\d+$/.test(x.trim()) && Number.isSafeInteger(Number(x)));
+  const changed = pair.filter((e, i) => texts[i] !== String(e.value));
+  const readOnly = pair.some(e => e.effect === 'restart');
+
+  const run = async (op: () => Promise<void>) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await op();
+    } catch (err: unknown) {
+      setMsg({ ok: false, text: serverRefusalDetail(err) ?? t('settingsSaveFailed') });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // WHY cap first: a raised default is checked against the cap the reader
+  // sees next, so the new cap lands before it.
+  const save = () => run(async () => {
+    const next = [...texts];
+    for (const e of [...changed].reverse()) {
+      const i = pair.indexOf(e);
+      const updated = await putAdminSetting(e.key, Number(texts[i]));
+      onSaved(updated);
+      next[i] = String(updated.value);
+    }
+    setTexts(next);
+    setMsg({ ok: true, text: t('saved') });
+  });
+
+  const reset = () => run(async () => {
+    for (const e of pair.filter(p => p.source === 'override')) await resetAdminSetting(e.key);
+    await onReset();
+  });
+
+  const short: TranslationKey[] = ['settingsPairDefault', 'settingsPairCap'];
+  return (
+    <div data-setting-key={entry.key} className="py-5 border-b border-border-soft">
+      <span className="block text-xs text-text-dim mb-1.5">{entry.label}</span>
+      {entry.help && <p className="text-xs text-text-dim mb-2">{entry.help}</p>}
+      <div className="flex gap-4 items-end flex-wrap">
+        {pair.map((e, i) => (
+          <div key={e.key} data-setting-key={e.key}>
+            <span className="block text-xs text-text-dim mb-1">
+              {t(short[i])}
+              {/* The pair shows a source only when it says something: the
+                  untouched state would read "default | default". */}
+              {e.source !== 'default' && <span className="whitespace-nowrap"> | {sourceLabel(e.source, t)}</span>}
+            </span>
+            <FieldInput
+              className="w-[160px]"
+              value={texts[i]}
+              onChange={ev => setTexts(prev => prev.map((x, j) => (j === i ? ev.target.value : x)))}
+              disabled={busy || readOnly}
+              autoComplete="off"
+              aria-label={`${entry.label} — ${t(short[i])}`}
+            />
+          </div>
+        ))}
+        {!readOnly && (
+          <Button variant="primary" disabled={busy || changed.length === 0 || !parseOk} onClick={save}>
+            {t('save')}
+          </Button>
+        )}
+        {!readOnly && pair.some(e => e.source === 'override') && (
+          <IconButton disabled={busy} onClick={reset} title={t('settingsReset')} aria-label={t('settingsReset')}>
+            <RotateCcw size={14} />
+          </IconButton>
+        )}
+      </div>
+      {msg && <p className={`text-xs mt-1 ${msg.ok ? 'text-green' : 'text-red'}`}>{msg.text}</p>}
     </div>
   );
 }

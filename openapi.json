@@ -3251,6 +3251,36 @@
         "title": "ToolClaimTask",
         "type": "object"
       },
+      "ToolCloseTopic": {
+        "description": "`close_topic` body — one «Left open» topic the CALLING chat received in\nits memory block, addressed as that line showed it: the chat and the first\nmessage of the topic. The labeller's own outcomes say how it was settled\n(`done`) or that it is no longer relevant (`rejected`).",
+        "properties": {
+          "chat_id": {
+            "minLength": 1,
+            "title": "Chat Id",
+            "type": "string"
+          },
+          "message_id": {
+            "minLength": 1,
+            "title": "Message Id",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "done",
+              "rejected"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chat_id",
+          "message_id",
+          "outcome"
+        ],
+        "title": "ToolCloseTopic",
+        "type": "object"
+      },
       "ToolConsolidateMemory": {
         "description": "`consolidate_memory` body — start (or continue) a run over a target document's\nreferences; the first portion is one reference.",
         "properties": {
@@ -8482,6 +8512,121 @@
         "summary": "Me"
       }
     },
+    "/api/cabinet/agent-defaults": {
+      "get": {
+        "description": "The profile form's rows (_key_rows).",
+        "operationId": "get_agent_defaults_api_cabinet_agent_defaults_get",
+        "parameters": [
+          {
+            "in": "cookie",
+            "name": "lore_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lore Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Defaults"
+      },
+      "patch": {
+        "description": "Set or clear profile keys: `{key: value}` sets, `{key: null}` goes back to\ninherited; keys not named stay. One refused key refuses the whole body.",
+        "operationId": "patch_agent_defaults_api_cabinet_agent_defaults_patch",
+        "parameters": [
+          {
+            "in": "cookie",
+            "name": "lore_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lore Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Agent Defaults"
+      }
+    },
     "/api/cabinet/email": {
       "patch": {
         "description": "Change email. Requires current password for confirmation.",
@@ -9428,7 +9573,7 @@
     },
     "/api/chat/memory-personas": {
       "get": {
-        "description": "`{\"persona_ids\": [...]}` — the project's personas with conversation memory\nON, for the persona picker's mark. WHY a route: the frontmatter that decides\nit is parsed server-side only; the client has the personas' titles.",
+        "description": "`{\"persona_ids\": [...]}` — the project's personas with conversation memory\nON for this user (\"\" = Default), for the persona picker's mark. WHY a route:\nthe layers that decide it are resolved server-side only; the client has the\npersonas' titles.",
         "operationId": "chat_memory_personas_api_chat_memory_personas_get",
         "parameters": [
           {
@@ -10476,7 +10621,7 @@
     },
     "/api/chat/sessions/{session_id}/memory": {
       "get": {
-        "description": "The conversation memory and the auto-recall this chat received:\n`{\"memory\": {message_id, error, chats: [{sid, title, date}], hidden},\n\"recall\": {message_id, chats: [{sid, title, date}], hidden}}` — a record is\nnull when none was written.\n\nA recorded chat that `visible_sessions` no longer returns (deleted,\nunindexed, under a hidden subtree) is left out and counted in `hidden`.",
+        "description": "The conversation memory and the auto-recall this chat received:\n`{\"memory\": {message_id, error, chats: [{sid, title, date}], threads: [{sid,\nmessage_id, title, date, outcome, closed_in_this_chat}], hidden},\n\"recall\": {message_id, chats: [{sid, title, date}], hidden}}` — a record is\nnull when none was written.\n\nA recorded chat that `visible_sessions` no longer returns (deleted,\nunindexed, under a hidden subtree) is left out and counted in `hidden`.\n`memory.threads` are the «Left open» topics the chat received, their title\nand outcome read from the chats' tables of contents NOW (see _threads).",
         "operationId": "chat_memory_api_chat_sessions__session_id__memory_get",
         "parameters": [
           {
@@ -17443,6 +17588,137 @@
           }
         },
         "summary": "Tool Claim Task",
+        "tags": [
+          "tool-api"
+        ]
+      }
+    },
+    "/api/tool/close_topic": {
+      "post": {
+        "description": "Close one «Left open» topic THIS conversation received, on the user's plain\nwords — no approval step. Refused while the admin disabled the `chat-recall`\nskill; refused, each with its reason, for a topic the calling chat's memory\nblock did not list, for a chat `visible_sessions` no longer returns, and for\nan address that does not name exactly one topic; a topic already closed or\nno longer open is a no-op. Returns `{closed: true, title}`.",
+        "operationId": "tool_close_topic_api_tool_close_topic_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Call-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Call-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Session-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Message-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Message-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Verdict",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Verdict"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Driver-Secret",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Driver-Secret"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolCloseTopic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Tool Close Topic",
         "tags": [
           "tool-api"
         ]

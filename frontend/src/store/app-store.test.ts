@@ -205,17 +205,41 @@ describe('setCurrentDocument', () => {
     expect(useNoteStore.getState().activeNoteThreadId).toBeNull();
   });
 
-  it('clears the technical-tab overlay when the document changes', () => {
-    useAppStore.setState({ currentDocument: makeDoc({ document_id: 'docA' }) });
-    useUIStore.getState().setRightPanelTab('docA', 'search');
-    expect(useUIStore.getState().tabOverlay).toEqual({ docId: 'docA', tab: 'search' });
-
-    // SYNCHRONOUS doc-change shape (pendingReference fast-path): a prefetch commit for
-    // a DIFFERENT doc than the store shows is dropped as stale (INVARIANT(doc-desync)),
-    // so the doc change is driven the way an in-app cross-doc ref-link click does it.
+  // SYNCHRONOUS doc-change shape (pendingReference fast-path): a prefetch commit for
+  // a DIFFERENT doc than the store shows is dropped as stale (INVARIANT(doc-desync)),
+  // so the doc change is driven the way an in-app cross-doc ref-link click does it.
+  const switchToDocB = () => {
     useAppStore.getState().setPendingReference(makeRef({ document_id: 'docB' }));
     useAppStore.getState().setCurrentDocument(makeDoc({ document_id: 'docB' }));
+  };
+
+  it('clears a doc-scoped technical-tab overlay when the document changes', () => {
+    useAppStore.setState({ currentDocument: makeDoc({ document_id: 'docA' }) });
+    useUIStore.getState().setRightPanelTab('docA', 'access');
+    switchToDocB();
     expect(useUIStore.getState().tabOverlay).toBeNull();
+  });
+
+  // TEST-WHY: recurring-regression — the doc-switch overlay rule must keep Search only for the switch a hit click started.
+  it('carries the Search overlay to the document a search-hit click opened, panel open', () => {
+    useAppStore.setState({ currentDocument: makeDoc({ document_id: 'docA' }) });
+    useUIStore.getState().setRightPanelOpen('docB', false);
+    useUIStore.getState().setRightPanelTab('docA', 'search');
+    useUIStore.setState({ searchHitTarget: { documentId: 'docB' } });
+    switchToDocB();
+    expect(useUIStore.getState().tabOverlay).toEqual({ docId: 'docB', tab: 'search' });
+    expect(useUIStore.getState().getDocState('docB').rightPanelOpen).toBe(true);
+    expect(useUIStore.getState().searchHitTarget).toBeNull();
+  });
+
+  // TEST-WHY: recurring-regression — a tree/link switch with Search open must still drop it (operator: only a hit click keeps it).
+  it('drops the Search overlay on a doc switch no search-hit click started', () => {
+    useAppStore.setState({ currentDocument: makeDoc({ document_id: 'docA' }) });
+    useUIStore.getState().setRightPanelTab('docA', 'search');
+    useUIStore.setState({ searchHitTarget: { documentId: 'docC' } });
+    switchToDocB();
+    expect(useUIStore.getState().tabOverlay).toBeNull();
+    expect(useUIStore.getState().searchHitTarget).toBeNull();
   });
 
   it('keeps the technical-tab overlay on a same-doc re-commit', () => {

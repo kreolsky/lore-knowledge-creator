@@ -50,3 +50,25 @@ export const PIN_VERDICT_MESSAGE = {
   rateLimited: 'tooManyAttempts',
   failed: 'connectionError',
 } as const satisfies Record<Exclude<PinVerdict, 'ok'>, string>;
+
+/** One cascaded agent setting as the profile form reads it (GET/PATCH /api/cabinet/agent-defaults). */
+export interface AgentDefaultRow {
+  key: string;
+  type: 'int' | 'bool' | 'choice';
+  choices: string[];
+  admin_value: number | boolean | string | null;
+  max: number | null;
+  profile_value: number | boolean | string | null;
+}
+
+/** The profile's agent defaults; `[rows, errorMsg]` as cabinetFetch. */
+export async function fetchAgentDefaults(): Promise<[AgentDefaultRow[] | null, string]> {
+  const [data, err] = await cabinetFetch('agent-defaults', null, 'GET');
+  return [data?.keys ?? null, err];
+}
+
+/** Set (`value`) or clear (`null` = back to inherited) one profile key; returns the fresh rows. */
+export async function patchAgentDefault(key: string, value: number | boolean | string | null): Promise<[AgentDefaultRow[] | null, string]> {
+  const [data, err] = await cabinetFetch('agent-defaults', { [key]: value });
+  return [data?.keys ?? null, err];
+}

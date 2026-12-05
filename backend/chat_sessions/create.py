@@ -191,7 +191,7 @@ async def create_session_command(db, body: SessionCreate, user_id: str) -> dict:
     out = serialize_session(row, await build_session_ref_map(db, data),
                             viewer_id=user_id)
     if not body.is_note:
-        await mark_persona_memory(db, body.project_id, [out])
+        await mark_persona_memory(db, user_id, body.project_id, [out])
     else:
         # WHY: realtime nudge for a freshly-created
         # note. Fire-and-forget (background task) so create latency is unaffected; the

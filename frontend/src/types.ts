@@ -417,6 +417,8 @@ export interface ReasoningCapability {
 export interface ChatMemoryRecord {
   message_id: string;
   chats: { sid: string; date: string }[];
+  // The «Left open» topics the block carried; absent on records older than it.
+  threads?: { sid: string; message_id: string; title: string }[];
   error: string | null;
 }
 
@@ -667,6 +669,10 @@ export interface SearchSnapshot {
   chatHits: ChatSearchHit[];
   scrollTop: number;
 }
+
+/** The entity a Search-panel hit click opens: a document, or a reference (whose owning
+ * document is known only once the navigation resolves it). */
+export type SearchHitTarget = { documentId: string } | { referenceId: string };
 
 /**
  * True when a reference has a non-empty body server-side.

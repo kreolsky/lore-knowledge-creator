@@ -76,6 +76,7 @@ async def _entry_payload(entry: SettingSpec, row_value: str | None) -> dict:
         "min": entry.min,
         "max": entry.max,
         "choices": list(entry.choices) if entry.choices is not None else None,
+        "ceiling": entry.ceiling,
         "visible_if": (
             {"key": entry.visible_if[0], "value": entry.visible_if[1]}
             if entry.visible_if is not None else None

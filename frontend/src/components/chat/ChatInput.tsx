@@ -166,7 +166,9 @@ export function ChatInput() {
   const { systemPrompts, activeSystemPromptTitle } = useSystemPrompts(documents, effectiveSystemPromptId);
   const memoryPersonas = useMemoryPersonas(projectId, systemPrompts);
   // The trigger shows Brain for a memory-ON persona, ScrollText otherwise — only the icon differs.
-  const PersonaIcon = effectiveSystemPromptId && memoryPersonas.has(effectiveSystemPromptId) ? Brain : ScrollText;
+  // Default (no persona) is the id '' — memory can be on for it through the admin/profile layers.
+  const memoryOn = memoryPersonas.has(effectiveSystemPromptId ?? '');
+  const PersonaIcon = memoryOn ? Brain : ScrollText;
 
   const canAgent = accessLevel === 'full' && agentAvailable;
   // WHY (agent_auto persistence): the dropdown state is DERIVED from
@@ -424,7 +426,7 @@ export function ChatInput() {
           <Dropdown
             value={effectiveSystemPromptId ?? ''}
             options={[
-              { value: '', label: t('chatSystemPromptNone') },
+              { value: '', label: t('chatSystemPromptNone'), leading: memoryPersonas.has('') ? <Brain size={12} aria-label={t('chatPersonaMemoryMark')} /> : undefined },
               ...systemPrompts.map(p => ({
                 value: p.document_id,
                 label: p.title,
@@ -506,7 +508,7 @@ export function ChatInput() {
           one); an unindexed one falls back to the memory copy. */}
       {nudgeDue && (
         <ContextNudgeBanner
-          memoryOn={!!effectiveSystemPromptId && memoryPersonas.has(effectiveSystemPromptId)}
+          memoryOn={memoryOn}
           canContinue={!activeSession?.unindexed}
           onNewChat={handleNudgeNewChat}
           onContinue={handleNudgeContinue}

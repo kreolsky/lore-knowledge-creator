@@ -38,6 +38,29 @@ import {
 // markers inside setCurrentDocument. Monotonic module state; never reset.
 let docOpenEpoch = 0;
 
+/** A doc switch re-homes or drops the technical-tab overlay (see documents-slice INVARIANT),
+ * and always consumes the pending search-hit target. */
+function carryTabOverlay(nextDocId: string | null, openedRefId: string | null): void {
+  const ui = useUIStore.getState();
+  const target = ui.searchHitTarget;
+  if (target) useUIStore.setState({ searchHitTarget: null });
+  const openedByHit = !!target && ('documentId' in target
+    ? target.documentId === nextDocId
+    : target.referenceId === openedRefId);
+  // INVARIANT: the Search overlay follows the user to the next document, panel kept open —
+  // ONLY when that switch is the one a click on a search hit started.
+  // Why: operator request — opening a search hit must not replace the search list; any
+  // other navigation (tree, links, chat) drops it as before.
+  if (openedByHit && ui.tabOverlay?.tab === 'search') {
+    ui.setRightPanelTab(nextDocId, 'search');
+    ui.setRightPanelOpen(nextDocId, true);
+    return;
+  }
+  // Every other technical tab is doc-scoped: a doc switch drops it so returning to the
+  // doc restores the user's remembered tab, not the technical one.
+  ui.clearTabOverlay();
+}
+
 // INVARIANT: cross-store resets must both run and must not abort the project switch.
 // Why: a throw in one store (note-store / ui-store) used to leave the others stale on
 // switch, producing inconsistent UI. Each reset is isolated; a failure surfaces a toast
@@ -452,9 +475,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...(docChanged ? { previewDocument: null, previewScrollOffset: null, currentTable: null, currentTableLabel: null } : {}),
         ...(nextRefs ? { references: nextRefs } : {}),
       });
-      // The technical-tab overlay is doc-scoped: a doc switch drops it so returning
-      // to the doc restores the user's remembered tab, not the technical one.
-      if (docChanged) useUIStore.getState().clearTabOverlay();
+      if (docChanged) carryTabOverlay(doc?.document_id ?? null, applyRef?.reference_id ?? null);
       if (doc) {
         if (applyRef) {
           useUIStore.getState().setCurrentReferenceForDoc(doc.document_id, applyRef.reference_id);

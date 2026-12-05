@@ -79,6 +79,9 @@ class SettingSpec:
     # (key, value): the admin page shows this row only while `key`'s
     # effective value equals `value` — a dependent row of a `choices` key.
     visible_if: tuple[str, str] | None = None
+    # An earlier int key capping this one: the admin page draws the pair as
+    # one row (default + cap, one Save) and drops the cap's own row.
+    ceiling: str | None = None
     # A value check beyond type/bounds, raising SettingValueError. WHY
     # compare=False: a re-executed config.py hands over a fresh callable, and
     # that must not count as a different spec in _register.
@@ -200,6 +203,7 @@ def setting(
     max: float | None = None,
     choices: tuple[str, ...] | None = None,
     visible_if: tuple[str, str] | None = None,
+    ceiling: str | None = None,
     validate: Callable[[object], None] | None = None,
     label: str,
     help: str,
@@ -213,7 +217,8 @@ def setting(
     ConfigError here, before anything is registered. `visible_if` names an
     earlier `choices` key and one of its values. `validate` runs on every PUT
     (via coerce) and here on the env/default value, so a broken shipped default
-    fails boot.
+    fails boot. `ceiling` names an earlier int key that caps this one (one
+    admin row for the pair).
     """
     if _CURSOR is None:
         raise ConfigError(f"{key}: setting() called before any _section()")
@@ -225,10 +230,11 @@ def setting(
         key=key, env=env_name, tab=tab, section=section, type=type_name,
         label=label, help=help, effect=effect, min=min, max=max,
         fallback=tuple(fallback), choices=choices, visible_if=visible_if,
-        validate=validate,
+        ceiling=ceiling, validate=validate,
     )
     _check_declared_value(spec, value)
     _check_visible_if(spec)
+    _check_ceiling(spec)
     _register(spec, value)
     return value
 
@@ -255,6 +261,16 @@ def _check_visible_if(spec: SettingSpec) -> None:
     base = BY_KEY.get(key)
     if base is None or base.choices is None or value not in base.choices:
         raise ConfigError(f"{spec.key}: visible_if {spec.visible_if!r} names no declared choice")
+
+
+def _check_ceiling(spec: SettingSpec) -> None:
+    """A `ceiling` link must name an already-declared int key — a typo would
+    drop the cap's row from the admin page."""
+    if spec.ceiling is None:
+        return
+    cap = BY_KEY.get(spec.ceiling)
+    if cap is None or cap.type != "int":
+        raise ConfigError(f"{spec.key}: ceiling {spec.ceiling!r} names no declared int key")
 
 
 def _register(spec: SettingSpec, value) -> None:

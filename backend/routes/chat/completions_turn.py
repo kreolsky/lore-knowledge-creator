@@ -413,7 +413,8 @@ class AgentTurnPlan:
     # field is named `skills`. A real dict, not a tuple
     # default: a mutable-dict field must not alias a shared tuple.
     skill_docs: dict = field(default_factory=dict)
-    # The session persona's settings, as parse_persona read them — every
+    # The session persona's settings, resolved over the admin and profile
+    # layers (resolve_agent_settings) — every
     # reader of a persona key reads `plan.persona.<key>`, never a copy.
     persona: PersonaSettings = PersonaSettings(body="")
     # Skill names or masks the session's persona preloads (its frontmatter
@@ -527,8 +528,11 @@ async def prepare_agent_turn(
     OpenAI-format conversation, and the toolset. Kept out of the turn
     transport so the route is a thin `prepare → hand off` pair and the prompt
     assembly is unit-testable without a live driver."""
+    # The turn's user's profile, not the session owner's: the same persona may
+    # behave differently for two users — intended (ARCH in persona_settings.py).
     base_prompt, skill_docs, persona = await build_prompt_and_skill_docs(
         project_id, selected_persona_id=session.get("system_prompt_id"),
+        user_id=user.get("user_id"),
     )
     # The payload's skills field is the RAW lookup from the SAME load (no second
     # subtree walk): {project, instance, shipped, instance_tombstones}. Parsing,

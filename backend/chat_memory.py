@@ -6,7 +6,11 @@ puts the chats under the current document's subtree first.
 The block OPENS with «Left open» (`chat_threads`, off by default): the newest topics
 the person left `open` or `postponed`, each one pointer line with its date — what
 stood THEN, so the persona picks up the thread without being reminded. How many
-is the persona's; the lines cost the same budget as the chats below them.
+is the persona's; the lines cost the same budget as the chats below them. The
+threads shown are recorded on the chat (`memory.threads`): they are the only
+topics the agent may close, by the user's own words (`close_topic`,
+routes/tool_api/chat_recall.py) — and the block being built once, the close
+shows from the NEXT chat on.
 
 Before both comes «In effect now» (`regimes_under`): the `type: regime` documents
 under the persona's regimes folder whose `expires_at` has not passed — current
@@ -34,6 +38,7 @@ from chat_sessions.recall_search import root_documents, visible_sessions
 from config import count_tokens_approx
 from db import get_db
 from doc_properties import FRONTMATTER_RE, visible_header_docs
+from jobs.tasks.chat_topics_answer import THREAD_OUTCOMES
 from scope import subtree_doc_ids
 
 logger = logging.getLogger(__name__)
@@ -52,21 +57,24 @@ HEADER = (
     "refers to a conversation not listed here, find it with `search_my_chats` or `list_my_chats`."
 )
 
-# The «Left open» section: the outcomes that count as a thread left hanging, the
-# window it draws from, and its header. WHY the window hangs off the NEWEST chat
+# The «Left open» section: the window it draws from and its header; which outcomes
+# count as a thread left hanging is the labeller's own list (THREAD_OUTCOMES,
+# jobs/tasks/chat_topics_answer.py). WHY the window hangs off the NEWEST chat
 # and not today: a person back after two months still sees where they stopped.
 # WHY the header sends the agent to the NEWER chats and a search rather than to the
 # original: the original says the item is open — only a later chat can show it
 # settled; and `read_my_chat` pages by turn (`from_turn`), only `search_my_chats`
 # jumps to a message.
-THREAD_OUTCOMES = ("open", "postponed")
 THREADS_WINDOW_DAYS = 30
 THREADS_HEADER = (
     "# Left open\n"
     "What the user left open or put off in recent chats with you — as it stood THEN. "
     "A later chat may have settled it: before you treat one as still open, check the newer "
     "chats below and `search_my_chats` for its subject; the original (`search_my_chats`, "
-    "message_id=…) shows only what stood then. To bring one up, ask where it stands."
+    "message_id=…) shows only what stood then. To bring one up, ask where it stands. "
+    "When the user says plainly that one of these is settled or no longer relevant, "
+    "close it with `close_topic` (`done` / `rejected`). If you only suspect it is "
+    "settled, ask them."
 )
 
 # The «In effect now» section: how many regimes get an excerpt of their body,
@@ -283,14 +291,24 @@ def render_block(
     return "\n\n".join(parts), shown
 
 
-def _memory_record(shown: list[dict], open_threads: list[tuple[dict, dict]]) -> list[dict]:
-    """The chat's memory record: the budgeted chats, then the threads' chats that
-    did not fit the budget — the «Persona memory» row lists every chat the agent
-    received a line from. Stored shape unchanged: `[{sid, date}]`."""
+def _memory_record(shown: list[dict], open_threads: list[tuple[dict, dict]]) -> dict:
+    """The chat's memory record `{chats, threads}`: `chats` — the budgeted chats, then
+    the threads' chats that did not fit the budget (the «Persona memory» row lists
+    every chat the agent received a line from); `threads` — the «Left open» topics
+    it received, `{sid, message_id, title}` as their lines addressed them.
+
+    WHY the threads are recorded: they are the ONLY topics the agent may later
+    close (`close_topic` reads this list and refuses everything else) — the
+    address is the first message, the title only tells apart the topics that
+    share one. A topic with no first message is not recorded: nothing can
+    address it."""
     record = {c["sid"]: {"sid": c["sid"], "date": c["date"]} for c in shown}
     for chat, _ in open_threads:
         record.setdefault(chat["sid"], {"sid": chat["sid"], "date": chat["date"]})
-    return list(record.values())
+    threads = [{"sid": chat["sid"], "message_id": topic["message_ids"][0],
+                "title": topic["title"]}
+               for chat, topic in open_threads if topic.get("message_ids")]
+    return {"chats": list(record.values()), "threads": threads}
 
 
 async def _persona_candidates(
@@ -356,10 +374,12 @@ async def persona_chats(
 async def build_memory_block(
     db, *, session_id: str, session: dict, user_id: str, project_id: str,
     persona_id: str, budget: int, order: str, threads: int, regimes: str = "", regimes_count: int = 0,
-) -> tuple[str, list[dict]]:
-    """The persona's conversation-memory block for this chat and the chats it
-    shows as `[{sid, date}]` (("", []) = nothing to show). `regimes` (the
-    «In effect now» section, `regimes_count` lines, for the log) opens it, and is the whole block when no chat is shown.
+) -> tuple[str, dict]:
+    """The persona's conversation-memory block for this chat and its record
+    `{chats: [{sid, date}], threads: [{sid, message_id, title}]}` — both lists
+    empty when nothing was shown (see _memory_record for what each holds).
+    `regimes` (the «In effect now» section, `regimes_count` lines, for the log)
+    opens it, and is the whole block when no chat is shown.
 
     Chats come from `visible_sessions` minus this conversation, keep those that
     are BOUND to `persona_id` (by default the start persona; the owner may
@@ -367,7 +387,7 @@ async def build_memory_block(
     the labeller's pick) — and only those with topics the block shows (no
     `smalltalk`-only chat), by last message newest first; `order="document"`
     puts the ones under the current document's subtree first. `threads` is how
-    many left-open topics open the block (0 = none); the record is `_memory_record`.
+    many left-open topics open the block (0 = none).
     """
     # see INVARIANT in chat_memory.persona_chats
     picked, viewer_doc, visible = await persona_chats(
@@ -376,11 +396,11 @@ async def build_memory_block(
     if not visible:
         logger.info("chat memory block chat=%s persona=%s: no other visible chats regimes=%d",
                     session_id, persona_id, regimes_count)
-        return regimes, []
+        return regimes, {"chats": [], "threads": []}
     if not picked:
         logger.info("chat memory block chat=%s persona=%s: visible=%d, none bound to this persona regimes=%d",
                     session_id, persona_id, visible, regimes_count)
-        return regimes, []
+        return regimes, {"chats": [], "threads": []}
     chats = sorted((c for c in picked if _shown_topics(c)), key=lambda c: c["last_at"], reverse=True)
     if order == "document" and viewer_doc:
         subtree = set(await subtree_doc_ids(viewer_doc, project_id))

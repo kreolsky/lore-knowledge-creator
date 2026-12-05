@@ -57,6 +57,20 @@ async def last_message_at(db, ids: list[str]) -> dict[str, datetime]:
     return {r["chat_id"]: t for r in rows if (t := _utc(r.get("last_at")))}
 
 
+async def last_activity_at(db, ids: list[str]) -> dict[str, datetime]:
+    """Latest activity per chat id over ALL its messages, deleted included: a
+    message's activity is when it was deleted, else edited, else created (a
+    deletion is the last thing that happens to a row). A chat with no message
+    is absent."""
+    if not ids:
+        return {}
+    rows = await db.query(
+        "SELECT chat_id, time::max(deleted_at ?? edited_at ?? created_at) AS at FROM messages "
+        "WHERE chat_id IN $ids GROUP BY chat_id",
+        {"ids": sorted(set(ids))},
+    ) or []
+    return {r["chat_id"]: t for r in rows if (t := _utc(r.get("at")))}
+
 def newest_branch_per_thread(rows: list[dict], last_at: dict[str, datetime]) -> list[dict]:
     """Per thread (`root`), the row whose newest message is the latest; on a
     tie the later-created branch. A row absent from `last_at` is never chosen.

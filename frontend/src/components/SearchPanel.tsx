@@ -2,7 +2,8 @@
  * plus the person's own chats ("Chats" mode: a client-side "By title" group over the loaded
  * chat list above the semantic hits).
  * Store slices: currentProject, currentDocument, searchQuery, searchResults, setSearchCache,
- * searchMode, searchSnapshot, setRightPanelTab; chat-store sessions, loadSessions, setActiveSession,
+ * searchMode, searchSnapshot, searchHitTarget (a hit click keeps this tab open across the
+ * doc switch it starts), setRightPanelTab; chat-store sessions, loadSessions, setActiveSession,
  * openBranch, setPendingScroll.
  * Events emitted: navigate-to-reference, navigate-to-document, open-right-panel. */
 
@@ -440,8 +441,13 @@ export function SearchPanel() {
               key={key}
               variant="plain"
               onClick={() => {
-                if (isRef) emit('navigate-to-reference', { referenceId: r.reference_id!, via: 'search' });
-                else emit('navigate-to-document', { documentId: r.document_id!, via: 'search' });
+                if (isRef) {
+                  useUIStore.setState({ searchHitTarget: { referenceId: r.reference_id! } });
+                  emit('navigate-to-reference', { referenceId: r.reference_id!, via: 'search' });
+                } else {
+                  useUIStore.setState({ searchHitTarget: { documentId: r.document_id! } });
+                  emit('navigate-to-document', { documentId: r.document_id!, via: 'search' });
+                }
               }}
             >
               <div className="flex items-center justify-between gap-2">
@@ -476,12 +482,16 @@ export function SearchPanel() {
           const isRef = h.kind === 'reference';
           const navEvent = isRef ? 'navigate-to-reference' : 'navigate-to-document';
           const navId = isRef ? { referenceId: h.parent_id } : { documentId: h.parent_id };
+          const openHit = () => {
+            useUIStore.setState({ searchHitTarget: navId });
+            emit(navEvent, navId);
+          };
 
           return (
             <ListPill
               key={`${h.kind}-${h.parent_id}-${h.offset_start ?? h.snippet.slice(0, 40)}`}
               variant="plain"
-              onClick={() => emit(navEvent, navId)}
+              onClick={openHit}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ui-base font-semibold text-text overflow-hidden text-ellipsis whitespace-nowrap">

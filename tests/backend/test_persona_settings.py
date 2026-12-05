@@ -6,56 +6,95 @@ from types import SimpleNamespace
 from persona_settings import (
     PersonaSettings,
     parse_persona,
+    resolve_agent_settings,
     skill_entry_matches,
     skill_hidden_by_persona,
 )
 
+INHERITED = "— the inherited value is used"
 
-# TEST-WHY: pure-logic-edge — chat_recall_budget is off when absent, on only as a positive int beside a working chat_memory_budget, and off with one named complaint otherwise.
-def test_recall_budget_needs_a_positive_int_and_memory():
-    assert parse_persona("Just text").chat_recall_budget == 0
-    assert parse_persona("---\nchat_memory_budget: 1500\n---\nbody").recall_error is None
 
-    on = parse_persona("---\nchat_memory_budget: 1500\nchat_recall_budget: 2000\n---\nbody")
+def resolved(content: str, admin: dict | None = None, profile: dict | None = None) -> PersonaSettings:
+    """A persona document's turn settings over the given layers (none = built-in defaults)."""
+    return resolve_agent_settings(admin or {}, profile or {}, parse_persona(content))
+
+
+# TEST-WHY: pure-logic-edge — chat_recall_budget is off when absent, on as an int beside a working chat_memory_budget, an invalid one falls to the layer below with one named complaint, and a persona asking for it without memory is off with its own complaint.
+def test_recall_budget_needs_a_valid_int_and_memory():
+    assert resolved("Just text").chat_recall_budget == 0
+    assert resolved("---\nchat_memory_budget: 1500\n---\nbody").recall_error is None
+
+    on = resolved("---\nchat_memory_budget: 1500\nchat_recall_budget: 2000\n---\nbody")
     assert (on.chat_recall_budget, on.chat_memory_budget, on.recall_error) == (2000, 1500, None)
     assert (on.body, on.warnings) == ("body", ())
 
     for bad, shown in (('"2000"', "'2000'"), ("-5", "-5"), ("true", "True"), ("2.5", "2.5")):
-        broken = parse_persona(f"---\nchat_memory_budget: 1500\nchat_recall_budget: {bad}\n---\nbody")
+        broken = resolved(f"---\nchat_memory_budget: 1500\nchat_recall_budget: {bad}\n---\nbody")
         assert broken.chat_recall_budget == 0
         assert broken.chat_memory_budget == 1500, "a broken recall budget leaves memory on"
-        assert broken.recall_error == (
-            f"chat_recall_budget must be a positive integer, got {shown} — auto-recall off")
+        assert broken.recall_error == f"chat_recall_budget must be a non-negative integer, got {shown} {INHERITED}"
 
-    without_memory = parse_persona("---\nchat_recall_budget: 2000\n---\nbody")
+    without_memory = resolved("---\nchat_recall_budget: 2000\n---\nbody")
     assert (without_memory.chat_recall_budget, without_memory.memory_error) == (0, None)
     assert without_memory.recall_error == "chat_recall_budget needs chat_memory_budget — auto-recall off"
-    broken_memory = parse_persona("---\nchat_memory_budget: none\nchat_recall_budget: 2000\n---\nbody")
-    assert broken_memory.chat_recall_budget == 0
-    assert broken_memory.memory_error.startswith("chat_memory_budget must be")
+    broken_memory = resolved("---\nchat_memory_budget: none\nchat_recall_budget: 2000\n---\nbody")
+    assert (broken_memory.chat_recall_budget, broken_memory.memory_error) == (0, None)
+    assert broken_memory.complaint("chat_memory_budget").startswith("chat_memory_budget must be")
     assert broken_memory.recall_error.startswith("chat_recall_budget needs chat_memory_budget")
 
     # Unreadable frontmatter: the whole content is the body, and the one
     # complaint is relayed once — on the memory record when it concerns memory.
-    unreadable = parse_persona("---\nchat_recall_budget: [2000\n---\nbody")
+    unreadable = resolved("---\nchat_recall_budget: [2000\n---\nbody")
     assert unreadable.body.startswith("---") and unreadable.chat_recall_budget == 0
     assert unreadable.recall_error is not None and unreadable.memory_error is None
-    both = parse_persona("---\nchat_memory_budget: [1500\nchat_recall_budget: [2000\n---\nbody")
+    both = resolved("---\nchat_memory_budget: [1500\nchat_recall_budget: [2000\n---\nbody")
     assert both.memory_error is not None and both.recall_error is None
 
 
-# TEST-WHY: pure-logic-edge — chat_threads: absent ⇒ 0 (off) silently, a non-negative int ⇒ itself; a string, a bool or a negative ⇒ 0 plus ONE warning naming the key, and memory stays on.
+# TEST-WHY: pure-logic-edge — chat_threads: absent ⇒ 0 (off) silently, a non-negative int ⇒ itself; a string, a bool or a negative ⇒ the layer below plus ONE warning naming the key, and memory stays on.
 def test_chat_threads_is_a_non_negative_int_off_by_default():
-    assert parse_persona("Just text").chat_threads == 0
-    assert parse_persona("---\nchat_memory_budget: 1500\n---\nbody").chat_threads == 0
-    assert parse_persona("---\nchat_threads: 0\n---\nbody").chat_threads == 0
-    assert parse_persona("---\nchat_threads: 12\n---\nbody").chat_threads == 12
-    assert parse_persona("---\nchat_threads: 3\n---\nbody").warnings == ()
+    assert resolved("Just text").chat_threads == 0
+    assert resolved("---\nchat_memory_budget: 1500\n---\nbody").chat_threads == 0
+    assert resolved("---\nchat_threads: 0\n---\nbody").chat_threads == 0
+    assert resolved("---\nchat_threads: 12\n---\nbody").chat_threads == 12
+    assert resolved("---\nchat_threads: 3\n---\nbody").warnings == ()
     for bad, shown in (('"3"', "'3'"), ("true", "True"), ("-1", "-1"), ("2.5", "2.5")):
-        threads = parse_persona(f"---\nchat_memory_budget: 1500\nchat_threads: {bad}\n---\nbody")
+        threads = resolved(f"---\nchat_memory_budget: 1500\nchat_threads: {bad}\n---\nbody")
         assert threads.chat_threads == 0, bad
         assert threads.chat_memory_budget == 1500, "a bad thread count leaves memory on"
-        assert threads.warnings == (f"chat_threads must be a non-negative integer, got {shown} — no threads shown",)
+        assert threads.warnings == (f"chat_threads must be a non-negative integer, got {shown} {INHERITED}",)
+
+
+# TEST-WHY: pure-logic-edge — the cascade's own contract: persona > profile > admin per key, an explicit 0 is a value that turns memory off, an invalid layer falls to the one below, and every layer is clamped to the admin ceiling (a persona's clamp is a complaint, the others only a log).
+def test_resolve_precedence_ceiling_and_explicit_zero():
+    admin = {"AGENT_DEFAULT_CHAT_MEMORY_BUDGET": 8000, "AGENT_DEFAULT_CHAT_RECALL_BUDGET": 4000,
+             "CHAT_MEMORY_MAX_TOKENS": 10000, "AGENT_DEFAULT_KEEP_TOOL_TRACE": True}
+    default = resolve_agent_settings(admin, {}, PersonaSettings(body=""))
+    assert (default.chat_memory_budget, default.chat_recall_budget) == (8000, 4000), "Default inherits the admin"
+    profile = resolve_agent_settings(admin, {"chat_memory_budget": 6000, "keep_tool_trace": False},
+                                     PersonaSettings(body=""))
+    assert (profile.chat_memory_budget, profile.keep_tool_trace) == (6000, False)
+    assert resolved("---\nchat_memory_budget: 2000\n---\nb", admin, {"chat_memory_budget": 0}
+                    ).chat_memory_budget == 2000, "the persona beats the profile"
+
+    off = resolved("---\nchat_memory_budget: 0\n---\nb", admin, {"chat_memory_budget": 6000})
+    assert (off.chat_memory_budget, off.chat_recall_budget, off.recall_error) == (0, 0, None), \
+        "an explicit 0 turns memory off, and an inherited recall goes quietly with it"
+    assert resolve_agent_settings(admin, {"chat_memory_budget": 0}, PersonaSettings(body="")).chat_memory_budget == 0
+
+    bad_profile = resolve_agent_settings(admin, {"chat_memory_budget": "6000"}, PersonaSettings(body=""))
+    assert bad_profile.chat_memory_budget == 8000, "an invalid profile value falls to the admin"
+    bad_persona = resolved('---\nchat_memory_budget: "2000"\n---\nb', admin, {"chat_memory_budget": 6000})
+    assert bad_persona.chat_memory_budget == 6000 and bad_persona.memory_error is None
+    assert bad_persona.complaint("chat_memory_budget").startswith("chat_memory_budget must be")
+
+    clamped = resolved("---\nchat_memory_budget: 90000\n---\nb", admin)
+    assert clamped.chat_memory_budget == 10000
+    assert clamped.complaint("chat_memory_budget") == "chat_memory_budget 90000 is above the admin ceiling — 10000 is used"
+    over_admin = resolve_agent_settings({**admin, "AGENT_DEFAULT_CHAT_MEMORY_BUDGET": 20000}, {"chat_threads": 3},
+                                        PersonaSettings(body=""))
+    assert (over_admin.chat_memory_budget, over_admin.chat_threads, over_admin.warnings) == (10000, 3, ()), \
+        "a clamp of the admin layer is logged, not shown as a persona complaint"
 
 
 # TEST-WHY: pure-logic-edge — a persona's skill lists decide three things from one visible set (what preloads, what is hidden, whether memory may build); the False-only flags and the mask matcher are edge-laden and need no DB.
@@ -67,11 +106,11 @@ async def test_skill_visibility_decides_the_preload_and_turns_memory_off():
         _preload_default_skills,
     )
 
-    plain = parse_persona("---\nchat_memory_budget: 1500\n---\nbody")
+    plain = resolved("---\nchat_memory_budget: 1500\n---\nbody")
     assert (plain.skills, plain.skill_allow, plain.skill_deny) == ((), (), ())
     assert (plain.preload_defaults, plain.base_prompt, plain.warnings) == (True, True, ())
 
-    listed = parse_persona(
+    listed = resolved(
         "---\nskills: [main-read, main-*]\nallow: [main-*, web-search]\n"
         "deny: [main-files, chat-recall]\npreload_defaults: false\nbase_prompt: false\n---\nbody")
     assert listed.skills == ("main-read", "main-*"), "a list entry is a name or a prefix mask"
@@ -81,13 +120,13 @@ async def test_skill_visibility_decides_the_preload_and_turns_memory_off():
     assert parse_persona("---\nskills: [main-read, main-read, '']\n---\nbody").skills == ("main-read",)
 
     # The two flags are turned off by `false` ONLY: anything else keeps the
-    # default and says so (what stays on is named).
+    # inherited value (on) and says so.
     for bad, shown in (('"no"', "'no'"), ("0", "0"), ("none", "'none'")):
-        off = parse_persona(f"---\npreload_defaults: {bad}\nbase_prompt: {bad}\n---\nbody")
+        off = resolved(f"---\npreload_defaults: {bad}\nbase_prompt: {bad}\n---\nbody")
         assert (off.preload_defaults, off.base_prompt) == (True, True), bad
         assert off.warnings == (
-            f"preload_defaults must be true or false, got {shown} — the default skills are preloaded",
             f"base_prompt must be true or false, got {shown} — the base persona prompt is kept",
+            f"preload_defaults must be true or false, got {shown} {INHERITED}",
         )
     assert parse_persona("---\npreload_defaults: true\nbase_prompt: true\n---\nbody").warnings == ()
     sloppy = parse_persona("---\nskills: main-read\nallow: [main-*, 4]\ndeny: nope\n---\nbody")
@@ -151,14 +190,14 @@ async def test_skill_visibility_decides_the_preload_and_turns_memory_off():
 # TEST-WHY: pure-logic-edge — regimes_under: a string is kept raw while memory is on, absent is None silently, a number / empty / a list ⇒ None plus ONE warning naming the key, and a valid one without chat_memory_budget ⇒ None plus the needs-memory warning.
 def test_regimes_under_parse():
     on = "chat_memory_budget: 1500\n"
-    assert parse_persona(f"---\n{on}regimes_under: abc123\n---\nb").regimes_under == "abc123"
-    link = parse_persona(f'---\n{on}regimes_under: "[Op](doc:abc)"\n---\nb')
+    assert resolved(f"---\n{on}regimes_under: abc123\n---\nb").regimes_under == "abc123"
+    link = resolved(f'---\n{on}regimes_under: "[Op](doc:abc)"\n---\nb')
     assert link.regimes_under == "[Op](doc:abc)" and link.warnings == ()
-    assert parse_persona("---\nchat_threads: 1\n---\nb").regimes_under is None
-    off = parse_persona("---\nregimes_under: abc123\n---\nb")
+    assert resolved("---\nchat_threads: 1\n---\nb").regimes_under is None
+    off = resolved("---\nregimes_under: abc123\n---\nb")
     assert off.regimes_under is None
     assert off.warnings == ("regimes_under needs chat_memory_budget — no regimes shown",)
     for bad in ("42", '""', "[a, b]"):
-        p = parse_persona(f"---\n{on}regimes_under: {bad}\n---\nb")
+        p = resolved(f"---\n{on}regimes_under: {bad}\n---\nb")
         assert p.regimes_under is None
         assert len(p.warnings) == 1 and p.warnings[0].startswith("regimes_under")

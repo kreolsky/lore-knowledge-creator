@@ -237,19 +237,22 @@ def _turn_warning(turn: "_AgentTurn", code: str, detail: str | None) -> None:
         turn.warnings.append({"code": code, "id": None, "detail": detail})
 
 
-#: The persona keys whose parse complaint is relayed as a turn warning, and its code.
-#: `regimes_under` is relayed every turn, the other two only once memory is on
-#: (_attach_chat_memory).
+#: The persona keys whose complaint is relayed as a turn warning, and its code.
+#: `chat_memory_budget` (invalid or above the ceiling — the turn runs on the layer
+#: below or the ceiling) and `regimes_under` every turn, the other two only once
+#: memory is on (_attach_chat_memory).
 _SETTING_WARNINGS = {
+    "chat_memory_budget": "persona_memory_budget",
     "chat_memory_order": "persona_memory_order",
     "chat_threads": "persona_chat_threads",
     "regimes_under": "persona_regimes_under",
 }
 
 
-def _relay_complaint(turn: "_AgentTurn", plan, key: str) -> None:
-    """`key`'s parse complaint (PersonaSettings.complaint) as its turn warning."""
-    _turn_warning(turn, _SETTING_WARNINGS[key], plan.persona.complaint(key))
+def _relay_complaint(turn: "_AgentTurn", plan, *keys: str) -> None:
+    """Each key's complaint (PersonaSettings.complaint) as its turn warning."""
+    for key in keys:
+        _turn_warning(turn, _SETTING_WARNINGS[key], plan.persona.complaint(key))
 
 
 def _preload_default_skills(plan) -> None:
@@ -298,15 +301,15 @@ async def _attach_chat_memory(turn: "_AgentTurn", plan) -> None:
     sid = turn.session_id
     # Every turn, memory on or off: a persona asking for auto-recall or regimes it cannot get says so.
     _turn_warning(turn, "persona_recall_budget", plan.persona.recall_error)
-    _relay_complaint(turn, plan, "regimes_under")
+    _relay_complaint(turn, plan, "regimes_under", "chat_memory_budget")
     if plan.persona.memory_error is not None:
         _memory_off(plan, sid, stored, off, persona_id, plan.persona.memory_error)
         return
     # WHY memory-off records a switch: the record then names the off persona,
     # so a switch BACK rebuilds (chats = [] rebuilds by itself).
     if plan.persona.chat_memory_budget <= 0:
-        logger.info("chat memory skipped session=%s persona=%r: no chat_memory_budget "
-                    "(Default, persona not under Personas, or budget absent)", sid, persona_id)
+        logger.info("chat memory skipped session=%s persona=%r: chat_memory_budget is 0 "
+                    "(admin default, profile or persona)", sid, persona_id)
         if _persona_switched(stored, persona_id):
             plan.memory_record = off
         return
@@ -324,8 +327,7 @@ async def _attach_chat_memory(turn: "_AgentTurn", plan) -> None:
         return
     if CHAT_RECALL_SKILL not in plan.preload_skills:
         plan.preload_skills.append(CHAT_RECALL_SKILL)
-    _relay_complaint(turn, plan, "chat_memory_order")
-    _relay_complaint(turn, plan, "chat_threads")
+    _relay_complaint(turn, plan, "chat_memory_order", "chat_threads")
     if _memory_needs_build(stored) or _persona_switched(stored, persona_id):
         await _build_chat_memory(turn, plan, db, persona_id, off)
     else:
@@ -370,16 +372,12 @@ async def _attach_auto_recall(turn: "_AgentTurn", plan, db, persona_id: str) -> 
         logger.info("chat auto-recall skipped session=%s: past its first %d user messages",
                     sid, RECALL_FIRST_USER_MESSAGES)
         return
-    cap = await settings.get("CHAT_MEMORY_MAX_TOKENS")
-    if budget > cap:
-        logger.warning("chat auto-recall: persona %s budget %d above the admin cap — clamped to %d",
-                       persona_id, budget, cap)
     try:
         result = await build_recall_block(
             db, session_id=sid, session=turn.session,
             user_id=turn.user.get("user_id", ""), project_id=turn.project_id or "",
             persona_id=persona_id, text=turn.body.messages[-1].content,
-            budget=min(budget, cap),
+            budget=budget,
         )
     except Exception:  # noqa: BLE001 — the embedding call, the 3 s bound, a query
         logger.exception("chat auto-recall failed session=%s", sid)
@@ -393,26 +391,26 @@ async def _attach_auto_recall(turn: "_AgentTurn", plan, db, persona_id: str) -> 
 
 
 async def _build_chat_memory(turn: "_AgentTurn", plan, db, persona_id: str, off: dict) -> None:
-    """Build the persona's block into `plan` with its pending record (`off` + chats)."""
-    cap, persona = await settings.get("CHAT_MEMORY_MAX_TOKENS"), plan.persona
-    if persona.chat_memory_budget > cap:
-        logger.warning("chat memory: persona %s budget %d above the admin cap — clamped to %d",
-                       persona_id, persona.chat_memory_budget, cap)
+    """Build the persona's block into `plan` with its pending record (`off` + the
+    chats and left-open threads it showed)."""
+    persona = plan.persona
     regimes, regimes_count = await _regimes_section(turn, plan)
     try:
-        plan.memory_block, shown = await build_memory_block(
+        plan.memory_block, record = await build_memory_block(
             db, session_id=turn.session_id, session=turn.session,
             user_id=turn.user.get("user_id", ""), project_id=turn.project_id or "",
-            persona_id=persona_id, budget=min(persona.chat_memory_budget, cap),
+            persona_id=persona_id, budget=persona.chat_memory_budget,
             order=persona.chat_memory_order, threads=persona.chat_threads,
             regimes=regimes, regimes_count=regimes_count,
         )
     except Exception:
         logger.exception("chat memory block failed session=%s", turn.session_id)
         return
-    plan.memory_record = off | {"chats": shown, "regimes": regimes_count}
-    logger.info("chat memory built session=%s persona=%r chats=%d regimes=%d block_chars=%d",
-                turn.session_id, persona_id, len(shown), regimes_count, len(plan.memory_block or ""))
+    plan.memory_record = off | {"chats": record["chats"], "threads": record["threads"],
+                                "regimes": regimes_count}
+    logger.info("chat memory built session=%s persona=%r chats=%d threads=%d regimes=%d block_chars=%d",
+                turn.session_id, persona_id, len(record["chats"]), len(record["threads"]),
+                regimes_count, len(plan.memory_block or ""))
 
 
 async def _regimes_section(turn: "_AgentTurn", plan) -> tuple[str, int]:

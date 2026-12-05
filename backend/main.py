@@ -91,6 +91,7 @@ from routes import (
     api_keys,
     auth,
     cabinet,
+    cabinet_agent,
     chat,
     checkpoints,
     collab_project_ws,
@@ -654,6 +655,7 @@ app.include_router(project_ws.router)
 app.include_router(users.router)
 app.include_router(invites.router)
 app.include_router(cabinet.router)
+app.include_router(cabinet_agent.router)
 app.include_router(projects.router)
 app.include_router(sandbox.router)
 app.include_router(search.router)

@@ -7,6 +7,11 @@ and the skill pack's list (whole-chat find), read (whole-chat paging),
 export_chat (the whole chat as a JSON file in the sandbox) and
 view_chat_image (one attached image) tools over the SAME predicate.
 
+close_topic is the pack's one WRITE, and its scope is a different set: not the
+visible chats at large but the «Left open» topics THIS chat received — the
+calling chat's own memory record (`chat_sessions.memory.threads`) — re-proved
+against `visible_sessions` at call time.
+
 # ARCH (dsh comparison, recorded per the rented-brain rule): dsh already ships
 # cross-session query machinery — `ctx.sessionQuery`, consumed by
 # vendor/dsh/packages/context/session-reference (@label mentions turned into
@@ -26,6 +31,7 @@ import base64
 import binascii
 import functools
 import json
+import logging
 import re
 from datetime import UTC, datetime
 from typing import NamedTuple
@@ -47,7 +53,10 @@ from fastapi import Body, Depends, HTTPException
 
 from access import require_full_project_access
 from db import get_db, iso_str
+from jobs.tasks.chat_topics_answer import THREAD_OUTCOMES, topic_at
+from jobs.tasks.chat_topics_seed import close_stored_topic
 from models import (
+    ToolCloseTopic,
     ToolExportChat,
     ToolListMyChats,
     ToolReadMyChat,
@@ -59,6 +68,8 @@ from routes.tool_api._image_view import VIEW_CHAT_IMAGE_MAX_BYTES, image_envelop
 from routes.tool_api.sandbox.files import write_workspace_file
 from routes.tool_api_telemetry import track_agent_tool
 from scope import subtree_doc_ids
+
+logger = logging.getLogger(__name__)
 
 #: A timestamp as the tools return it: a str passes through, absent is "".
 iso = functools.partial(iso_str, default="", passthrough_str=True)
@@ -568,6 +579,105 @@ def _message_row(m: dict, content: str) -> dict:
         row["truncated"] = True
         row["next_offset"] = len(content)
     return row
+
+
+# ─── close: one «Left open» topic this chat received ─────────────────────────
+
+
+def _topic_to_close(topics: list[dict], first_id: str, titles: set[str]) -> tuple[dict | None, str]:
+    """The topic `close_topic` addresses and, when there is none, why: among the
+    chat's topics whose first exchange is `first_id`, the one — or, where several
+    share it, the one whose title is among the `titles` this conversation's block
+    showed. A shared id with several open and closed topics is still ambiguous
+    unless the titles name one: closing "the open one" would close the wrong topic
+    when the user meant an already-closed one."""
+    topic = topic_at(topics, first_id, tuple(titles))
+    if topic is not None:
+        return topic, ""
+    if not any((t.get("message_ids") or [None])[0] == first_id for t in topics):
+        return None, ("no topic of that chat starts at that message — it was re-labelled "
+                      "or edited away, or the address is not one the block showed")
+    return None, ("several topics of that chat start at that message and the titles this "
+                  "conversation's block showed do not say which one to close")
+
+
+def _received_threads(caller: dict | None, chat_id: str, message_id: str) -> list[dict]:
+    """The «Left open» rows the calling chat's own record lists for `(chat_id,
+    message_id)` — empty when it received none (no calling chat, a record written
+    before threads were recorded, or another topic's address)."""
+    return [t for t in ((caller or {}).get("memory") or {}).get("threads") or []
+            if t.get("sid") == chat_id and t.get("message_id") == message_id]
+
+
+async def _close_topic(db, ctx: dict, chat_id: str, message_id: str, outcome: str) -> dict:
+    """The close, every refusal with its reason (the handler's contract): not
+    received → the chat no longer visible → the address names no single topic; a
+    topic no longer open is a no-op; then the one conditional write, and 409 when
+    the topic changed under it."""
+    caller = await owned_session_row(ctx) if ctx.get("session_id") else None
+    shown = _received_threads(caller, chat_id, message_id)
+    if not shown:
+        raise HTTPException(
+            status_code=403,
+            detail="not received: this conversation's «Left open» block listed no topic of "
+                   f"chat {chat_id} from message {message_id} — only a topic the block "
+                   "listed can be closed here")
+    exclude, anchor = await _current_conversation(db, ctx)
+    sessions = await visible_sessions(db, ctx["user"]["user_id"], ctx["project_id"], exclude,
+                                      viewer_doc_id=anchor)
+    if chat_id not in sessions:
+        raise HTTPException(
+            status_code=403,
+            detail=f"chat {chat_id} is no longer visible (hidden, unindexed or deleted) "
+                   "— its topic cannot be closed from here")
+    toc = await _tocs(db, [chat_id])
+    topic, why = _topic_to_close((toc.get(chat_id) or {}).get("topics") or [],
+                                 message_id, {t.get("title") for t in shown})
+    if topic is None:
+        raise HTTPException(status_code=403, detail=why)
+    if topic.get("closed_at") or topic.get("outcome") not in THREAD_OUTCOMES:
+        # WHY a no-op and not a refusal: the topic is already off «Left open» (closed by a
+        # user, or settled by the labeller since the block was built) — what the user asked
+        # for already holds.
+        logger.info("close_topic: not open chat=%s message=%s title=%r outcome=%s — no-op",
+                    chat_id, message_id, topic["title"], topic.get("outcome"))
+        return {"closed": True, "title": topic["title"]}
+    closed_at = datetime.now(UTC).isoformat()
+    if not await close_stored_topic(db, chat_id, message_id, topic["title"], outcome,
+                                    ctx["session_id"], closed_at):
+        raise HTTPException(
+            status_code=409,
+            detail="the topic changed while it was being closed — read the chat's topics "
+                   "again and retry")
+    logger.info("close_topic: chat=%s message=%s title=%r outcome=%s closed_in=%s",
+                chat_id, message_id, topic["title"], outcome, ctx["session_id"])
+    return {"closed": True, "title": topic["title"]}
+
+
+@track_agent_tool("close_topic")
+async def tool_close_topic(
+    body: ToolCloseTopic = Body(...),
+    ctx: dict = Depends(get_agent_context),
+):
+    """Close one «Left open» topic THIS conversation received, on the user's plain
+    words — no approval step. Refused while the admin disabled the `chat-recall`
+    skill; refused, each with its reason, for a topic the calling chat's memory
+    block did not list, for a chat `visible_sessions` no longer returns, and for
+    an address that does not name exactly one topic; a topic already closed or
+    no longer open is a no-op. Returns `{closed: true, title}`.
+
+    # INVARIANT(security): the scope is the calling chat's OWN record (`chat_sessions.memory.threads`)
+    # AND the visible-session wall, both re-read at call time — never a stale id trusted.
+    # Why: the agent may close only what this conversation was given. A guessed or
+    # borrowed `(chat_id, message_id)` must not reach another topic, and a chat
+    # hidden since the block was built must not be written through its record.
+    """
+    _require_in_app_agent(ctx)
+    db = await get_db()
+    if await instance_skill_disabled(db, CHAT_RECALL_SKILL):
+        raise HTTPException(status_code=403,
+                            detail="chat-recall is disabled by the administrator")
+    return await _close_topic(db, ctx, body.chat_id, body.message_id, body.outcome)
 
 
 # ─── view: one attached image of a visible message ────────────────────────────

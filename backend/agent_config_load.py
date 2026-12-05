@@ -13,7 +13,9 @@ share one config-tree walk.
 """
 from __future__ import annotations
 
+import settings
 from agent_config_seed import _REQUIRED_ROLES, help_doc_id
+from persona_settings import AGENT_KEYS
 
 from db import get_db, record_refs
 
@@ -305,3 +307,26 @@ async def live_help_root(project_id: str) -> dict | None:
         {"id": help_doc_id(project_id, "index"), "pid": project_id},
     )
     return rows[0] if rows else None
+
+
+#: Every admin setting the cascade reads: each key's default and its ceiling.
+AGENT_ADMIN_SETTINGS = tuple(dict.fromkeys(
+    name for spec in AGENT_KEYS.values() for name in (spec.admin, spec.ceiling) if name))
+
+
+async def load_agent_layers(user_id: str | None) -> tuple[dict, dict]:
+    """`(admin, profile)` — the two layers resolve_agent_settings merges under a
+    persona: the admin values by setting name, and `user_id`'s profile
+    (users.agent_defaults; {} when unset or no user) by cascaded key.
+
+    WHY from the users row and not the JWT payload: get_current_user does not
+    carry agent_defaults, and a profile change must reach the next turn."""
+    admin = await settings.get_all(list(AGENT_ADMIN_SETTINGS))
+    if not user_id:
+        return admin, {}
+    db = await get_db()
+    rows = await db.query(
+        "SELECT agent_defaults FROM type::record('users', $id)", {"id": user_id},
+    ) or []
+    profile = (rows[0].get("agent_defaults") if rows else None) or {}
+    return admin, {k: v for k, v in profile.items() if k in AGENT_KEYS}

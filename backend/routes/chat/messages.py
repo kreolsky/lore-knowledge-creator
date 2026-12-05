@@ -388,7 +388,7 @@ async def update_message(message_id: str, body: MessageUpdate, user: dict = Depe
         ):
             raise HTTPException(status_code=403, detail="Only the author or project owner may edit a note")
     rows = await db.query(
-        "UPDATE type::record('messages', $id) SET content = $content RETURN AFTER",
+        "UPDATE type::record('messages', $id) SET content = $content, edited_at = time::now() RETURN AFTER",
         {"id": message_id, "content": body.content},
     )
     if isinstance(rows, str):

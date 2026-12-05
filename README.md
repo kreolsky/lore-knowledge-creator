@@ -9,7 +9,7 @@
 [![Docker images](https://img.shields.io/badge/images-ghcr.io-2496ED?logo=docker&logoColor=white)](https://github.com/kreolsky?tab=packages&repo_name=lore-knowledge-creator)
 [![Self-hosted](https://img.shields.io/badge/self--hosted-Docker%20Compose-555)](#install)
 
-[Quick start](#quick-start) · [Why Lore](#why-lore) · [Features](#features) · [Install](#install) · [Architecture](#architecture) · [Related projects](#related-projects) · [License](#license)
+[Quick start](#quick-start) · [Why Lore](#why-lore) · [Documentation](#documentation) · [Features](#features) · [Install](#install) · [Architecture](#architecture) · [Related projects](#related-projects) · [License](#license)
 
 </div>
 
@@ -27,15 +27,25 @@ Open http://localhost:5673, sign in as `admin@lore.app` / `lore-admin` and chang
 
 ## Why Lore
 
-Thinking happens in conversations, and conversations get lost. Notes apps keep the text but not the discussion that produced it; chat assistants keep the discussion but forget it between sessions and know nothing of your documents.
+Notes apps keep the text but lose the discussion that produced it; chat assistants keep the discussion but forget it and know nothing of your documents. Lore keeps both in one project:
 
-Lore keeps both in one project. Documents form a **graph** — linked, embedded, versioned. Chats live **next to the documents** they are about. The agent in the chat **sees the whole project**: it searches your documents, files and earlier conversations, so a thread you dropped last week can be picked up in a new chat without retelling it. A discussion turns into a document when it is ready, and the agent keeps a **project memory** — durable facts as small linked cards you can read and correct.
+- Documents form a **graph** — linked, embedded, versioned, edited together in real time.
+- Chats live **next to the documents**, and the agent **sees the whole project**: documents, files and your earlier chats, so a dropped thread can be picked up in a new chat without retelling it.
+- **Voice input** runs through the whole app; a voice note is transcribed and kept with its document.
+- Works for one person as a notebook or for a small team with comments and roles; a page or a section can be **shared by public link**.
+- **Self-hosted**: your texts leave the server only for the model provider you configure, which can be your own.
 
-Capturing a thought takes one key: **voice input runs through the whole app** — dictate into a document or any chat, or leave a voice note that is transcribed and kept with the document it belongs to.
+## Documentation
 
-It works the same for one person and for a small team: write alone as a journal or a research notebook, or edit together in real time with comments and roles. When something is worth showing, **share it with a public link** — a single page or a whole section, readable without an account.
-
-You run it yourself — on a server or on a laptop. Your texts never leave it except to the model provider you configure, and that can be a model you host yourself.
+| Question | Where |
+|---|---|
+| Install, check, first sign-in, enable AI, update | [Install](#install) below |
+| Domain and HTTPS, reverse proxy, HTML pages domain, bundled LLM router, backups, troubleshooting | [docs/self-hosting.md](docs/self-hosting.md) |
+| Every environment variable | [`.env.example`](.env.example) |
+| Agent personas: settings, conversation memory, recipes | [docs/personas.md](docs/personas.md) |
+| How each feature works, from the user's side | the in-app guide, shipped in every project; source in [`backend/configs/help/`](backend/configs/help/) |
+| What changed in a version, and whether an update needs a manual step | [docs/releases/](docs/releases/) |
+| REST API | [`openapi.json`](openapi.json) |
 
 ## Features
 
@@ -60,7 +70,7 @@ The chat panel is a full agent loop, not a text box bolted onto an editor. It wo
 - **Plans and subagents**: a larger task becomes a live checklist above the chat input, and parts of it go to subagents that never get more rights than the chat that started them.
 - **HTML pages**: ask for a dashboard, a calculator, an interactive chart or a small tool, and the agent saves a working web page into the tree like any document. It reworks the page in place on request; you can edit its source, publish it by link or download it as a file. Pages run in an isolated frame from a separate address, so their scripts cannot reach your session — which is why serving them needs a second domain (see [docs/self-hosting.md → HTML pages](docs/self-hosting.md#html-pages)).
 - **Project memory**: the agent distills durable facts into small linked documents — one fact per card — that you read, link and correct like any other page.
-- **Personas with conversation memory**: a persona is a switchable character for the agent, and it can remember your past chats with it — each new chat starts knowing the topics you discussed before, and the agent opens an earlier chat when the details matter. Only your own chats count; switch the persona and the memory switches with it.
+- **Personas with conversation memory**: a persona is a switchable role for the agent with its own skill set. It can remember your past chats with it: each new chat starts knowing the topics you discussed, the questions you left open and your current circumstances, and recalls earlier exchanges word for word when a subject comes back. Tell it a question is settled and it drops it from the open list. Only your own chats count. See [docs/personas.md](docs/personas.md).
 - **Skills**: reusable instructions the agent loads on demand; the agent can write new ones for itself.
 - **Tools beyond the project**: web search, image generation (ComfyUI), a **sandboxed shell** for scripts and data work, and **external MCP servers** an administrator connects — each user with their own key.
 - **Sees pictures**: images attached to the project and images it produces in its sandbox.

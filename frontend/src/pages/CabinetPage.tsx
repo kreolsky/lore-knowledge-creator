@@ -1,8 +1,8 @@
-/** User cabinet: the section shell (Profile, MCP, Private keys, Colors, Sound) and the profile fields (name, email, password, PIN, version). Store slices: currentUser, setCurrentUser, setSectionCrumb; ui-store (cabinetSectionTab; the aside width shared with the admin panel + project sidebar, panelWidths.left). */
+/** User cabinet: the section shell (Profile, Agent, MCP, Private keys, Colors, Sound) and the profile fields (name, email, password, PIN, version). Store slices: currentUser, setCurrentUser, setSectionCrumb; ui-store (cabinetSectionTab; the aside width shared with the admin panel + project sidebar, panelWidths.left). */
 
 import type { ReactNode } from 'react';
 import { useCallback, useEffect, useState } from 'react';
-import { Cable, KeyRound, Palette, User, Volume2 } from 'lucide-react';
+import { Bot, Cable, KeyRound, Palette, User, Volume2 } from 'lucide-react';
 import { cabinetFetch } from '../api/cabinet';
 import { useAppStore } from '../store/app-store';
 import { useUIStore, type CabinetSectionTab } from '../store/ui-store';
@@ -10,6 +10,7 @@ import { useSectionAsideWidth } from '../hooks/useSectionAsideWidth';
 import { useAppVersion } from '../hooks/useAppVersion';
 import { Button, CenterHeading, FieldInput } from '../components/ui';
 import { SectionShell, SectionAsideRow } from '../components/SectionShell';
+import { AgentDefaultsSection } from '../components/cabinet/AgentDefaultsSection';
 import { McpKeysSection } from '../components/cabinet/McpKeysSection';
 import { PersonalKeysSection } from '../components/cabinet/PersonalKeysSection';
 import { ColorsSection } from '../components/cabinet/ColorsSection';
@@ -38,6 +39,7 @@ export function CabinetPage() {
   const setCabinetSectionTab = useUIStore(s => s.setCabinetSectionTab);
   const sections: { tab: CabinetSectionTab; icon: ReactNode; label: string }[] = [
     { tab: 'profile', icon: <User size={14} />, label: t('profile') },
+    { tab: 'agent', icon: <Bot size={14} />, label: t('cabinetSectionAgent') },
     { tab: 'mcp', icon: <Cable size={14} />, label: t('cabinetSectionMcp') },
     { tab: 'keys', icon: <KeyRound size={14} />, label: t('personalKeys') },
     { tab: 'colors', icon: <Palette size={14} />, label: t('cabinetSectionColors') },
@@ -197,6 +199,7 @@ export function CabinetPage() {
       <div className="flex-1 overflow-y-auto">
       <div className="max-w-[800px] mx-auto py-12 px-8 text-text">
 
+      {tab === 'agent' && <AgentDefaultsSection />}
       {tab === 'mcp' && <McpKeysSection />}
       {tab === 'keys' && <PersonalKeysSection />}
       {tab === 'colors' && <ColorsSection />}

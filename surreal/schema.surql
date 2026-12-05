@@ -43,6 +43,17 @@ DEFINE FIELD IF NOT EXISTS locked_doc_ids ON users TYPE option<array<string>>;
 DEFINE FIELD IF NOT EXISTS locked_doc_ids[*] ON users TYPE string;
 DEFINE FIELD IF NOT EXISTS user_facts    ON users TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS timezone      ON users TYPE option<string>;
+-- agent_defaults: the user's PROFILE layer of the agent settings cascade (see
+-- ARCH in backend/persona_settings.py) — one for all of the user's projects.
+-- Each subfield is optional: NONE = inherit the admin default. Written only by
+-- PATCH /api/cabinet/agent-defaults, validated against AGENT_KEYS + the ceilings.
+DEFINE FIELD IF NOT EXISTS agent_defaults ON users TYPE option<object>;
+DEFINE FIELD IF NOT EXISTS agent_defaults.chat_memory_budget ON users TYPE option<int>;
+DEFINE FIELD IF NOT EXISTS agent_defaults.chat_recall_budget ON users TYPE option<int>;
+DEFINE FIELD IF NOT EXISTS agent_defaults.chat_threads       ON users TYPE option<int>;
+DEFINE FIELD IF NOT EXISTS agent_defaults.chat_memory_order  ON users TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS agent_defaults.keep_tool_trace    ON users TYPE option<bool>;
+DEFINE FIELD IF NOT EXISTS agent_defaults.preload_defaults   ON users TYPE option<bool>;
 -- created_by: which admin created the account (the moderator's group is the
 -- closure over "who created whom"). option<string>, no default — a user created
 -- outside create_user_admin (self-registered / seed / migrations) carries NONE.
@@ -743,6 +754,9 @@ DEFINE FIELD IF NOT EXISTS files[*].path ON messages TYPE string;
 DEFINE FIELD IF NOT EXISTS model      ON messages TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS created_at ON messages TYPE datetime DEFAULT time::now();
 DEFINE FIELD IF NOT EXISTS deleted_at ON messages TYPE option<datetime>;
+-- Stamped by the user-facing edit (PATCH /messages); content is rewritten in place, so
+-- this is the only trace an edit leaves. Read by last_activity_at (chat-topics window).
+DEFINE FIELD IF NOT EXISTS edited_at  ON messages TYPE option<datetime>;
 -- The display name an ANONYMOUS note author typed (author_id = anon_<hash>, never
 -- a users row); NONE for members, whose name is read from users.
 DEFINE FIELD IF NOT EXISTS author_name ON messages TYPE option<string>;
@@ -1218,6 +1232,10 @@ DEFINE FIELD IF NOT EXISTS origin_persona_id ON chat_sessions TYPE option<string
 
 -- ARCH: what conversation memory this chat received —
 -- {message_id: the user message of the turn that carried it, chats: [{sid, date}],
+-- threads: [{sid, message_id, title}]: the «Left open» topics its block carried, as
+-- their lines addressed them — the ONLY topics the agent may close (close_topic
+-- refuses every other); the title is stored as shown because one exchange may
+-- open several topics,
 -- error: why the persona's memory is off | NONE,
 -- persona_id: the persona the block was built for; a different current persona
 -- rebuilds and overwrites}. NONE = nothing decided yet.
@@ -1245,6 +1263,10 @@ DEFINE FIELD IF NOT EXISTS memory.persona_id ON chat_sessions TYPE option<string
 DEFINE FIELD IF NOT EXISTS memory.chats ON chat_sessions TYPE option<array<object>>;
 DEFINE FIELD IF NOT EXISTS memory.chats[*].sid ON chat_sessions TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS memory.chats[*].date ON chat_sessions TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS memory.threads ON chat_sessions TYPE option<array<object>>;
+DEFINE FIELD IF NOT EXISTS memory.threads[*].sid ON chat_sessions TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS memory.threads[*].message_id ON chat_sessions TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS memory.threads[*].title ON chat_sessions TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS memory.error ON chat_sessions TYPE option<string>;
 -- How many «In effect now» regime lines the block carried; > 0 marks it final like chats.
 DEFINE FIELD IF NOT EXISTS memory.regimes ON chat_sessions TYPE option<int>;
@@ -1303,8 +1325,10 @@ DEFINE INDEX IF NOT EXISTS chat_chunks_embedding_hnsw ON chat_chunks
   FIELDS embedding HNSW DIMENSION 1024 DIST COSINE TYPE F32 EFC 300 M 24;
 
 -- ARCH: chat tables of contents — one row per labelled chat (id = the chat
--- session id), written ONLY by the chat-topics reconcile
--- (jobs/tasks/chat_topics.py) from `messages`. A row lives as long as its
+-- session id), written by the chat-topics reconcile
+-- (jobs/tasks/chat_topics.py) from `messages`, and — one topic's outcome at a
+-- time — by the agent's `close_topic` (routes/tool_api/chat_recall.py) on the
+-- user's words. A row lives as long as its
 -- chat; an edited labelled exchange drops the topics that cover it and
 -- re-labels those exchanges. Exchanges are keyed by the USER message id,
 -- never by position. frozen_ids ⊆ labelled_ids; labelled_hashes is aligned
@@ -1313,7 +1337,11 @@ DEFINE INDEX IF NOT EXISTS chat_chunks_embedding_hnsw ON chat_chunks
 -- the row when none is left. `version` absent = 1: topics without kind,
 -- outcome and marks; 2 adds kind, outcome, marks; 3 adds facts (each tied to
 -- the exchange it came from) — an older version is re-labelled by the
--- reconcile. Visibility is decided at READ time through
+-- reconcile. A topic the user closed carries `closed_at` (ISO) and
+-- `closed_in` (the chat that closed it) beside its `done` / `rejected`
+-- outcome: the labeller never writes them, its save carries them onto a
+-- topic it re-creates (save_toc), and a continued topic's fresh outcome
+-- reopens it (_join drops them). Visibility is decided at READ time through
 -- recall_search.visible_sessions; a row here proves nothing about
 -- visibility.
 DEFINE TABLE IF NOT EXISTS chat_tocs SCHEMAFULL;
@@ -1338,6 +1366,8 @@ DEFINE FIELD IF NOT EXISTS topics[*].marks[*].quote    ON chat_tocs TYPE option<
 DEFINE FIELD IF NOT EXISTS topics[*].facts       ON chat_tocs TYPE option<array<object>>;
 DEFINE FIELD IF NOT EXISTS topics[*].facts[*].text       ON chat_tocs TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS topics[*].facts[*].message_id ON chat_tocs TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS topics[*].closed_at   ON chat_tocs TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS topics[*].closed_in   ON chat_tocs TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS version       ON chat_tocs TYPE option<int>;
 DEFINE INDEX IF NOT EXISTS idx_chat_tocs_user_project ON chat_tocs FIELDS user_id, project_id;
 

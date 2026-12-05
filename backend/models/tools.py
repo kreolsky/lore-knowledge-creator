@@ -212,6 +212,17 @@ class ToolExportChat(BaseModel):
     chat_id: str | None = Field(default=None, min_length=1)
 
 
+class ToolCloseTopic(BaseModel):
+    """`close_topic` body — one «Left open» topic the CALLING chat received in
+    its memory block, addressed as that line showed it: the chat and the first
+    message of the topic. The labeller's own outcomes say how it was settled
+    (`done`) or that it is no longer relevant (`rejected`)."""
+
+    chat_id: str = Field(min_length=1)
+    message_id: str = Field(min_length=1)
+    outcome: Literal["done", "rejected"]
+
+
 class ToolReadMyChat(BaseModel):
     """`read_my_chat` body — one visible chat from its first turn, in pages of
     whole turns. A message cut by the page budget is finished through

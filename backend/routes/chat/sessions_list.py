@@ -378,7 +378,7 @@ async def list_sessions(
     ]
     # The list row marks a chat whose persona has conversation memory ON (the
     # persona's frontmatter is server-side only; its title the client has).
-    await mark_persona_memory(db, project_id, serialized)
+    await mark_persona_memory(db, user["user_id"], project_id, serialized)
     await _mark_running(page, serialized)
     if not with_active_messages:
         return serialized

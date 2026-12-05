@@ -1,7 +1,8 @@
-"""Chat topics — a branch's toc seeded from its source's, and the toc upsert both paths share.
+"""Chat topics — a branch's toc seeded from its source's, the toc upsert both paths share, and the one-topic close.
 
 # WHY a module of its own: seeding is the one chat-topics step with no model
-# call; save_toc lives here so chat_topics imports it without a cycle.
+# call; save_toc lives here so chat_topics imports it without a cycle, and
+# close_stored_topic beside it because it is the toc's only other writer.
 """
 from __future__ import annotations
 
@@ -9,13 +10,27 @@ import logging
 
 from chat_sessions.conversation import origin_of
 
+from jobs.tasks.chat_topics_answer import THREAD_OUTCOMES, carry_closes
+
 logger = logging.getLogger("jobs.tasks.chat_topics")
 
 
 async def save_toc(db, chat: dict, user_id: str, project_id: str, model: str,
                    toc: dict, exchanges: list[dict]) -> None:
-    """Upsert the toc; labelled_hashes = exchange_hash of each labelled id, aligned."""
+    """Upsert the toc; labelled_hashes = exchange_hash of each labelled id, aligned.
+
+    A close (`close_topic`) that landed on the stored row while this toc was
+    built is carried onto the topic that replaces it (carry_closes)."""
     hashes = {e["id"]: e["hash"] for e in exchanges}
+    topics = toc["topics"]
+    if topics:
+        rows = await db.query(
+            "SELECT topics FROM type::record('chat_tocs', $cid)", {"cid": chat["sid"]}) or []
+        # INVARIANT(data-loss): a topic closed during a labeller run (minutes) keeps its close through
+        # this write when re-created over the same exchanges; one this run CONTINUED takes its fresh outcome.
+        # Why: the UPSERT below replaces the whole row — without the carry the topic would come
+        # back as it was labelled, open, in every later chat, and the user's words would be lost.
+        topics = carry_closes(topics, (rows[0] if rows else {}).get("topics") or [])
     await db.query(
         "UPSERT type::record('chat_tocs', $cid) CONTENT $row",
         {"cid": chat["sid"], "row": {
@@ -23,10 +38,40 @@ async def save_toc(db, chat: dict, user_id: str, project_id: str, model: str,
             "model": model,
             "frozen_ids": toc["frozen_ids"], "labelled_ids": toc["labelled_ids"],
             "labelled_hashes": [hashes[m] for m in toc["labelled_ids"]],
-            "topics": toc["topics"],
+            "topics": topics,
             "version": toc.get("version") or 1,
         }},
     )
+
+
+async def close_stored_topic(db, chat_id: str, first_id: str, title: str, outcome: str,
+                             closed_in: str, closed_at: str) -> bool:
+    """Close one OPEN stored topic in place — the one at `first_id` titled `title`,
+    the two a toc holds one topic by — with `outcome`, `closed_at` (ISO) and
+    `closed_in`; True when this call is what closed it.
+
+    False: the row is gone, or the topic no longer matches — already closed,
+    re-titled or re-labelled since the caller read it.
+
+    # INVARIANT(data-loss): the close is ONE conditional statement on the stored row, never
+    # a read-modify-write of `topics`.
+    # Why: the labeller UPSERTs the whole row; a close writing back an array it had read
+    # a moment earlier would erase a toc saved in between while `labelled_ids` still
+    # claimed those exchanges labelled — they would never be labelled again.
+    """
+    # WHY `++` (object union) and not `.merge()` / `object::merge` / `{ ...$t }`: none of
+    # those parse or run on the deployed SurrealDB — probed, not assumed.
+    rows = await db.query(
+        "UPDATE type::record('chat_tocs', $cid) SET topics = topics.map(|$t| "
+        "IF $t.message_ids[0] = $mid AND $t.title = $title AND $t.outcome INSIDE $open "
+        "AND $t.closed_at IS NONE "
+        "THEN $t ++ {outcome: $outcome, closed_at: $at, closed_in: $by} ELSE $t END) "
+        "RETURN AFTER",
+        {"cid": chat_id, "mid": first_id, "title": title, "open": list(THREAD_OUTCOMES),
+         "outcome": outcome, "at": closed_at, "by": closed_in},
+    ) or []
+    topics = (rows[0].get("topics") or []) if rows else []
+    return any(t.get("closed_in") == closed_in and t.get("closed_at") == closed_at for t in topics)
 
 
 def seed_toc(source: dict, origins: dict[str, str], exchanges: list[dict]) -> dict | None:

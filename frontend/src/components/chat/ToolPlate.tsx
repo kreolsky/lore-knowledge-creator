@@ -62,7 +62,8 @@ export interface Props {
   /** Group plate: the body is other chips, so it gets no background, no
    *  height cap (each member keeps its own — no nested scroll) and no
    *  body-click collapse (a click in a member's body must fold only that
-   *  member). Members sit indented; a full-width rule closes the group. */
+   *  member). Members sit indented; no rule of its own — the caller closes
+   *  a run of group plates with ONE rule after the last (MessageList). */
   bare?: boolean;
   /** Always-visible footer slot rendered AFTER the collapsible body so
    *  collapsing the body does NOT hide it (e.g. the verdict buttons row).
@@ -121,10 +122,6 @@ export function ToolPlate({
   const plateTone = tone === 'noop' ? 'opacity-70' : '';
   const bodyTone = tone === 'failed' ? 'border-l-2 border-amber-500' : '';
   const iconTone = tone === 'failed' ? 'text-amber-400' : '';
-  // A group plate is closed by a full-width rule: under its header while
-  // collapsed, under its last member while expanded. WHY: the rule stays
-  // neutral even for a failed group — the amber icon + title already carry it.
-  const groupRule = 'border-b border-border';
   const titleTone = tone === 'failed'
     ? 'text-amber-400'
     : tone === 'noop'
@@ -150,7 +147,7 @@ export function ToolPlate({
           Only title + chevron is the click target — the icon and the empty rest
           of the row are not. The button is inline-flex min-w-0 max-w-full so a
           long title still ellipsizes instead of wrapping the row. */}
-      <div className={`flex items-center gap-1 min-w-0 py-1 text-text ${bare && !expanded ? groupRule : ''}`}>
+      <div className="flex items-center gap-1 min-w-0 py-1 text-text">
         <span className={`flex items-center shrink-0 ${iconTone}`}>{icon}</span>
         {/* Custom inline disclosure header — the closed-prop Button cannot express this layout. */}
         {/* eslint-disable-next-line react/forbid-elements */}
@@ -172,7 +169,7 @@ export function ToolPlate({
         {headerAction && <span className="flex items-center shrink-0 h-0">{headerAction}</span>}
       </div>
       {expanded && (bare
-        ? <div className={`pl-4 pb-1 ${groupRule}`}>{children}</div>
+        ? <div className="pl-4 pb-1">{children}</div>
         : (
           <div
             className={`bg-surface2 ${bodyTone} p-2 text-text-muted max-h-[min(400px,50vh)] overflow-auto`}

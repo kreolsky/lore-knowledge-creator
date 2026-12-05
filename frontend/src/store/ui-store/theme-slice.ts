@@ -56,7 +56,7 @@ export type AdminSectionTab =
   | 'token-usage';
 
 /** The cabinet's left-aside sections, same placement reason as AdminSectionTab. */
-export type CabinetSectionTab = 'profile' | 'mcp' | 'keys' | 'colors' | 'sound';
+export type CabinetSectionTab = 'profile' | 'agent' | 'mcp' | 'keys' | 'colors' | 'sound';
 
 export interface GlobalPrefs {
   theme: 'light' | 'dark';

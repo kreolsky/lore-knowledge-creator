@@ -60,6 +60,8 @@ export interface AdminSettingEntry {
   max: number | null;
   /** A closed value list: the control is a Dropdown, the server refuses the rest. */
   choices: string[] | null;
+  /** The int key capping this one: the pair is drawn as one row (default + cap). */
+  ceiling: string | null;
   /** Show this row only while `key`'s saved value equals `value`. */
   visible_if: { key: string; value: string } | null;
   source: 'default' | '.env' | 'override';

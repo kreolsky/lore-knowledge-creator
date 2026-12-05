@@ -25,29 +25,41 @@ that works as a persona can never disagree with the props grammar.
 # matcher for the ONE name it must decide itself (chat-recall, see
 # routes/chat/completions_harness._attach_chat_memory).
 
+# ARCH: the agent settings cascade — admin panel, then the user's profile
+# (users.agent_defaults), then the persona's frontmatter; each layer overrides
+# only the keys it names, strongest last (resolve_agent_settings). AGENT_KEYS is
+# the ONE description of a cascaded key: the frontmatter parse, the admin
+# setting names it declares (config.py) and the profile endpoint
+# (routes/cabinet_agent.py) all read it. Every number is clamped to its admin
+# ceiling whatever layer set it. The body, `base_prompt`, the skill lists and
+# `regimes_under` are persona-only.
+
 # WHY a module of its own under the agent-config split (ARCH in agent_config.py):
 # PURE over strings, beside agent_skills — no DB, no loader import — so the
 # turn path reads the persona's settings without the config subtree.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+import logging
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 
 import yaml
 
 from doc_properties import FRONTMATTER_RE
 
-#: How many left-open topics lead the memory block when a persona says nothing (`chat_threads`):
-#: none — «Left open» costs budget, so a persona turns it on explicitly.
-CHAT_THREADS_DEFAULT = 0
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
 class PersonaSettings:
     """A persona document split into the text injected under `# Persona` and the
     settings its frontmatter declares. `warnings` are the parse complaints, for
-    the caller to log once with the persona id (the parse itself is pure)."""
+    the caller to log once with the persona id (the parse itself is pure).
+
+    parse_persona fills the persona-only fields and `overrides`; the cascaded
+    fields (AGENT_KEYS) hold the turn's values only once resolve_agent_settings
+    has merged the layers."""
     body: str
     skills: tuple[str, ...] = ()
     # 0 = chat memory OFF; a positive int = memory ON with this token budget.
@@ -57,7 +69,7 @@ class PersonaSettings:
     chat_memory_order: str = "recent"
     # How many of the newest left-open / put-off topics lead the memory block
     # («Left open», chat_memory); 0 = none, the default. Meaningful only while memory is ON.
-    chat_threads: int = CHAT_THREADS_DEFAULT
+    chat_threads: int = 0
     # The regimes folder (`regimes_under`): a Lore link or bare id, kept raw —
     # resolved to an id where the regimes are read (chat_memory.regimes_text).
     regimes_under: str | None = None
@@ -79,15 +91,17 @@ class PersonaSettings:
     skill_allow: tuple[str, ...] = ()
     # Hidden skills: names or masks. A hidden skill is not in the catalog.
     skill_deny: tuple[str, ...] = ()
+    # The cascaded keys the frontmatter names with a valid value — the persona
+    # layer of resolve_agent_settings. An invalid one is not here (its complaint is).
+    overrides: Mapping[str, object] = field(default_factory=dict)
     warnings: tuple[str, ...] = ()
-    # Why memory is OFF although the frontmatter asks for it: an invalid
-    # `chat_memory_budget`, or unreadable frontmatter that mentions it. None =
-    # no such complaint. A bad `chat_memory_order` is NOT one — memory stays
-    # on with `recent`.
+    # Why memory is OFF although the frontmatter asks for it: unreadable
+    # frontmatter that mentions `chat_memory_budget`. None = no such complaint.
+    # An invalid budget is NOT one — the layer below decides, the complaint says so.
     memory_error: str | None = None
-    # Why auto-recall is OFF although the frontmatter asks for it: an invalid
-    # `chat_recall_budget`, no working `chat_memory_budget` beside it, or
-    # unreadable frontmatter that mentions only it. None = no such complaint.
+    # The complaint about auto-recall: an invalid `chat_recall_budget`, one the
+    # persona names without memory on, or unreadable frontmatter that mentions
+    # only it. None = no such complaint.
     recall_error: str | None = None
 
     def complaint(self, key: str) -> str | None:
@@ -98,15 +112,12 @@ class PersonaSettings:
 def parse_persona(content: str) -> PersonaSettings:
     """Split a persona document's optional frontmatter off its text.
 
-    Keys read: `skills` (preloaded skill names or masks), `allow` (the catalog whitelist), `deny` (hidden
-    skills), `preload_defaults` (`false` = the default `main-*` skills are not preloaded), `base_prompt`
-    (`false` = the base persona prompt is dropped), `keep_tool_trace` (`false` = finished turns' tool trace
-    collapses to a receipt), `chat_memory_budget` (positive int = memory ON), `chat_memory_order` (`recent`
-    | `document`, absent = `recent`), `chat_threads` (non-negative int = left-open topics leading the memory
-    block, absent = 0), `regimes_under` (link or id of the regimes folder) and `chat_recall_budget`
-    (positive int = auto-recall ON, only while memory is ON). Other keys are ignored silently. Malformed
-    YAML or a non-mapping block ⇒ the WHOLE content is the body (the pre-frontmatter behaviour) + a
-    warning; a bad read key ⇒ its fallback + a warning.
+    Persona-only keys: `skills` (preloaded skill names or masks), `allow` (the catalog whitelist), `deny`
+    (hidden skills), `base_prompt` (`false` = the base persona prompt is dropped) and `regimes_under` (link
+    or id of the regimes folder). The cascaded keys (AGENT_KEYS) land in `overrides` when present and
+    valid; resolve_agent_settings merges them over the admin and profile layers. Other keys are ignored
+    silently. Malformed YAML or a non-mapping block ⇒ the WHOLE content is the body (the pre-frontmatter
+    behaviour) + a warning; a bad key ⇒ dropped (persona-only: its fallback) + a warning.
     """
     raw = content or ""
     match = FRONTMATTER_RE.match(raw)
@@ -130,19 +141,68 @@ def parse_persona(content: str) -> PersonaSettings:
     skills = _persona_skills(data.get("skills"), warnings, "skills")
     skill_allow = _persona_skills(data.get("allow"), warnings, "allow")
     skill_deny = _persona_skills(data.get("deny"), warnings, "deny")
-    budget = _read(data, warnings, "chat_memory_budget")
-    order, threads = _read(data, warnings, "chat_memory_order"), _read(data, warnings, "chat_threads")
-    regimes_under = _persona_regimes_under(data, warnings, memory_on=budget > 0)
-    recall = _persona_recall_budget(data, warnings, memory_on=budget > 0)
-    flags = {key: _read(data, warnings, key) for key in ("preload_defaults", "base_prompt", "keep_tool_trace")}
+    regimes_under = _read(data, warnings, "regimes_under")
+    base_prompt = _read(data, warnings, "base_prompt")
+    overrides = _read_overrides(data, warnings)
     settings = PersonaSettings(
-        body=raw[match.end():].strip(), skills=skills, regimes_under=regimes_under,
-        chat_memory_budget=budget, chat_memory_order=order, chat_threads=threads,
-        warnings=tuple(warnings), chat_recall_budget=recall,
-        skill_allow=skill_allow, skill_deny=skill_deny, **flags,
+        body=raw[match.end():].strip(), skills=skills, base_prompt=base_prompt,
+        regimes_under=regimes_under.strip() if regimes_under else None,
+        skill_allow=skill_allow, skill_deny=skill_deny, overrides=overrides,
+        warnings=tuple(warnings),
     )
-    return replace(settings, memory_error=settings.complaint("chat_memory_budget"),
-                   recall_error=settings.complaint("chat_recall_budget"))
+    return replace(settings, recall_error=settings.complaint("chat_recall_budget"))
+
+
+def resolve_agent_settings(
+    admin: Mapping[str, object], profile: Mapping[str, object], persona: PersonaSettings,
+) -> PersonaSettings:
+    """The turn's settings: every cascaded key from the strongest layer that
+    names it (persona > profile > admin > AGENT_KEYS default), numbers clamped
+    to their admin ceiling, then the cross-key rules on the merged values.
+
+    `admin` is keyed by setting name (each AgentKey's `admin` and `ceiling`,
+    as settings.get_all returns them); `profile` by cascaded key, None = unset.
+    An invalid value in a layer is skipped — the layer below wins; the persona's
+    own were dropped with their complaint at parse. A clamp of the persona's
+    value is a complaint the chat relays; any clamp is logged with its layer.
+    """
+    warnings = list(persona.warnings)
+    values: dict[str, object] = {}
+    for key, spec in AGENT_KEYS.items():
+        layers = (("admin", admin.get(spec.admin)), ("profile", profile.get(key)),
+                  ("persona", persona.overrides.get(key)))
+        layer, value = "built-in", spec.default
+        for name, candidate in layers:
+            if candidate is None:
+                continue
+            if not spec.valid(candidate):
+                logger.warning("agent setting %s: %s value %r is invalid — the layer below is used",
+                               key, name, candidate)
+                continue
+            layer, value = name, candidate
+        ceiling = admin.get(spec.ceiling) if spec.ceiling else None
+        if ceiling is not None and value > ceiling:
+            logger.warning("agent setting %s: %s value %d above the admin ceiling — clamped to %d",
+                           key, layer, value, ceiling)
+            if layer == "persona":
+                warnings.append(f"{key} {value} is above the admin ceiling — {ceiling} is used")
+            value = ceiling
+        values[key] = value
+    memory_on = values["chat_memory_budget"] > 0
+    recall_error = persona.recall_error
+    if values["chat_recall_budget"] and not memory_on:
+        values["chat_recall_budget"] = 0
+        # Only the persona's own ask is a complaint: an inherited recall under a
+        # persona that turns memory off is the persona's choice, not a mistake.
+        if "chat_recall_budget" in persona.overrides:
+            recall_error = "chat_recall_budget needs chat_memory_budget — auto-recall off"
+            warnings.append(recall_error)
+    regimes_under = persona.regimes_under
+    if regimes_under is not None and not memory_on:
+        warnings.append("regimes_under needs chat_memory_budget — no regimes shown")
+        regimes_under = None
+    return replace(persona, **values, regimes_under=regimes_under,
+                   warnings=tuple(warnings), recall_error=recall_error)
 
 
 def skill_entry_matches(name: str, entry: str) -> bool:
@@ -209,27 +269,70 @@ def _is_bool(value: object) -> bool:
     return isinstance(value, bool)
 
 
-_MEMORY_ORDERS = ("recent", "document")
+MEMORY_ORDERS = ("recent", "document")
 
-#: Every scalar key: `key → (default, valid, complaint)`. The complaint is formatted
-#: with the bad value; it starts with the key (PersonaSettings.complaint finds it so).
+_INHERITED = "— the inherited value is used"
+
+
+@dataclass(frozen=True)
+class AgentKey:
+    """One cascaded agent setting (module ARCH). `complaint` is formatted with
+    the bad value and starts with the key (PersonaSettings.complaint finds it so)."""
+    type: str  # "int" | "bool" | "choice" — the profile form's input
+    default: object  # the value when no layer names the key
+    valid: Callable[[object], bool]
+    complaint: str
+    admin: str  # the admin setting holding this key's default
+    ceiling: str | None = None  # the admin setting no layer may go above (numbers only)
+    choices: tuple[str, ...] = ()
+
+
+AGENT_KEYS: dict[str, AgentKey] = {
+    # 0 = off, a positive int = on with this token budget.
+    "chat_memory_budget": AgentKey(
+        "int", 0, _int_from(0), f"chat_memory_budget must be a non-negative integer, got {{value!r}} {_INHERITED}",
+        admin="AGENT_DEFAULT_CHAT_MEMORY_BUDGET", ceiling="CHAT_MEMORY_MAX_TOKENS"),
+    # Works only while memory is on: recalled exchanges are found through the memory block's candidates.
+    "chat_recall_budget": AgentKey(
+        "int", 0, _int_from(0), f"chat_recall_budget must be a non-negative integer, got {{value!r}} {_INHERITED}",
+        admin="AGENT_DEFAULT_CHAT_RECALL_BUDGET", ceiling="CHAT_RECALL_MAX_TOKENS"),
+    # «Left open» costs budget, so the built-in count is none.
+    "chat_threads": AgentKey(
+        "int", 0, _int_from(0), f"chat_threads must be a non-negative integer, got {{value!r}} {_INHERITED}",
+        admin="AGENT_DEFAULT_CHAT_THREADS", ceiling="CHAT_THREADS_MAX"),
+    "chat_memory_order": AgentKey(
+        "choice", "recent", lambda value: value in MEMORY_ORDERS,
+        f"chat_memory_order must be one of {', '.join(MEMORY_ORDERS)}, got {{value!r}} {_INHERITED}",
+        admin="AGENT_DEFAULT_CHAT_MEMORY_ORDER", choices=MEMORY_ORDERS),
+    "keep_tool_trace": AgentKey(
+        "bool", True, _is_bool, f"keep_tool_trace must be true or false, got {{value!r}} {_INHERITED}",
+        admin="AGENT_DEFAULT_KEEP_TOOL_TRACE"),
+    "preload_defaults": AgentKey(
+        "bool", True, _is_bool, f"preload_defaults must be true or false, got {{value!r}} {_INHERITED}",
+        admin="AGENT_DEFAULT_PRELOAD_DEFAULTS"),
+}
+
+#: The persona-only scalar keys: `key → (default, valid, complaint)`, same complaint rule.
 _KEYS: dict[str, tuple[object, Callable[[object], bool], str]] = {
-    "chat_memory_budget": (0, _int_from(1),
-                           "chat_memory_budget must be a positive integer, got {value!r} — chat memory off"),
-    "chat_recall_budget": (0, _int_from(1),
-                           "chat_recall_budget must be a positive integer, got {value!r} — auto-recall off"),
-    "chat_memory_order": ("recent", lambda value: value in _MEMORY_ORDERS,
-                          f"chat_memory_order must be one of {', '.join(_MEMORY_ORDERS)}, got {{value!r}} — recent"),
-    "chat_threads": (CHAT_THREADS_DEFAULT, _int_from(0),
-                     "chat_threads must be a non-negative integer, got {value!r} — no threads shown"),
     "regimes_under": (None, lambda value: isinstance(value, str) and bool(value.strip()),
                       "regimes_under must be a document link or id, got {value!r} — no regimes shown"),
-    # Keys that only `false` turns off: absent or invalid ⇒ on.
-    "preload_defaults": (True, _is_bool,
-                         "preload_defaults must be true or false, got {value!r} — the default skills are preloaded"),
+    # Only `false` turns it off: absent or invalid ⇒ on.
     "base_prompt": (True, _is_bool, "base_prompt must be true or false, got {value!r} — the base persona prompt is kept"),
-    "keep_tool_trace": (True, _is_bool, "keep_tool_trace must be true or false, got {value!r} — the tool trace is kept"),
 }
+
+
+def _read_overrides(data: dict, warnings: list[str]) -> dict[str, object]:
+    """The cascaded keys `data` names with a valid value; an invalid one is
+    dropped with its complaint (the layer below decides it)."""
+    overrides = {}
+    for key, spec in AGENT_KEYS.items():
+        if key not in data:
+            continue
+        if spec.valid(data[key]):
+            overrides[key] = data[key]
+        else:
+            warnings.append(spec.complaint.format(value=data[key]))
+    return overrides
 
 
 def _read(data: dict, warnings: list[str], key: str):
@@ -243,23 +346,3 @@ def _read(data: dict, warnings: list[str], key: str):
         return value
     warnings.append(complaint.format(value=value))
     return default
-
-
-def _persona_recall_budget(data: dict, warnings: list[str], *, memory_on: bool) -> int:
-    """`chat_recall_budget` by `_read`, and 0 + warning without memory."""
-    value = _read(data, warnings, "chat_recall_budget")
-    if value and not memory_on:
-        warnings.append("chat_recall_budget needs chat_memory_budget — auto-recall off")
-        return 0
-    return value
-
-
-def _persona_regimes_under(data: dict, warnings: list[str], *, memory_on: bool) -> str | None:
-    """`regimes_under` by `_read`, kept raw but stripped, and None + warning without memory."""
-    value = _read(data, warnings, "regimes_under")
-    if value is None:
-        return None
-    if not memory_on:
-        warnings.append("regimes_under needs chat_memory_budget — no regimes shown")
-        return None
-    return value.strip()

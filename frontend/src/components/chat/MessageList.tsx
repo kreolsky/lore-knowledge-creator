@@ -4,7 +4,7 @@ import { Fragment, useEffect, useRef, useMemo, useLayoutEffect, useCallback } fr
 import { MessageBubble, type MessageBubbleActions } from './MessageBubble';
 import type { ForkNav } from './MessageBubble';
 import { ChatEmptyList } from './ChatEmptyList';
-import { ChatMemoryRow, ChatRecallRow } from './ChatMemoryRow';
+import { ChatMemoryRow, ChatRecallRow, ChatThreadsRow } from './ChatMemoryRow';
 import { useChatStore, selectBranchPath } from '../../store/chat-store';
 import type { ChatMessage } from '../../types';
 import type { TurnNodeLike } from './MessageBubble/internal/turn-nodes';
@@ -526,11 +526,14 @@ export function MessageList() {
         <div className={chatMode ? `mx-auto max-w-[var(--content-max-width)]${compactLayout ? '' : ' px-3'}` : undefined}>
         {activePath.map((msg, idx) => (
           <Fragment key={msg.message_id}>
-          {memory && activeSessionId && msg.message_id === memory.message_id && (
-            <ChatMemoryRow sessionId={activeSessionId} record={memory} />
-          )}
-          {recall && activeSessionId && msg.message_id === recall.message_id && (
-            <ChatRecallRow sessionId={activeSessionId} record={recall} />
+          {/* WHY one wrapper: the chips of one turn are one group, closed by a
+              single rule after the last chip, not a rule under each. */}
+          {activeSessionId && (memory?.message_id === msg.message_id || recall?.message_id === msg.message_id) && (
+            <div className="border-b border-border">
+              {memory?.message_id === msg.message_id && <ChatMemoryRow sessionId={activeSessionId} record={memory} />}
+              {memory?.message_id === msg.message_id && !!memory.threads?.length && <ChatThreadsRow sessionId={activeSessionId} count={memory.threads.length} />}
+              {recall?.message_id === msg.message_id && <ChatRecallRow sessionId={activeSessionId} record={recall} />}
+            </div>
           )}
           <MessageBubble
             message={msg}

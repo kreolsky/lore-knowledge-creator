@@ -262,7 +262,7 @@ async def create_branch(
     out = serialize_session(
         row, await build_session_ref_map(db, row), viewer_id=user["user_id"],
     )
-    return (await mark_persona_memory(db, data["project_id"], [out]))[0]
+    return (await mark_persona_memory(db, user["user_id"], data["project_id"], [out]))[0]
 
 
 def _thread_continuations(rows: list[dict], created_at: dict[str, str],

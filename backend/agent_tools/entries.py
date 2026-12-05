@@ -19,6 +19,7 @@ from artifacts import html_node_sentence
 
 from agent_tools.registry import ToolEntry, register
 from agent_tools.specs.chat_recall import (
+    CLOSE_TOPIC_TOOL,
     EXPORT_CHAT_TOOL,
     LIST_MY_CHATS_TOOL,
     READ_MY_CHAT_TOOL,
@@ -82,6 +83,7 @@ from models import (
     ToolApplyMemoryVerdicts,
     ToolBindPipeline,
     ToolClaimTask,
+    ToolCloseTopic,
     ToolConsolidateMemory,
     ToolCreateDocument,
     ToolCreateTable,
@@ -487,6 +489,14 @@ register(ToolEntry(
 register(ToolEntry(
     spec=EXPORT_CHAT_TOOL, request_model=ToolExportChat,
     handler_path="routes.tool_api.chat_recall:tool_export_chat",
+    surfaces=_AGENT_HTTP,
+))
+# close_topic: the pack's one write — a «Left open» topic THIS chat received,
+# closed by the user's words. Mutating without `apply`, so never held; the
+# scope is the calling chat's own memory record (the handler's INVARIANT).
+register(ToolEntry(
+    spec=CLOSE_TOPIC_TOOL, request_model=ToolCloseTopic,
+    handler_path="routes.tool_api.chat_recall:tool_close_topic",
     surfaces=_AGENT_HTTP,
 ))
 # The fact-saving pair: agent-only, the memory skill's capture from THIS

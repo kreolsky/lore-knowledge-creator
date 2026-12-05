@@ -1,4 +1,4 @@
-"""Chat topics — the labelling answer: window cut, parse, mark verification, window stitching. Pure.
+"""Chat topics — the labelling answer: window cut, parse, mark verification, window stitching, and a topic found by its address. Pure.
 
 # WHY a module of its own: everything here is text in, dicts out — no DB, no
 # model; chat_topics owns what is labelled and when.
@@ -18,6 +18,9 @@ CHAT_TOPICS_WINDOW_CHARS = 60_000
 # Closed lists of the prompt; anything else the model writes becomes the last word.
 KINDS = ("feature", "bug", "idea", "decision", "question", "plan", "personal", "smalltalk", "other")
 OUTCOMES = ("done", "open", "postponed", "rejected", "none")
+# The outcomes that count as a topic the person left hanging: what «Left open» lists
+# (chat_memory) and what close_topic may close.
+THREAD_OUTCOMES = ("open", "postponed")
 MARKS_MAX, QUOTE_MAX, ATTITUDE_MAX, ABOUT_MAX = 3, 120, 40, 80
 FACTS_MAX, FACT_MAX = 5, 200
 # Two synopses joined longer than this keep the later one alone (how the topic ended; the
@@ -132,12 +135,18 @@ def _join(earlier: dict, later: dict) -> dict:
     outcome unless `none`, the later kind only over `other` / `smalltalk`, exchanges
     united, facts united by folded text (a repeated fact keeps its first exchange; the newest
     FACTS_MAX), marks united by
-    (about, quote) (the newest MARKS_MAX)."""
+    (about, quote) (the newest MARKS_MAX). A later outcome other than `none` reopens
+    a closed topic: `closed_at` and `closed_in` go with the outcome they closed."""
     joined = {**earlier, "message_ids": list(dict.fromkeys(
         earlier["message_ids"] + later["message_ids"]))}
     joined["synopsis"] = _join_synopsis(earlier["synopsis"], later["synopsis"])
     if later["outcome"] != "none" or "outcome" not in earlier:
         joined["outcome"] = later["outcome"]
+    if later["outcome"] != "none":
+        # WHY the close goes with the outcome it closed: the topic was continued and
+        # the labeller's fresh verdict stands — the same ruling as an edit reopening it.
+        joined.pop("closed_at", None)
+        joined.pop("closed_in", None)
     if earlier.get("kind", "other") in ("other", "smalltalk"):
         joined["kind"] = later["kind"]
     known = {_fold(f["text"]) for f in earlier.get("facts") or []}
@@ -148,6 +157,47 @@ def _join(earlier: dict, later: dict) -> dict:
     newer = {(m["about"], m["quote"]) for m in later["marks"]}
     marks = [m for m in earlier.get("marks") or [] if (m["about"], m["quote"]) not in newer]
     return {**joined, "marks": (marks + later["marks"])[-MARKS_MAX:]}
+
+
+# ─── a topic by its address, and the closes a save must keep ─────────────────
+
+
+def topic_at(topics: list[dict], first_id: str, titles: tuple[str | None, ...] = ()) -> dict | None:
+    """The one topic among `topics` whose first exchange is `first_id`; when several
+    share it (one exchange may open several topics), the one whose title is in
+    `titles`; None when there is none or the titles do not settle it.
+
+    WHY the id leads and the title only tells its sharers apart: the id is what
+    «Left open» shows and the agent addresses a topic by, while a title is the
+    model's to rewrite."""
+    same = [t for t in topics if (t.get("message_ids") or [None])[0] == first_id]
+    if len(same) > 1 and titles:
+        same = [t for t in same if t.get("title") in titles]
+    return same[0] if len(same) == 1 else None
+
+
+def carry_closes(topics: list[dict], stored: list[dict]) -> list[dict]:
+    """`topics` with the closes of `stored` carried onto the topics that replace
+    them: `outcome`, `closed_at` and `closed_in` move onto a topic that has no
+    close of its own, sits at the same first exchange and covers nothing beyond
+    the closed topic's exchanges.
+
+    WHY "covers nothing beyond": a topic that gained an exchange was CONTINUED,
+    so its outcome is the labeller's fresh verdict — which is also what reopens
+    a topic the user closed (see _join). A close the labeller never saw (it
+    landed while its model call ran) and a plain re-creation of the same
+    exchanges both match; a topic pruned for an edited exchange has no successor
+    here and stays open by the same ruling."""
+    out = []
+    for topic in topics:
+        ids = topic.get("message_ids") or []
+        old = topic_at(stored, ids[0], (topic.get("title"),)) if ids else None
+        if old and old.get("closed_at") and not topic.get("closed_at") \
+                and set(ids) <= set(old.get("message_ids") or []):
+            topic = {**topic, "outcome": old["outcome"], "closed_at": old["closed_at"],
+                     "closed_in": old["closed_in"]}
+        out.append(topic)
+    return out
 
 
 # ─── the model answer ────────────────────────────────────────────────────────

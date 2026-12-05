@@ -95,6 +95,7 @@ import logging
 import settings
 from agent_config_load import (
     live_help_root,
+    load_agent_layers,
     load_agent_system_docs,
     load_instance_skill_docs,
     load_instance_skill_tombstones,
@@ -113,14 +114,13 @@ from agent_config_seed import (
     _require_bare_project_id,
     _role_title,
     _upsert_system_doc,
-    seed_memory_persona,
 )
 from agent_skills import (
     build_skill_docs,
     project_embed_schemes,
     shipped_skill_docs,
 )
-from persona_settings import PersonaSettings, parse_persona
+from persona_settings import PersonaSettings, parse_persona, resolve_agent_settings
 
 import config
 
@@ -174,13 +174,6 @@ async def ensure_agent_system_docs(project_id: str) -> dict[str, str]:
     # preserved by the unify-agent-system MIGRATION (reparented as folder children),
     # not by this lazy init.
     #
-    # The project ships ONE persona out of the box, unselected: "Memory Brain"
-    # (seed_memory_persona) — frontmatter-only, chat memory on, so trying memory is
-    # one deliberate pick while the feature is in debugging. It is seeded only in
-    # the call that CREATES the Personas folder (an existing folder is never
-    # re-seeded, so a user's deletion sticks); consolidation guidance is delivered
-    # by the memory skill on demand. Default still injects nothing, full stop.
-    #
     # The bare-project_id contract is enforced by _require_bare_project_id (see its
     # INVARIANT) — this is the only entry point, so that is where it is refused.
     """
@@ -194,11 +187,8 @@ async def ensure_agent_system_docs(project_id: str) -> dict[str, str]:
         )
         existing["system_root"] = root_id
 
-    personas_folder_existed = "system_prompt" in existing
     await _ensure_required_role_docs(project_id, root_id, existing)
     await _ensure_memory_folder(project_id, root_id, existing)
-    if not personas_folder_existed:
-        await seed_memory_persona(project_id, existing["system_prompt"])
     return existing
 
 
@@ -342,6 +332,7 @@ def build_agent_system_prompt(
 
 async def build_prompt_and_skill_docs(
     project_id: str, selected_persona_id: str | None = None,
+    user_id: str | None = None,
 ) -> tuple[str, dict, PersonaSettings]:
     """ensure → load ONCE → build the agent system-prompt base AND the raw skills
     wire from the SAME loaded docs. Threading both out of one load is what keeps
@@ -359,13 +350,16 @@ async def build_prompt_and_skill_docs(
 
     `selected_persona_id` is the persona to inject this turn, sourced from the
     session's system_prompt_id by the caller (prepare_agent_turn). null = Default.
-    The third value is that persona's frontmatter settings (Default / not found
-    ⇒ empty settings); its parse warnings are logged here, once per turn.
+    The third value is the turn's settings: that persona's frontmatter
+    (Default / not found ⇒ none) resolved over the admin layer and `user_id`'s
+    profile (load_agent_layers; None ⇒ no profile); its warnings are logged
+    here, once per turn.
     """
     await ensure_agent_system_docs(project_id)
     docs = await load_agent_system_docs(project_id)
     persona_doc = selected_persona_doc(docs, selected_persona_id)
-    persona = parse_persona(persona_doc.get("content") or "") if persona_doc else PersonaSettings(body="")
+    own = parse_persona(persona_doc.get("content") or "") if persona_doc else PersonaSettings(body="")
+    persona = resolve_agent_settings(*await load_agent_layers(user_id), own)
     for warning in persona.warnings:
         logger.warning("persona %s: %s", selected_persona_id, warning)
     prompt = build_agent_system_prompt(
@@ -403,5 +397,5 @@ __all__ = [
     "load_skills_subtree",
     "build_agent_system_prompt",
     "build_prompt_and_skill_docs", "render_subtree_section",
-    "PersonaSettings", "parse_persona", "selected_persona_doc",
+    "PersonaSettings", "parse_persona", "resolve_agent_settings", "selected_persona_doc",
 ]

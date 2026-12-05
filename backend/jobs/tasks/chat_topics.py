@@ -5,7 +5,7 @@
 # task first seeds a branch's toc from its source's (seed_branch_tocs, no call),
 # then drops every labelled chat's topics that cover an edited exchange
 # (verify_tocs, prune_toc); then LABELS: every thread of the user whose origin
-# persona's frontmatter turns chat memory ON, newest first (chats re-bound by
+# persona has chat memory ON for that user (memory_personas), newest first (chats re-bound by
 # the owner first), each by the thread's newest branch
 # (newest_branch_per_thread; a compaction continuation is a thread of its own).
 # Verification and due-ness read ONE light query per pass — message ids, order
@@ -32,8 +32,9 @@ from pathlib import Path
 
 import settings
 from agent_config import parse_persona
-from agent_config_load import instance_skill_disabled
+from agent_config_load import instance_skill_disabled, load_agent_layers
 from chat_sessions.conversation import (
+    last_activity_at,
     last_message_at,
     newest_branch_per_thread,
 )
@@ -49,6 +50,7 @@ from chat_sessions.recall import (
 from content_hash import hash_content
 from fastapi import HTTPException
 from model_access import require_model_access
+from persona_settings import PersonaSettings, resolve_agent_settings
 from pipeline.extractor.utils import LLMHTTPError, call_llm_text
 from token_usage import UsageActor, usage_actor
 
@@ -117,40 +119,56 @@ def clip_ends(text: str, head: int, tail: int) -> str:
 # ─── who and what is labelled ────────────────────────────────────────────────
 
 
-async def memory_personas(db, project_id: str) -> set[str]:
-    """Ids of the project's personas whose frontmatter turns chat memory ON."""
+async def memory_personas(db, user_id: str, project_id: str) -> set[str]:
+    """Ids of the project's personas with chat memory ON for `user_id`, and ""
+    (Default) when the admin and profile layers alone turn it on.
+
+    WHY one owner: this is THE answer to "is memory on for (user, persona)" off
+    the turn path — the brain mark, the labeller, the sweep, the toc reason and
+    the picker all read it, through the same resolve_agent_settings the turn
+    uses; a second reader would leave a chat with memory but no topics, no mark,
+    and a toc saying memory is off.
+    """
+    admin, profile = await load_agent_layers(user_id)
+
+    def remembers(settings: PersonaSettings) -> bool:
+        # Unreadable frontmatter that mentions memory turns it off in the turn too.
+        resolved = resolve_agent_settings(admin, profile, settings)
+        return resolved.chat_memory_budget > 0 and resolved.memory_error is None
+
+    on = {""} if remembers(PersonaSettings(body="")) else set()
     folders = await db.query(
         "SELECT meta::id(id) AS id FROM documents WHERE project_id = $pid "
         "AND is_system = true AND system_role = 'system_prompt' AND deleted_at IS NONE",
         {"pid": project_id},
     ) or []
     if not folders:
-        return set()
+        return on
     personas = await db.query(
         "SELECT meta::id(id) AS id, content FROM documents WHERE project_id = $pid "
         "AND parent_id IN $ids AND deleted_at IS NONE",
         {"pid": project_id, "ids": [f["id"] for f in folders]},
     ) or []
-    return {p["id"] for p in personas
-            if parse_persona(p.get("content") or "").chat_memory_budget > 0}
+    return on | {p["id"] for p in personas if remembers(parse_persona(p.get("content") or ""))}
 
 
-async def mark_persona_memory(db, project_id: str, sessions: list[dict]) -> list[dict]:
+async def mark_persona_memory(db, user_id: str, project_id: str, sessions: list[dict]) -> list[dict]:
     """Set each serialized session's `persona_memory` — whether its persona has
-    conversation memory ON (the list row's brain mark).
+    conversation memory ON for `user_id`, the viewer (the list row's brain mark).
     WHY: every response that hands the client a session row carries it — the
     client replaces the row wholesale (create inserts it, PATCH swaps it), so a
     row without the key loses the mark until the next list reload."""
-    remembering = await memory_personas(db, project_id)
+    remembering = await memory_personas(db, user_id, project_id)
     for s in sessions:
-        s["persona_memory"] = s.get("system_prompt_id") in remembering
+        s["persona_memory"] = (s.get("system_prompt_id") or "") in remembering
     return sessions
 
 
 async def labelled_chats(db, user_id: str, project_id: str, personas: set[str]) -> list[dict]:
     """`[{sid, persona_id, forked_from, last_at, model, exchanges}]` newest first: the
     newest branch (newest_branch_per_thread) of every thread of the user with
-    a memory-ON origin persona that holds messages and is not `unindexed`.
+    a memory-ON origin persona that holds messages, is not `unindexed` and was
+    active (a message sent, edited or deleted) within CHAT_TOPICS_BACKFILL_DAYS.
     `exchanges` are the light ones (group_exchanges over `_LIGHT_SQL` rows),
     `model` the chat's latest, `forked_from` the branch's source session."""
     if not personas:
@@ -168,6 +186,15 @@ async def labelled_chats(db, user_id: str, project_id: str, personas: set[str]) 
             if not r.get("unindexed") and r.get("origin_persona_id") in personas]
     last_at = await last_message_at(db, [r["sid"] for r in rows])
     shown = newest_branch_per_thread(rows, last_at)
+    # WHY after the pick: the window is per conversation — a thread whose newest
+    # branch went quiet is skipped whole; an older branch never stands in for it.
+    # WHY activity, not last_at: these chats are also the ones verify_tocs prunes,
+    # so an edit or deletion must bring a quiet chat back (the INVARIANT(security)
+    # in verify_tocs); last_at stays the branch pick, shared with the memory block.
+    days = await settings.get("CHAT_TOPICS_BACKFILL_DAYS")
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    active = await last_activity_at(db, [r["sid"] for r in shown])
+    shown = [r for r in shown if active[r["sid"]] >= cutoff]
     if not shown:
         return []
     light = await db.query(_LIGHT_SQL, {"ids": [r["sid"] for r in shown]}) or []
@@ -542,7 +569,7 @@ async def _pair_pass(db, user_id: str, project_id: str, run: dict, first: set[st
     """One seed + verify + label pass, the chats in `first` taken first, stale
     tocs with no due tail last, chats on a model the router refused skipped;
     counts into `run`, returns how many tocs were pruned."""
-    chats = await labelled_chats(db, user_id, project_id, await memory_personas(db, project_id))
+    chats = await labelled_chats(db, user_id, project_id, await memory_personas(db, user_id, project_id))
     await seed_branch_tocs(db, user_id, project_id, chats)
     dropped, tocs = await verify_tocs(db, user_id, project_id,
                                       {c["sid"]: c["exchanges"] for c in chats})
@@ -605,20 +632,18 @@ async def chat_topics_idle_task(ctx, user_id: str, project_id: str) -> None:
 
 async def chat_topics_sweep_task(ctx) -> None:
     """Hourly catch-up root: post the pair task for every pair with an AI chat
-    in a project that has a memory-ON persona."""
+    whose user has memory ON for some persona of the project (Default included)."""
     db = await get_db()
     pairs: set[tuple[str, str]] = set()
     chat_pairs = await db.query(
         "SELECT user_id, project_id FROM chat_sessions "
         "WHERE deleted_at IS NONE AND is_note = false GROUP BY user_id, project_id",
     ) or []
-    memory_on: dict[str, bool] = {}
+    # WHY per pair: memory depends on the user's profile; the admin values come
+    # from the settings cache, so each pair costs one users row and its personas.
     for r in chat_pairs:
-        pid = r["project_id"]
-        if pid not in memory_on:
-            memory_on[pid] = bool(await memory_personas(db, pid))
-        if memory_on[pid]:
-            pairs.add((r["user_id"], pid))
+        if await memory_personas(db, r["user_id"], r["project_id"]):
+            pairs.add((r["user_id"], r["project_id"]))
     for user_id, project_id in sorted(pairs):
         await schedule_chat_topics(user_id, project_id)
     if pairs:

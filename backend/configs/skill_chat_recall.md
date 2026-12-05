@@ -1,12 +1,13 @@
 ---
 name: chat-recall
-description: Use when the user refers to what was said in another of their chats in this project, or asks to list, read or analyse one of their chats. «мы обсуждали», «я говорил в другом чате», «что мы тогда решили», «разбери чат», «список чатов»; we discussed, in the other chat, export this chat. Saving facts from this conversation is the memory skill.
+description: Use when the user refers to what was said in another of their chats in this project, or asks to list, read or analyse one of their chats, or says a topic from «Left open» is settled. «мы обсуждали», «я говорил в другом чате», «что мы тогда решили», «разбери чат», «список чатов», «вопрос закрыт»; we discussed, in the other chat, export this chat, that question is settled. Saving facts from this conversation is the memory skill.
 tools:
   - search_my_chats
   - list_my_chats
   - read_my_chat
   - view_chat_image
   - export_chat
+  - close_topic
 ---
 
 # Chat recall

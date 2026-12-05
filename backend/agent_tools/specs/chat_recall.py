@@ -1,4 +1,4 @@
-"""chat-recall agent tool CONSTANTS: the chat-recall skill's pack (reads only).
+"""chat-recall agent tool CONSTANTS: the chat-recall skill's pack (reads, plus the one-topic close).
 Pure data — no imports, no cycle.
 """
 
@@ -276,6 +276,54 @@ EXPORT_CHAT_TOOL: dict = {
                     "description": "The chat to export; omit to export THIS chat.",
                 },
             },
+        },
+    },
+}
+
+# WHY mutating without `apply`: the close changes stored state by the user's own
+# words, which ARE the confirmation — so it is never held by the mid-turn gate
+# (holdable_names: no `apply` field) and raises no confirmation_required.
+CLOSE_TOPIC_TOOL: dict = {
+    "type": "function",
+    "mutating": True,
+    "function": {
+        "name": "close_topic",
+        "description": (
+            "Close one topic of the user's «Left open» list — the topics THIS "
+            "conversation received at its start under `# Left open` — when the user "
+            "says plainly that it is settled (`done`) or no longer relevant "
+            "(`rejected`). Address a topic as its line shows it: `chat_id` is the id "
+            "in its `(chat …)` part, `message_id` the id after `from message`. Only "
+            "on the user's explicit words in this conversation: when you merely "
+            "suspect a topic is settled, ask them instead. Nothing to confirm — the "
+            "user's words are the confirmation. Returns `{closed: true, title}`; a "
+            "topic already closed or no longer open is answered the same way without a change. A topic "
+            "this conversation's block did not list is refused, and so is a chat "
+            "hidden since — read the refusal's detail. The block is built once per "
+            "conversation: the closed topic stays listed in THIS conversation's "
+            "block and is gone from the next conversation's."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "chat_id": {
+                    "type": "string",
+                    "description": "The topic's chat — the id after `chat` on its "
+                                   "«Left open» line.",
+                },
+                "message_id": {
+                    "type": "string",
+                    "description": "The topic's first message — the id after "
+                                   "`from message` on its line.",
+                },
+                "outcome": {
+                    "type": "string",
+                    "enum": ["done", "rejected"],
+                    "description": "`done`: the user said the topic is settled; "
+                                   "`rejected`: the user said it is no longer relevant.",
+                },
+            },
+            "required": ["chat_id", "message_id", "outcome"],
         },
     },
 }

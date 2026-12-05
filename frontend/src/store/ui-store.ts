@@ -13,7 +13,7 @@
 // SYSTEM: ui-store — panel state, theme, language, preferences persistence
 
 import { create } from 'zustand';
-import { Language, SearchDocMode, SearchMode, SearchResult, SearchSnapshot } from '../types';
+import { Language, SearchDocMode, SearchMode, SearchHitTarget, SearchResult, SearchSnapshot } from '../types';
 import { apiClient } from '../api/client';
 import { registerEditorHostReset } from '../components/editor/editor-host';
 import type { EditorPosition } from '../editor/position-cache';
@@ -323,6 +323,9 @@ export interface UIState {
   searchDocMode: SearchDocMode;
   // Transient (never in the blob): see SearchSnapshot.
   searchSnapshot: SearchSnapshot | null;
+  // Transient (never in the blob): what the last search-hit click opens — the one doc
+  // switch that keeps the Search tab (app-store carryTabOverlay consumes it).
+  searchHitTarget: SearchHitTarget | null;
   documentPositions: Record<string, EditorPosition>;
   selectionEmpty: boolean;
   // Project-level active AI chat id.
@@ -585,6 +588,7 @@ export const useUIStore = create<UIState>((set, get) => ({
       searchMode: 'fulltext' as const,
       searchDocMode: 'fulltext' as const,
       searchSnapshot: null,
+      searchHitTarget: null,
       documentPositions: {},
     });
   },
