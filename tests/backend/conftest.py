@@ -26,7 +26,7 @@ from enqueue_recorder import EnqueueRecorder
 from surrealdb import AsyncSurreal
 
 # SAFETY: force the test namespace/database regardless of ambient env.
-# WHY force-overwrite: SURREAL_NS/SURREAL_DB are the TEST seam (config.py
+# WHY force-overwrite: SURREAL_NS/SURREAL_DB are the TEST seam (config/infra.py
 # reads them with constant defaults lore/main); setting them here points the
 # suite's per-test DELETE cleanup at the test namespace instead. A bare
 # constant default would wipe production data — this happened on 2026-03-19.

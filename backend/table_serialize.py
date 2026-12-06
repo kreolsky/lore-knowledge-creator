@@ -630,7 +630,7 @@ def expand_tables(doc) -> str:
 _CELL_SPLIT = re.compile(r"(?<!\\)\|")
 
 # An image-embed span (`![alt|WxH](ref:id)`) — its `|` is the SIZE SEPARATOR of
-# the sized-image shape (subtree_md._rewrite_embeds emits exactly this form),
+# the sized-image shape (subtree_md.importer._rewrite_embeds emits exactly this form),
 # never a cell delimiter. Masked before a row split so an embed never
 # fragments its cell.
 _IMAGE_EMBED = re.compile(r"!\[[^\]]*\]\([^)]*\)")

@@ -5,9 +5,10 @@ subscription to the driver's `/ws/events` endpoint: ONE socket, subscribe per
 lore session id, frames arriving ENVELOPED (`{type:'session_frame',
 session_id:<dsh id>, frame}` — the envelope is step 4's amendment to the step-2
 channel: map.ts frames carry no session attribution, so a shared socket could
-not route). Everything here runs against FAKES at the module's own seams
-(`_ws_connect`, `fetch_session_entries`, `post_stop`, the rebindable persist
-globals) — no driver container, no real WS.
+not route). Everything here runs against FAKES at the modules' own seams
+(`driver.channel`: `_ws_connect`, `fetch_session_entries`, the cadence;
+`driver.subscription`: `post_stop`, `_LISTENER_QUEUE_BOUND`, the rebindable
+persist globals) — no driver container, no real WS.
 
 What is pinned, in plan language:
 - fresh subscribe ANCHORS at the log tail (first delivery has a dedup anchor);
@@ -30,6 +31,7 @@ import asyncio
 import json
 
 import driver.channel
+import driver.subscription
 import pytest
 from driver.channel import DriverChannel
 from driver.client import DriverLine
@@ -264,8 +266,8 @@ class PersistSpy:
         monkeypatch.setattr(driver.persistence, "_record_turn_error", turn_error)
         monkeypatch.setattr(driver.persistence, "_persist_session_title", title)
         monkeypatch.setattr(driver.persistence, "_mint_claim_rows", mint)
-        monkeypatch.setattr(driver.channel, "post_stop", stop)
-        monkeypatch.setattr(driver.channel.chat_recall, "schedule_chat_index", index)
+        monkeypatch.setattr(driver.subscription, "post_stop", stop)
+        monkeypatch.setattr(driver.subscription.chat_recall, "schedule_chat_index", index)
 
 
 @pytest.fixture
@@ -846,7 +848,7 @@ async def test_listener_close_sentinel_on_bound_drop(channel, monkeypatch):
     (drop + client resync). Bound 0 drops on the FIRST emit — deterministic:
     the frame never queues, so the consumer's only delivery is the sentinel."""
     ch, connector, replay, _ = channel
-    monkeypatch.setattr(driver.channel, "_LISTENER_QUEUE_BOUND", 0)
+    monkeypatch.setattr(driver.subscription, "_LISTENER_QUEUE_BOUND", 0)
     await ch.subscribe("lore-1")
     queue, _ = ch.add_listener("lore-1")
 

@@ -29,8 +29,6 @@ Model and reasoning mode are picked next to the input. "default" leaves the reas
 - **"Auto" unchecked** (default) — every change is shown first: allow once, allow for this chat, or reject. The card shows the proposed change: "before / after" for text and cell edits, the call's arguments for other actions. A rejection with an explanation makes the agent try another way.
 - **"Auto" checked** — changes apply at once. A snapshot is taken before every agent edit, so it can be rolled back (see [Snapshots and history](help:history)).
 
-One action never asks, even with "Auto" unchecked: closing a topic from «Left open» when you tell the agent it is settled or no longer relevant — your words are the confirmation (see [Personas and rules](help:personas-rules-knowledge)).
-
 Some actions ask every time, even with "Auto" checked: a change to the agent's own configuration (personas, rules and skills — everything in the agent's system folder except Memory; "allow for this chat" never covers it), a request with your personal key that sends data (anything but reading), and a call to an external MCP server's tool that the server does not mark as read-only — unless the administrator (or your group's moderator) set that server to "Run without confirmation"; then all its tools run at once.
 
 ## Branches

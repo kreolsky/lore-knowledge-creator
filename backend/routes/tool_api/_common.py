@@ -200,7 +200,8 @@ async def _refuse_pipelines_disabled(db) -> None:
 
 async def _refuse_tasks_disabled(db) -> None:
     """The `tasks` skill's off-switch — each task-property/task-loop
-    handler (find_documents, next_task, claim_task, set_task_status) opens
+    handler (find_documents, list_tasks, next_task, claim_task,
+    set_task_status) opens
     with it,
     on every surface (see the INVARIANT on _refuse_skill_disabled: the pack
     only hides tools from the in-app prompt; MCP and the Tool-API serve them

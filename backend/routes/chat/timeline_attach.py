@@ -4,7 +4,7 @@ onto the assistant rows, mark the open/running turn, read the queue.
 Part of SYSTEM: chat-messages (See SYSTEM: chat-messages) — the reload path's
 timeline half. No SYSTEM marker
 (internal extraction; the chat-messages entry stays in messages.py). The module
-reaches the harness (driver.timeline, driver.frames), so it stays
+reaches the harness (driver.timeline, driver.reload_mints), so it stays
 route-resident under routes/chat/ — backend/chat_sessions/__init__.py keeps
 harness-reaching code route-resident; the routes→routes import of
 routes.chat.fanout is legal.
@@ -317,7 +317,7 @@ async def _attach_timeline(
     # unstamped, so the two never contend for one row.
     _mark_open_turn(assistants, turns, running=status["status"] == "running")
     if logged:
-        from driver.frames import attach_reload_lore_mints
+        from driver.reload_mints import attach_reload_lore_mints
         await attach_reload_lore_mints(
             assistants, tail_seq=tail_seq,
             session_id=replay.get("lineage") or session_id,

@@ -51,20 +51,6 @@ def test_recall_budget_needs_a_valid_int_and_memory():
     assert both.memory_error is not None and both.recall_error is None
 
 
-# TEST-WHY: pure-logic-edge — chat_threads: absent ⇒ 0 (off) silently, a non-negative int ⇒ itself; a string, a bool or a negative ⇒ the layer below plus ONE warning naming the key, and memory stays on.
-def test_chat_threads_is_a_non_negative_int_off_by_default():
-    assert resolved("Just text").chat_threads == 0
-    assert resolved("---\nchat_memory_budget: 1500\n---\nbody").chat_threads == 0
-    assert resolved("---\nchat_threads: 0\n---\nbody").chat_threads == 0
-    assert resolved("---\nchat_threads: 12\n---\nbody").chat_threads == 12
-    assert resolved("---\nchat_threads: 3\n---\nbody").warnings == ()
-    for bad, shown in (('"3"', "'3'"), ("true", "True"), ("-1", "-1"), ("2.5", "2.5")):
-        threads = resolved(f"---\nchat_memory_budget: 1500\nchat_threads: {bad}\n---\nbody")
-        assert threads.chat_threads == 0, bad
-        assert threads.chat_memory_budget == 1500, "a bad thread count leaves memory on"
-        assert threads.warnings == (f"chat_threads must be a non-negative integer, got {shown} {INHERITED}",)
-
-
 # TEST-WHY: pure-logic-edge — the cascade's own contract: persona > profile > admin per key, an explicit 0 is a value that turns memory off, an invalid layer falls to the one below, and every layer is clamped to the admin ceiling (a persona's clamp is a complaint, the others only a log).
 def test_resolve_precedence_ceiling_and_explicit_zero():
     admin = {"AGENT_DEFAULT_CHAT_MEMORY_BUDGET": 8000, "AGENT_DEFAULT_CHAT_RECALL_BUDGET": 4000,
@@ -91,9 +77,9 @@ def test_resolve_precedence_ceiling_and_explicit_zero():
     clamped = resolved("---\nchat_memory_budget: 90000\n---\nb", admin)
     assert clamped.chat_memory_budget == 10000
     assert clamped.complaint("chat_memory_budget") == "chat_memory_budget 90000 is above the admin ceiling — 10000 is used"
-    over_admin = resolve_agent_settings({**admin, "AGENT_DEFAULT_CHAT_MEMORY_BUDGET": 20000}, {"chat_threads": 3},
+    over_admin = resolve_agent_settings({**admin, "AGENT_DEFAULT_CHAT_MEMORY_BUDGET": 20000}, {},
                                         PersonaSettings(body=""))
-    assert (over_admin.chat_memory_budget, over_admin.chat_threads, over_admin.warnings) == (10000, 3, ()), \
+    assert (over_admin.chat_memory_budget, over_admin.warnings) == (10000, ()), \
         "a clamp of the admin layer is logged, not shown as a persona complaint"
 
 
@@ -132,9 +118,9 @@ async def test_skill_visibility_decides_the_preload_and_turns_memory_off():
     sloppy = parse_persona("---\nskills: main-read\nallow: [main-*, 4]\ndeny: nope\n---\nbody")
     assert (sloppy.skills, sloppy.skill_allow, sloppy.skill_deny) == ((), ("main-*",), ())
     assert sloppy.warnings == (
-        "skills must be a list of skill names, got str",
+        "skills must be a list of skill names, got str — nothing extra is preloaded",
         "allow: non-string or empty entries ignored",
-        "deny must be a list of skill names, got str",
+        "deny must be a list of skill names, got str — no skill is hidden",
     )
 
     # The entry rule, the twin of the plugin's expansion: an exact name, or a
@@ -193,7 +179,7 @@ def test_regimes_under_parse():
     assert resolved(f"---\n{on}regimes_under: abc123\n---\nb").regimes_under == "abc123"
     link = resolved(f'---\n{on}regimes_under: "[Op](doc:abc)"\n---\nb')
     assert link.regimes_under == "[Op](doc:abc)" and link.warnings == ()
-    assert resolved("---\nchat_threads: 1\n---\nb").regimes_under is None
+    assert resolved("---\nchat_memory_order: recent\n---\nb").regimes_under is None
     off = resolved("---\nregimes_under: abc123\n---\nb")
     assert off.regimes_under is None
     assert off.warnings == ("regimes_under needs chat_memory_budget — no regimes shown",)

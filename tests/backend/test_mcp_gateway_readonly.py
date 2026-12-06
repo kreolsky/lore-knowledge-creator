@@ -180,7 +180,7 @@ def test_tools_list_curated_order(monkeypatch):
         "init",
         "search_materials", "read_document", "get_project_structure", "get_links",
         "export_subtree_md", "list_document_versions", "diff_document_versions",
-        "find_documents", "next_task", "claim_task", "set_task_status",
+        "find_documents", "list_tasks", "next_task", "claim_task", "set_task_status",
         "create_document", "edit_document", "append_to_document",
         "restore_document_version",
         "attach_file", "get_file", "reprocess_file",

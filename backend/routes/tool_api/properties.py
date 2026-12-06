@@ -1,20 +1,21 @@
 """Tool-API — document properties + the task loop: the `tasks` skill's pack
-(find_documents over the YAML-header projection, next_task / claim_task /
+(find_documents over the YAML-header projection, list_tasks, next_task / claim_task /
 set_task_status over
 the convention; SYSTEM: doc-properties, SYSTEM: task-convention).
 
 Thin by design: the skill-disabled gate, `where` shape validation (a 422 the
 model's loop self-corrects from), the mutation gates (gate_mutation_target +
 the apply resolution) and delegation to the ONE module that owns each half
-(backend/doc_properties.py, backend/task_convention.py) — no business logic
+(backend/doc_properties.py, backend/task_convention/) — no business logic
 here but the bell: the note a question travels in becomes a system note on
 the task through the widget note's own sequence (SYSTEM: notes, SYSTEM: inbox).
 """
 import logging
 from datetime import datetime, timezone
 
-from agent.context import get_agent_context
+from agent.context import get_agent_context, owned_session_row
 from artifacts import is_artifact_row
+from driver.persistence import resolve_head_chat
 from fastapi import Depends, HTTPException
 from inbox import KIND_NOTE, mark_arrived
 from notes_service import create_system_note
@@ -24,7 +25,13 @@ from pipeline.extractor.runner import PIPELINE_AUTHOR_ID
 from db import get_db
 from doc_properties import PROP_KEY_RE, split_results_errors, visible_header_docs
 from event_bus import emit
-from models import ToolClaimTask, ToolFindDocuments, ToolNextTask, ToolSetTaskStatus
+from models import (
+    ToolClaimTask,
+    ToolFindDocuments,
+    ToolListTasks,
+    ToolNextTask,
+    ToolSetTaskStatus,
+)
 from routes.tool_api._common import (
     _is_system_target,
     _refuse_tasks_disabled,
@@ -41,8 +48,10 @@ from task_convention import (
     execute_claim,
     execute_set_status,
     governing_task_schema,
+    refusal_text,
     row_parent_id,
     select_next_task,
+    task_lists,
 )
 
 logger = logging.getLogger(__name__)
@@ -90,6 +99,45 @@ async def tool_find_documents(
         scope_root=ctx.get("scope_root"), under=body.under,
     )
     return split_results_errors(rows, where, body.limit)
+
+
+@track_agent_tool("list_tasks")
+async def tool_list_tasks(
+    body: ToolListTasks, ctx: dict = Depends(get_agent_context),
+):
+    """Every visible task list with its name (`project`, `aliases`), status
+    counts and open tasks — or only the list governing `under` — plus the
+    calling chat's id (`current_chat`, null off a chat) for a new task's
+    `source_chat`."""
+    await _refuse_tasks_disabled(await get_db())
+    visible = await visible_header_docs(
+        project_id=ctx["project_id"], user=ctx["user"],
+        scope_root=ctx.get("scope_root"),
+    )
+    under = (body.under or "").strip() or None
+    try:
+        only = (await governing_task_schema(visible, under))["schema_id"] if under else None
+    except HTTPException as exc:
+        # WHY: the spec promises a broken list as an entry, never a refusal.
+        return {"lists": [{"schema_id": None, "container_id": under,
+                           "error": refusal_text(exc)}],
+                "current_chat": await _current_chat(ctx)}
+    return {
+        "lists": await task_lists(visible, ctx["project_id"], only),
+        "current_chat": await _current_chat(ctx),
+    }
+
+
+async def _current_chat(ctx: dict) -> str | None:
+    """The calling chat as the person sees it, None off a chat.
+
+    WHY the head chat: X-Agent-Session-Id is the DRIVER session id, which after
+    a compaction is the source chat; the conversation now lives in its newest
+    continuation, and `source_chat` must reopen that one."""
+    if not await owned_session_row(ctx):
+        return None
+    head = await resolve_head_chat(await get_db(), ctx["session_id"])
+    return head["cid"] if head else None
 
 
 @track_agent_tool("next_task")

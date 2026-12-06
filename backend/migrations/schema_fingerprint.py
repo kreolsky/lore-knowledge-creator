@@ -20,7 +20,7 @@ next one is clean. Release-driven changes (schema.surql REMOVE/OVERWRITE, migrat
 DDL) happen after the check and are absorbed by the record step. An introspection
 failure (any table unreadable) is NOT drift: the whole check
 skips itself rather than manufacturing `removed` entries. Escape hatch:
-SCHEMA_FINGERPRINT_FATAL=false (config.py), default on.
+SCHEMA_FINGERPRINT_FATAL=false (config/infra.py), default on.
 
 Sweep retirement is NOT done — `sweep_orphan_proposal_fields` carries its own live
 INVARIANT(data-loss) and stays until a rehearsed restore proves this guard subsumes it.

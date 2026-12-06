@@ -3,7 +3,7 @@
 A LEAF in the import DAG (db + telemetry_store only; no driver.client /
 activity / health import). Tests string-patch these functions at the OWNER —
 `monkeypatch.setattr("driver.persistence._persist_content", …)` — and every
-consumer (driver.channel, driver.frames, the completions routes' late
+consumer (driver.subscription, driver.frames, the completions routes' late
 `_record_turn_error` imports) reads them through the module's attribute at
 call time, so one patch at the owner reaches them all. No `# SYSTEM:` marker
 here (driver/client.py keeps the single driver-client entry;
@@ -51,7 +51,7 @@ def _coerce_table_edits(args: dict) -> list[dict]:
         for e in (edits or [])
     ]
 
-async def _resolve_head_chat(db, driver_session_id: str) -> dict | None:
+async def resolve_head_chat(db, driver_session_id: str) -> dict | None:
     """The chat a claimed turn of this driver session lands in: the newest live
     continuation (`compacted_from` = the driver id), else the chat whose id IS
     the driver id. None when neither row is live."""
@@ -103,7 +103,7 @@ async def _mint_claim_rows(driver_session_id: str, claim: dict) -> dict | None:
     # tail read here cannot race another claim of the same session).
     """
     db = await get_db()
-    head = await _resolve_head_chat(db, driver_session_id)
+    head = await resolve_head_chat(db, driver_session_id)
     if head is None:
         return None
     chat_id = head["cid"]
@@ -180,9 +180,10 @@ async def _persist_session_title(session_id: str, title: str) -> bool:
     """Write a relayed harness title revision onto chat_sessions. Returns whether
     the write landed.
 
-    # ARCH (plan: session-title-from-the-harness): the title is minted dsh-side
-    (session-title-first-prompt-llm) and arrives as a relayed `session/title`
-    dsh_event; this is the ONE place it reaches the chat row. The user-pin guard
+    # ARCH (plan: session-title-from-the-harness): the title is minted harness-side
+    # (the driver's own title provider, harness-driver/plugin/src/session-title.ts)
+    # and arrives as a relayed `session/title` dsh_event; this is the ONE place
+    # it reaches the chat row. The user-pin guard
     lives HERE at the write, never in the plugin: our rename path (PATCH title)
     writes Surreal directly and dsh never learns of it, so a later automatic
     revision still relays — and must not overwrite the user's title. The UPDATE

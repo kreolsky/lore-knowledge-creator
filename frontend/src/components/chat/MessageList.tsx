@@ -4,7 +4,7 @@ import { Fragment, useEffect, useRef, useMemo, useLayoutEffect, useCallback } fr
 import { MessageBubble, type MessageBubbleActions } from './MessageBubble';
 import type { ForkNav } from './MessageBubble';
 import { ChatEmptyList } from './ChatEmptyList';
-import { ChatMemoryRow, ChatRecallRow, ChatThreadsRow } from './ChatMemoryRow';
+import { ChatMemoryRow, ChatRecallRow } from './ChatMemoryRow';
 import { useChatStore, selectBranchPath } from '../../store/chat-store';
 import type { ChatMessage } from '../../types';
 import type { TurnNodeLike } from './MessageBubble/internal/turn-nodes';
@@ -531,7 +531,6 @@ export function MessageList() {
           {activeSessionId && (memory?.message_id === msg.message_id || recall?.message_id === msg.message_id) && (
             <div className="border-b border-border">
               {memory?.message_id === msg.message_id && <ChatMemoryRow sessionId={activeSessionId} record={memory} />}
-              {memory?.message_id === msg.message_id && !!memory.threads?.length && <ChatThreadsRow sessionId={activeSessionId} count={memory.threads.length} />}
               {recall?.message_id === msg.message_id && <ChatRecallRow sessionId={activeSessionId} record={recall} />}
             </div>
           )}

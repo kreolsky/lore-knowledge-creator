@@ -9,6 +9,8 @@ no ComfyUI / LLM exists.
 """
 
 
+import sys
+
 import httpx
 import pytest
 from helpers import (
@@ -358,7 +360,7 @@ def _wire_replay(monkeypatch, *, call_id, session=None, replay_call_id=None):
     """Stub the launcher's anchor-resolve seam: the driver replay (the
     dispatching `tool/call`). `replay_call_id` deliberately mismatches
     `call_id` to fake an anchor miss. Returns the lineage spy."""
-    import driver.frames
+    import driver.image_gen
 
     call = {"type": "dsh_event", "kind": "tool/call", "seq": 3, "time": 1003,
             "data": {"turn": 1, "step": 2, "callId": replay_call_id or call_id,
@@ -370,7 +372,7 @@ def _wire_replay(monkeypatch, *, call_id, session=None, replay_call_id=None):
         seen.append(session_id)
         return replay
 
-    monkeypatch.setattr(driver.frames, "fetch_session_entries", _fetch)
+    monkeypatch.setattr(driver.image_gen, "fetch_session_entries", _fetch)
     return seen
 
 
@@ -613,7 +615,8 @@ async def test_generate_image_done_frame_equals_the_reload_mint(
     over the SAME persisted chips + anchor must mint EQUAL frames — both
     paths call the same builder, so a reload cannot disagree with the live
     card."""
-    import driver.frames
+    import driver.image_gen
+    import driver.reload_mints
     from image_generation import events
     from routes.tool_api import image_gen
 
@@ -633,7 +636,7 @@ async def test_generate_image_done_frame_equals_the_reload_mint(
     async def _fetch(session_id, line=None, *, since_seq=None):
         return replay
 
-    monkeypatch.setattr(driver.frames, "fetch_session_entries", _fetch)
+    monkeypatch.setattr(driver.image_gen, "fetch_session_entries", _fetch)
 
     # Capture the persisted chips (the BOLA-passing owner path).
     class _FakeDB:
@@ -674,7 +677,7 @@ async def test_generate_image_done_frame_equals_the_reload_mint(
     # (that one lives in test_driver_frames.py) — stub every ref live.
     from test_driver_frames import _stub_live_refs
     _stub_live_refs(monkeypatch)
-    await driver.frames.attach_reload_lore_mints(
+    await driver.reload_mints.attach_reload_lore_mints(
         [row], tail_seq=3, session_id="sess-1")
     reload_mint = next(f for f in row["frames"] if f["type"] == "lore/image-gen")
     live.pop("time"), reload_mint.pop("time")
@@ -821,9 +824,9 @@ def test_comfyui_prompt_model_defaults_to_chat_model(monkeypatch):
     """With COMFYUI_PROMPT_MODEL unset, the refiner runs on CHAT_MODEL — that is
     what makes "the refinement model is COMFYUI_PROMPT_MODEL, always" need no new
     code. Loaded into a FRESH namespace so the running config is untouched; the
-    registry trio is snapshotted around the exec because executing config.py
-    re-runs its setting() declarations against shared settings_registry state
-    (idempotent for specs, but VALUES must not shift under the running process)."""
+    registry trio is snapshotted around the exec because executing the config
+    package re-runs its setting() declarations against shared settings_registry
+    state (idempotent for specs, but VALUES must not shift under the running process)."""
     import importlib.util
 
     import settings_registry
@@ -834,14 +837,22 @@ def test_comfyui_prompt_model_defaults_to_chat_model(monkeypatch):
         dict(settings_registry.VALUES),
     )
     monkeypatch.delenv("COMFYUI_PROMPT_MODEL", raising=False)
-    spec = importlib.util.spec_from_file_location("_config_probe", "/app/config.py")
+    spec = importlib.util.spec_from_file_location(
+        "_config_probe", "/app/config/__init__.py",
+        submodule_search_locations=["/app/config"],
+    )
     probe = importlib.util.module_from_spec(spec)
+    # In sys.modules BEFORE exec_module: the submodules' relative imports
+    # (`from .chat import …`) resolve through the parent package's entry.
+    sys.modules[spec.name] = probe
     spec.loader.exec_module(probe)
     settings_registry.REGISTRY[:] = saved[0]
     settings_registry.BY_KEY.clear()
     settings_registry.BY_KEY.update(saved[1])
     settings_registry.VALUES.clear()
     settings_registry.VALUES.update(saved[2])
+    for name in [n for n in sys.modules if n == spec.name or n.startswith(spec.name + ".")]:
+        del sys.modules[name]
     assert probe.COMFYUI_PROMPT_MODEL == probe.CHAT_MODEL
     assert len(settings_registry.REGISTRY) == len(saved[0])
 

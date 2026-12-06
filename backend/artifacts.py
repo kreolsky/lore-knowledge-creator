@@ -91,7 +91,7 @@ async def artifact_max_bytes() -> int:
     setting ARTIFACT_MAX_HTML_MB (whole MB, live). ONE limit for every
     writer: agent create, import_file, edit growth, replace_artifact_page,
     the human Source view. Read-side cost is bounded elsewhere: read_document
-    pages by offset/limit (default window AGENT_READ_SLICE_CHARS, config.py),
+    pages by offset/limit (default window AGENT_READ_SLICE_CHARS, config/agent_line.py),
     so a page is never returned whole. Resolved through settings at CALL time
     (config is the default⊕env leg), so an admin change reaches every writer
     on its next read — and ONE config pin sizes every writer in a test.

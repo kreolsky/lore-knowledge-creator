@@ -1,6 +1,6 @@
 """Export half of the subtree Markdown zip tools — export_subtree_md.
 
-# SYSTEM: subtree-md (see backend/subtree_md.py) — the EXPORT direction: a Lore
+# SYSTEM: subtree-md (see backend/subtree_md/export.py) — the EXPORT direction: a Lore
 # subtree → a zip of Markdown files (GitHub/Obsidian-compatible layout:
 # dir + README.md per parent, Title.md per leaf, _assets/ for inline image
 # binaries). The tool stages the zip and hands back a short-lived signed URL

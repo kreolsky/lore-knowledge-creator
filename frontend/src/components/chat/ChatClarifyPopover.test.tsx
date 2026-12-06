@@ -28,10 +28,12 @@ function selectAll() {
   sel.addRange(range);
 }
 
-// Mimics the browser: a click inside an existing selection collapses it only as
+// Mimics the browser: a press that starts in the bubble (the popover shows only
+// for those), and a click inside an existing selection collapses it only as
 // mouseup's default action, i.e. after every mouseup listener has already run.
 function mouseUp(collapseAfterDispatch: boolean) {
   act(() => {
+    textNode.parentElement!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     textNode.parentElement!.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 10, clientY: 10 }));
     if (collapseAfterDispatch) window.getSelection()!.collapse(textNode, 2);
   });
@@ -72,7 +74,6 @@ describe('ChatClarifyPopover', () => {
     mouseUp(false);
     expect(clarifyButton()).not.toBeNull();
     // Click inside the selected block: mousedown keeps the selection, mouseup clears it.
-    act(() => { textNode.parentElement!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); });
     mouseUp(true);
     expect(clarifyButton()).toBeNull();
   });

@@ -16,7 +16,7 @@ import { existsSync, readFileSync } from 'node:fs'
  * The generated driver secret secrets-init writes into the `secrets` volume
  * (mounted at /secrets — the `harness` subpath). The file, when present, IS
  * the secret: it overrides `LORE_DRIVER_SECRET` unconditionally, mirroring
- * the backend's constant (config.py reads the same volume) — a settable env
+ * the backend's constant (config/harness.py reads the same volume) — a settable env
  * value was a value the two sides could disagree on. No file (no volume
  * mounted) leaves the env untouched: the TEST seam (driver.test.ts boots
  * with LORE_DRIVER_SECRET). Runs before anything reads the env (tools.ts and

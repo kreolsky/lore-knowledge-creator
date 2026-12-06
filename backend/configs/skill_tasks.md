@@ -1,8 +1,9 @@
 ---
 name: tasks
-description: Use when the user asks to work the project's task backlog or task loop, or asks what to do next, or a task is named with its status, or answers a task's question or sends a task to work. «разгреби бэклог», «возьми задачу», «что дальше по задачам», «сделай задачу», «закрой задачу», «новая задача», «создай задачу», «ответ по задаче», «в работу», «верни задачу»; work the backlog, take a task, next task, task loop, claim a task, add a task, answer a task's question, send a task to work.
+description: Use when the user asks to work the project's task backlog or task loop, or asks what to do next, or a task is named with its status, or answers a task's question or sends a task to work. «разгреби бэклог», «возьми задачу», «что дальше по задачам», «сделай задачу», «закрой задачу», «новая задача», «создай задачу», «ответ по задаче», «в работу», «верни задачу», «какие задачи», «задачи по проекту», «поставь задачу в»; work the backlog, take a task, next task, task loop, claim a task, add a task, answer a task's question, send a task to work, list tasks, file a task into a project.
 tools:
   - find_documents
+  - list_tasks
   - next_task
   - claim_task
   - set_task_status
@@ -27,6 +28,29 @@ schema has none) is where a task waits for the person's answer.
 Writing the log and creating tasks needs the `main-edit` skill; reading the
 parent and neighbours needs `main-read` — load them. If `main-edit` is hidden
 from you, do not hand a task back without its report: say so in your reply.
+
+## Checking tasks
+
+«Какие задачи?» with no project named → `list_tasks()` and answer every list,
+grouped by its name, with its open tasks. A project named → pick its list
+(below) and answer that one only. A list that came back with `error` is
+named to the person with the error — never silently skipped.
+
+## Filing a task
+
+«Поставь задачу в <проект>»: call `list_tasks`, and pick the list whose
+`project` or one of whose `aliases` matches the person's words; a list with
+`project: null` is named by its container document's title (null container:
+the schema's own title). Two lists fit, or
+none does — ask which one, never guess. Create the task document inside that
+list's container (`container_id`; null = the top level) with that list's
+schema's `initial` status (read the schema: `schema_id`), unless the person
+sends it to work (see Authoring). When `current_chat` is set, add
+`source_chat: <current_chat>` to the header: from ANOTHER chat,
+`read_my_chat(chat_id=…)` returns to the chat where the task was born (in
+that same chat, call it without `chat_id`). Only its author's agent can open
+it, and only while it is visible to chat search — a 404 is expected for a
+teammate, a deleted or an unindexed chat.
 
 ## The loop
 
@@ -171,6 +195,8 @@ in force; a sub-project folder may carry its own list with its own statuses):
     ask: ask
     priority: [urgent, high, normal, low]
     archive: "[DONE](doc:<id>)"  # optional: closed top-level tasks move here
+    project: Lore Voice           # optional: the list's name
+    aliases: [голос, мобилка]     # optional: other names for it
     ---
     # Tasks
 

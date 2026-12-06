@@ -55,35 +55,6 @@ class ToolExportChat(BaseModel):
     chat_id: str | None = Field(default=None, min_length=1)
 
 
-class ToolCloseTopic(BaseModel):
-    """`close_topic` body — one open topic of the caller's visible chats: the chat,
-    the topic's first message, and its title where several topics start there.
-    The labeller's own outcomes say how it was settled (`done`) or that it is no
-    longer relevant (`rejected`)."""
-
-    chat_id: str = Field(min_length=1)
-    message_id: str = Field(min_length=1)
-    title: str | None = None
-    outcome: Literal["done", "rejected"]
-
-
-class ToolOpenTopic(BaseModel):
-    """`open_topic` body — a topic of THIS conversation the user left open (`open`)
-    or put off (`postponed`): the user message that said so, a short title, and the
-    user's words copied from that message."""
-
-    message_id: str = Field(min_length=1)
-    title: str = Field(min_length=1, max_length=120)
-    quote: str = Field(min_length=1, max_length=120)
-    outcome: Literal["open", "postponed"] = "open"
-
-
-class ToolListOpenTopics(BaseModel):
-    """`list_open_topics` body — `all` lifts the «Left open» limit and window."""
-
-    all: bool = False
-
-
 class ToolReadMyChat(BaseModel):
     """`read_my_chat` body — one visible chat from its first turn, in pages of
     whole turns. A message cut by the page budget is finished through

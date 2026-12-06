@@ -1,12 +1,13 @@
 /**
  * Tests for the finished-turn tool-trace collapse (tool-trace.ts): runs split
- * at user nodes and final answers, an unbalanced run is skipped, and a second
- * pass is a no-op. The live surface op is the drive's to prove.
+ * at user nodes and final answers, results are stripped in place while calls
+ * stay, an unbalanced run is skipped, legacy receipts lose their call syntax,
+ * and a second pass is a no-op. The live surface op is the drive's to prove.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { collapseToolTraces, findToolRuns, TOOL_TRACE_KIND } from '../src/tool-trace.ts'
+import { collapseToolTraces, findToolRuns, RESULT_PLACEHOLDER, TOOL_TRACE_KIND } from '../src/tool-trace.ts'
 
 type Ev = { type: string; data: unknown }
 const user = (text: string): Ev => ({ type: 'user/message', data: { role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } } })
@@ -15,7 +16,8 @@ const call = (...ids: string[]): Ev => ({
   type: 'assistant/message',
   data: { message: { content: ids.map((id) => ({ type: 'tool-call', id, name: `t_${id}`, arguments: `{"id": "${id}"}` })) } },
 })
-const result = (id: string, isError = false): Ev => ({ type: 'tool/result', data: { message: { toolCallId: id, isError } } })
+const result = (id: string, isError = false): Ev => ({ type: 'tool/result', data: { turn: 1, step: 1, message: { toolCallId: id, isError, content: [{ type: 'text', text: 'big' }] } } })
+const receipt = (): Ev => ({ type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: 'Tool calls made in this turn: t_x({})' }], source: { kind: TOOL_TRACE_KIND } } })
 
 /** A fake surface: replace ops splice the receipt in, like dsh's surface. */
 function session(events: Ev[]) {
@@ -43,30 +45,30 @@ function quiet<T>(fn: () => T): { value: T; lines: string[] } {
   try { return { value: fn(), lines } } finally { console.error = original }
 }
 
-// TEST-WHY: contract — a run never swallows a user node or an unbalanced call.
-test('runs split at user nodes and final answers; unbalanced runs are skipped; second pass is a no-op', () => {
+// TEST-WHY: contract — calls stay native, only results of balanced runs are stripped; a run never swallows a user node.
+test('results are stripped in place; calls, answers and unbalanced runs stay; legacy receipts rewritten; second pass is a no-op', () => {
   const s = session([
     user('q1'), call('a', 'b'), result('a'), result('b', true), call('c'), result('c'), answer('A1'),
-    user('q2'), call('d'), result('d'), user('steer'), call('e'), result('e'), answer('A2'),
+    user('q2'), receipt(), answer('A2'),
     user('q3'), call('f'), answer('interrupted'),
   ])
   const runs = findToolRuns(s)
-  assert.deepEqual(runs.map((r) => [r.seqs, r.balanced]), [
-    [[2, 3, 4, 5, 6], true], [[9, 10], true], [[12, 13], true], [[16], false],
-  ])
+  assert.deepEqual(runs.map((r) => [r.seqs, r.balanced]), [[[2, 3, 4, 5, 6], true], [[12], false]])
   const { lines } = quiet(() => collapseToolTraces(s))
-  assert.equal(s.appends.length, 3)
-  const first = s.appends[0]
-  assert.deepEqual(first.opts, { surfaceOp: { op: 'replace', startSeq: 2, endSeq: 6 }, sourceEventSeqs: [2, 3, 4, 5, 6] })
-  assert.equal(first.data.source.kind, TOOL_TRACE_KIND)
-  const text: string = first.data.content[0].text
-  assert.match(text, /t_a\(\{"id":"a"\}\)\n/)
-  assert.match(text, /t_b\(\{"id":"b"\}\) → error/)
-  assert.ok(lines.some((l) => l.includes('skipped unbalanced run seqs=16..16')))
-  assert.ok(lines.some((l) => l.includes('collapsed runs=3 calls=5')))
-  // Final answers and user nodes stay; the receipts sit where the runs were.
-  assert.deepEqual(s.surface.nodes.map((n) => (s.eventAt(n)!.data as any).source?.kind ?? s.eventAt(n)!.type).slice(0, 4),
-    ['user', TOOL_TRACE_KIND, 'assistant/message', 'user'])
+  assert.equal(s.appends.length, 4)
+  assert.deepEqual(s.appends.map((a) => a.opts.surfaceOp.startSeq), [3, 4, 6, 9])
+  const b = s.appends[1].data
+  assert.deepEqual({ ...b, message: { ...b.message, content: null } }, { ...s.eventAt(4)!.data as any, message: { ...(s.eventAt(4)!.data as any).message, content: null } })
+  assert.equal(b.message.toolCallId, 'b')
+  assert.equal(b.message.isError, true)
+  assert.equal(b.message.content[0].text, RESULT_PLACEHOLDER)
+  assert.doesNotMatch(s.appends[3].data.content[0].text, /\(/)
+  assert.ok(lines.some((l) => l.includes('skipped unbalanced run seqs=12..12')))
+  assert.ok(lines.some((l) => l.includes('stripped results=3 legacy receipts=1')))
+  // Calls and answers keep their seqs; surface length is unchanged.
+  assert.deepEqual(s.surface.nodes.slice(0, 7).map((n) => s.eventAt(n)!.type),
+    ['user/message', 'assistant/message', 'tool/result', 'tool/result', 'assistant/message', 'tool/result', 'assistant/message'])
+  assert.equal(s.surface.nodes[1], 2)
   quiet(() => collapseToolTraces(s))
-  assert.equal(s.appends.length, 3)
+  assert.equal(s.appends.length, 4)
 })

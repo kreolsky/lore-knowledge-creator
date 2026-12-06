@@ -4,7 +4,7 @@
 #
 # ARCH: UNCONDITIONALLY Redis — one impl, no selector between backends, no
 # in-memory fallback. Why: there is no deployment without Redis (REDIS_URL is
-# _require_env in config.py; backplane pins "Redis down = service down"), so a
+# _require_env in config/; backplane pins "Redis down = service down"), so a
 # second impl would encode a state the deployment cannot be in. The in-process
 # predecessor doubled every tier's effective limit under a second replica and
 # silently reset on backend restart — both fixed by sharing one budget in

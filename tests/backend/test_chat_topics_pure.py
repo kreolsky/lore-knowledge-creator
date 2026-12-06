@@ -15,16 +15,15 @@ def _parsed(text: str, window: list[dict]) -> list[dict]:
 
 # TEST-WHY: pure-logic-edge — a second window's equal title must join the frozen topic while the first window's unfrozen exchanges are relabelled, never kept twice.
 def test_second_window_stitches_by_title_and_drops_stale_unfrozen_labels():
-    chat = [_ex("m0", "томаты, вернёмся к ним потом")] + [_ex(m) for m in ("m1", "m2", "m3")]
+    chat = [_ex("m0", "томаты")] + [_ex(m) for m in ("m1", "m2", "m3")]
     first = _parsed(
-        '<think>x</think>[{"title": "Томаты", "synopsis": "s", "turns": [0, 7], "outcome": "open", '
-        '"outcome_quote": "вернёмся к ним потом"}, '
+        '<think>x</think>[{"title": "Томаты", "synopsis": "s", "turns": [0, 7]}, '
         '{"title": "Цепь", "synopsis": "c", "turns": [2], "kind": "nonsense"}]',
         chat[:3],
     )
     # turn 7 is outside the window; m1 is uncovered and inherits m0's topic
-    assert [(t["title"], t["message_ids"], t["kind"], t["outcome"]) for t in first] == [
-        ("Томаты", ["m0", "m1"], "other", "open"), ("Цепь", ["m2"], "other", "none")]
+    assert [(t["title"], t["message_ids"], t["kind"]) for t in first] == [
+        ("Томаты", ["m0", "m1"], "other"), ("Цепь", ["m2"], "other")]
     empty = {"frozen_ids": [], "labelled_ids": [], "topics": []}
     toc = merge_window(empty, chat, ["m0", "m1"], first[:1], freeze=True)
     toc = merge_window(toc, chat, ["m2"], first[1:], freeze=False)
@@ -34,12 +33,12 @@ def test_second_window_stitches_by_title_and_drops_stale_unfrozen_labels():
                      '{"title": "Аквариум", "synopsis": "a", "turns": [0]}]', chat[2:])
     toc = merge_window(toc, chat, ["m2", "m3"], second, freeze=False)
     # the continued topic: both synopses (the later one alone only over SYNOPSIS_JOIN_MAX), the
-    # later kind replaces only `other` / `smalltalk`, the later `none` never an outcome
+    # later kind replaces only `other` / `smalltalk`
     assert [(t["title"], t["synopsis"], t["message_ids"], t["frozen"]) for t in toc["topics"]] == [
         ("Томаты", "s new", ["m0", "m1", "m3"], False),
         ("Аквариум", "a", ["m2"], False),
     ]
-    assert (toc["topics"][0]["kind"], toc["topics"][0]["outcome"]) == ("bug", "open")
+    assert toc["topics"][0]["kind"] == "bug"
     assert _parsed("no array here", chat[:1]) == []
 
 

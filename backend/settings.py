@@ -3,8 +3,8 @@
 # ARCH: three layers, one reader — a value is default → env → DB override, and
 the read path for a live key is `await settings.get(key)`: the instance_settings
 row if present, else config.<KEY>, walking the key's registry `fallback` links
-(the config.py import-time folds) so a DB override on a BASE key reaches every
-dependent reader. config.py is UNTOUCHED — it stays the default⊕env layer, and
+(the the config package's import-time folds) so a DB override on a BASE key reaches every
+dependent reader. The the config package is UNTOUCHED — it stays the default⊕env layer, and
 tests that monkeypatch config attrs keep working because the fallback resolves
 through config at CALL time, not import time.
 
@@ -85,7 +85,7 @@ def _chain(key: str) -> tuple[str, ...]:
 
 
 def _resolve(chain: tuple[str, ...]):
-    """Walk a fallback chain left-to-right, override-aware, in config.py's own
+    """Walk a fallback chain left-to-right, override-aware, in the the config package's own
     fold order: the first key with a DB override row wins; else the first key
     whose OWN env var is set resolves through config; else the LAST key
     resolves row → config."""
@@ -104,7 +104,7 @@ def _resolve(chain: tuple[str, ...]):
 async def get(key: str):
     """Resolve `key`: DB override if present, else the config value (env⊕default).
 
-    WHY the fallback walk and not a plain config read: config.py folds derived
+    WHY the fallback walk and not a plain config read: the the config package folds derived
     defaults at import (e.g. STT_API_URL ← AI_API_URL), so a DB override on a BASE key
     can never surface through the dependent's config value — the dependent's
     import-time folding already baked the base's ENV value in. The chain is

@@ -358,7 +358,7 @@ def test_convention_pure_edges():
     # A touched key whose value spans lines would leave its continuation
     # behind after the one-line replace — the re-parse check refuses it.
     from doc_properties import parse_header
-    from task_convention import _splice_or_refuse
+    from task_convention.header import _splice_or_refuse
     claim = {"status": "doing", "assignee": '"a"', "claimed_until": '"x"'}
     for block in (
         "type: task\nstatus: todo\nassignee:\n  - someone\n",

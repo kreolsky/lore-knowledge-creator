@@ -454,7 +454,12 @@ export async function restoreActivation(
       return activated
     }
   } catch (err) {
-    // no session yet / unreadable log — core only
+    // WHY: a first turn has no log yet — the expected state, not a failure; only an
+    // unreadable log is reported as one. Both degrade to core only.
+    if (err instanceof Error && /not found/.test(err.message)) {
+      console.error('[lore-skills] restore: no session log yet (core only)')
+      return new Set<string>()
+    }
     console.error(`[lore-skills] restore failed (core only): ${String(err)}`)
   }
   return new Set<string>()

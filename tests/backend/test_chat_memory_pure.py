@@ -1,14 +1,10 @@
-"""conversation memory — the block's budget rule, its «Left open» and «In effect now» sections, pure (no DB)."""
+"""conversation memory — the block's budget rule, its «In effect now» section, pure (no DB)."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from chat_memory import (
     HEADER,
-    THREADS_HEADER,
-    THREADS_WINDOW_DAYS,
     _regime_lines,
-    _threads_text,
-    open_threads,
     render_block,
 )
 from routes.chat.completions_harness import _memory_needs_build
@@ -39,65 +35,6 @@ def test_whole_chats_until_the_one_crossing_the_budget():
     assert head + sum(cost[:-1]) < 2500 <= head + sum(cost)  # stops right after the crossing chat
     assert render_block([_chat(0, 40)] + chats[1:], 10)[0].count("(chat ") == 1
     assert render_block([], 8000) == ("", [])
-
-
-NEWEST = datetime(2026, 11, 21, tzinfo=timezone.utc)
-
-
-def _thread_chat(n: int, days_ago: int, *topics: tuple) -> dict:
-    """A chat whose last message is `days_ago` before NEWEST; each topic is (title, kind, outcome[, quote])."""
-    last_at = NEWEST - timedelta(days=days_ago)
-    return {"sid": f"c{n}", "title": f"Chat {n}", "last_at": last_at,
-            "topics": [{"title": t[0], "kind": t[1], "outcome": t[2], "synopsis": "s" * 120,
-                        "message_ids": [f"m{n}{i}"], **({"outcome_quote": t[3]} if len(t) > 3 else {})}
-                       for i, t in enumerate(topics)]}
-
-
-# TEST-WHY: pure-logic-edge — «Left open» keeps only open/postponed topics backed by the user's words (outcome_quote), drops an unquoted `open`, smalltalk, done and rejected ones and chats past the window counted from NOW, orders by chat date then later topic first, respects the limit and 0, and `limit=None` lifts limit and window; render_block charges the section to the budget, so threads cost chats.
-def test_threads_section_keeps_open_within_the_window_and_the_limit():
-    q = "вернёмся к этому"
-    newest = _thread_chat(0, 0, ("Свежее решено", "decision", "done"), ("Просто кончилось", "bug", "open"))
-    chats = [
-        newest,
-        _thread_chat(1, 2, ("Ранняя отложена", "plan", "postponed", q),
-                     ("Поздняя открыта · с точкой", "bug", "open", q), ("Привет", "smalltalk", "open", q)),
-        _thread_chat(2, 4, ("Тоже открыта", "feature", "open", q), ("Отклонено", "idea", "rejected", q)),
-        _thread_chat(3, THREADS_WINDOW_DAYS, ("На границе окна", "plan", "open", q)),
-        _thread_chat(4, THREADS_WINDOW_DAYS + 1, ("За окном", "bug", "open", q)),
-    ]
-
-    def text_of(cs, limit):
-        return _threads_text(open_threads(cs, limit, now=NEWEST))
-
-    text = text_of(list(reversed(chats)), 5)  # the caller's order is not trusted
-    assert text.startswith(THREADS_HEADER + "\n")
-    head = len(THREADS_HEADER.split("\n"))  # the title line and its paragraph
-    lines = text.split("\n")[head:]
-    assert lines == [  # the chat's date, then its LATER topic first
-        "- 2026-11-19 · [open] Поздняя открыта - с точкой (chat c1, from message m11)",
-        "- 2026-11-19 · [postponed] Ранняя отложена (chat c1, from message m10)",
-        "- 2026-11-17 · [open] Тоже открыта (chat c2, from message m20)",
-        "- 2026-10-22 · [open] На границе окна (chat c3, from message m30)",
-    ]
-    assert text_of(chats, 2).split("\n")[head:] == lines[:2]
-    assert text_of(chats, 0) == ""
-    assert text_of([], 5) == ""
-    assert [t["title"] for _, t in open_threads(chats, None)][-1] == "За окном", "all = no window"
-    assert text_of(chats, 5) != _threads_text(open_threads(chats, 5, now=NEWEST + timedelta(days=3))), \
-        "the window moves with today, not with the newest chat"
-    settled = [newest, _thread_chat(1, 1, ("Всё сделано", "plan", "done"), ("Привет", "smalltalk", "open", q))]
-    assert text_of(settled, 5) == "", "nothing left open — no section at all"
-
-    for chat in chats:
-        chat["date"] = chat["last_at"].date().isoformat()
-    plain = render_block(chats, 10 ** 6)[0].split("\n\n")
-    budget = sum(count_tokens_approx("\n\n" + e) for e in plain[:3])  # the first two chats fit
-    assert [c["sid"] for c in render_block(chats, budget)[1]] == ["c0", "c1"]
-    block, shown = render_block(chats, budget, threads=text)
-    entries = block.split("\n\n")
-    assert entries[0] == HEADER and entries[1] == text and entries[2].startswith("2026-11-21 · Chat 0")
-    assert [c["sid"] for c in shown] == ["c0"], "the section is charged before the first chat — it costs chats"
-    assert render_block([], budget, threads=text) == ("", []), "no chats, no block — threads come from chats"
 
 
 def _regime(n: int, expires=None, error: bool = False) -> dict:

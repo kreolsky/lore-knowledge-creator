@@ -196,7 +196,7 @@ def skill_frontmatter(content: str) -> dict:
 
 # ─── Config fallback-chain pins (instance-settings step 2) ───────────────────
 # Readers resolve the API lines through settings.get, which walks the registry
-# fallback links of the keys config.py folds at import (STT ← AI; EMBEDDING ←
+# fallback links of the keys the config package folds at import (STT ← AI; EMBEDDING ←
 # AI). A patch on the dependent's config attr alone never wins while the
 # base's env var is set — the walk returns the first key whose OWN env is
 # set. Pinning every link on config (the settings fallback bucket) is

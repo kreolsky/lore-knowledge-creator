@@ -15,7 +15,7 @@ reload path.
 # ARCH: the preamble facts (the row ids, the user's text and attachments,
 # context warnings) ride the send's prep to the driver and come back
 # in `lore/claim` when dsh starts the turn; the channel mints the row pair and
-# emits the preamble there (driver.channel `_on_claim`). A refused send emits
+# emits the preamble there (driver.subscription `_on_claim`). A refused send emits
 # NO frames — another queued turn may be running, and a terminal frame would
 # close ITS browser registration; the HTTP error status is the whole signal.
 
@@ -239,13 +239,15 @@ def _turn_warning(turn: "_AgentTurn", code: str, detail: str | None) -> None:
 
 #: The persona keys whose complaint is relayed as a turn warning, and its code.
 #: `chat_memory_budget` (invalid or above the ceiling — the turn runs on the layer
-#: below or the ceiling) and `regimes_under` every turn, the other two only once
+#: below or the ceiling), `regimes_under` and the skill lists every turn, the order only once
 #: memory is on (_attach_chat_memory).
 _SETTING_WARNINGS = {
     "chat_memory_budget": "persona_memory_budget",
     "chat_memory_order": "persona_memory_order",
-    "chat_threads": "persona_chat_threads",
     "regimes_under": "persona_regimes_under",
+    "skills": "persona_skills",
+    "allow": "persona_skill_allow",
+    "deny": "persona_skill_deny",
 }
 
 
@@ -301,7 +303,7 @@ async def _attach_chat_memory(turn: "_AgentTurn", plan) -> None:
     sid = turn.session_id
     # Every turn, memory on or off: a persona asking for auto-recall or regimes it cannot get says so.
     _turn_warning(turn, "persona_recall_budget", plan.persona.recall_error)
-    _relay_complaint(turn, plan, "regimes_under", "chat_memory_budget")
+    _relay_complaint(turn, plan, "regimes_under", "chat_memory_budget", "skills", "allow", "deny")
     if plan.persona.memory_error is not None:
         _memory_off(plan, sid, stored, off, persona_id, plan.persona.memory_error)
         return
@@ -327,7 +329,7 @@ async def _attach_chat_memory(turn: "_AgentTurn", plan) -> None:
         return
     if CHAT_RECALL_SKILL not in plan.preload_skills:
         plan.preload_skills.append(CHAT_RECALL_SKILL)
-    _relay_complaint(turn, plan, "chat_memory_order", "chat_threads")
+    _relay_complaint(turn, plan, "chat_memory_order")
     if _memory_needs_build(stored) or _persona_switched(stored, persona_id):
         await _build_chat_memory(turn, plan, db, persona_id, off)
     else:
@@ -392,7 +394,7 @@ async def _attach_auto_recall(turn: "_AgentTurn", plan, db, persona_id: str) -> 
 
 async def _build_chat_memory(turn: "_AgentTurn", plan, db, persona_id: str, off: dict) -> None:
     """Build the persona's block into `plan` with its pending record (`off` + the
-    chats and left-open threads it showed)."""
+    chats it showed)."""
     persona = plan.persona
     regimes, regimes_count = await _regimes_section(turn, plan)
     try:
@@ -400,16 +402,16 @@ async def _build_chat_memory(turn: "_AgentTurn", plan, db, persona_id: str, off:
             db, session_id=turn.session_id, session=turn.session,
             user_id=turn.user.get("user_id", ""), project_id=turn.project_id or "",
             persona_id=persona_id, budget=persona.chat_memory_budget,
-            order=persona.chat_memory_order, threads=persona.chat_threads,
+            order=persona.chat_memory_order,
             regimes=regimes, regimes_count=regimes_count,
         )
     except Exception:
         logger.exception("chat memory block failed session=%s", turn.session_id)
         return
-    plan.memory_record = off | {"chats": record["chats"], "threads": record["threads"],
+    plan.memory_record = off | {"chats": record["chats"],
                                 "regimes": regimes_count}
-    logger.info("chat memory built session=%s persona=%r chats=%d threads=%d regimes=%d block_chars=%d",
-                turn.session_id, persona_id, len(record["chats"]), len(record["threads"]),
+    logger.info("chat memory built session=%s persona=%r chats=%d regimes=%d block_chars=%d",
+                turn.session_id, persona_id, len(record["chats"]),
                 regimes_count, len(plan.memory_block or ""))
 
 

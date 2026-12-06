@@ -56,7 +56,7 @@ async def transcribe_audio(abs_path: Path) -> str:
     """
     send_mime = _EXT_TO_MIME.get(abs_path.suffix.lower(), "application/octet-stream")
 
-    # STT_API_URL/KEY are folded off AI_API_* in config.py — the registry
+    # STT_API_URL/KEY are folded off AI_API_* in config/ai.py — the registry
     # fallback spells that fold so a row on the base reaches this worker reader.
     stt_url = await settings.get("STT_API_URL")
     stt_key = await settings.get("STT_API_KEY")

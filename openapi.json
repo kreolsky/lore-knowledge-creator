@@ -3251,47 +3251,6 @@
         "title": "ToolClaimTask",
         "type": "object"
       },
-      "ToolCloseTopic": {
-        "description": "`close_topic` body — one open topic of the caller's visible chats: the chat,\nthe topic's first message, and its title where several topics start there.\nThe labeller's own outcomes say how it was settled (`done`) or that it is no\nlonger relevant (`rejected`).",
-        "properties": {
-          "chat_id": {
-            "minLength": 1,
-            "title": "Chat Id",
-            "type": "string"
-          },
-          "message_id": {
-            "minLength": 1,
-            "title": "Message Id",
-            "type": "string"
-          },
-          "outcome": {
-            "enum": [
-              "done",
-              "rejected"
-            ],
-            "title": "Outcome",
-            "type": "string"
-          },
-          "title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          }
-        },
-        "required": [
-          "chat_id",
-          "message_id",
-          "outcome"
-        ],
-        "title": "ToolCloseTopic",
-        "type": "object"
-      },
       "ToolConsolidateMemory": {
         "description": "`consolidate_memory` body — start (or continue) a run over a target document's\nreferences; the first portion is one reference.",
         "properties": {
@@ -4121,18 +4080,6 @@
         "title": "ToolListMyChats",
         "type": "object"
       },
-      "ToolListOpenTopics": {
-        "description": "`list_open_topics` body — `all` lifts the «Left open» limit and window.",
-        "properties": {
-          "all": {
-            "default": false,
-            "title": "All",
-            "type": "boolean"
-          }
-        },
-        "title": "ToolListOpenTopics",
-        "type": "object"
-      },
       "ToolListPipelines": {
         "description": "`list_pipelines` body — the read that precedes every pipeline action.",
         "properties": {
@@ -4156,6 +4103,24 @@
         "description": "`list_secrets` body — no arguments: the rows are the caller's own\n(the agent key resolves to its owning user), so nothing to address.",
         "properties": {},
         "title": "ToolListSecrets",
+        "type": "object"
+      },
+      "ToolListTasks": {
+        "description": "`list_tasks` body — every task list's open tasks, or only the list\ngoverning `under` (SYSTEM: task-convention).",
+        "properties": {
+          "under": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Under"
+          }
+        },
+        "title": "ToolListTasks",
         "type": "object"
       },
       "ToolMoveChat": {
@@ -4312,44 +4277,6 @@
           }
         },
         "title": "ToolNextTask",
-        "type": "object"
-      },
-      "ToolOpenTopic": {
-        "description": "`open_topic` body — a topic of THIS conversation the user left open (`open`)\nor put off (`postponed`): the user message that said so, a short title, and the\nuser's words copied from that message.",
-        "properties": {
-          "message_id": {
-            "minLength": 1,
-            "title": "Message Id",
-            "type": "string"
-          },
-          "outcome": {
-            "default": "open",
-            "enum": [
-              "open",
-              "postponed"
-            ],
-            "title": "Outcome",
-            "type": "string"
-          },
-          "quote": {
-            "maxLength": 120,
-            "minLength": 1,
-            "title": "Quote",
-            "type": "string"
-          },
-          "title": {
-            "maxLength": 120,
-            "minLength": 1,
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "message_id",
-          "title",
-          "quote"
-        ],
-        "title": "ToolOpenTopic",
         "type": "object"
       },
       "ToolPipelineRuns": {
@@ -10682,7 +10609,7 @@
     },
     "/api/chat/sessions/{session_id}/memory": {
       "get": {
-        "description": "The conversation memory and the auto-recall this chat received:\n`{\"memory\": {message_id, error, chats: [{sid, title, date}], threads: [{sid,\nmessage_id, title, date, outcome, closed_in_this_chat}], hidden},\n\"recall\": {message_id, chats: [{sid, title, date}], hidden}}` — a record is\nnull when none was written.\n\nA recorded chat that `visible_sessions` no longer returns (deleted,\nunindexed, under a hidden subtree) is left out and counted in `hidden`.\n`memory.threads` are the «Left open» topics the chat received, their title\nand outcome read from the chats' tables of contents NOW (see _threads).",
+        "description": "The conversation memory and the auto-recall this chat received:\n`{\"memory\": {message_id, error, chats: [{sid, title, date}], hidden},\n\"recall\": {message_id, chats: [{sid, title, date}], hidden}}` — a record is\nnull when none was written.\n\nA recorded chat that `visible_sessions` no longer returns (deleted,\nunindexed, under a hidden subtree) is left out and counted in `hidden`.",
         "operationId": "chat_memory_api_chat_sessions__session_id__memory_get",
         "parameters": [
           {
@@ -12821,7 +12748,7 @@
     },
     "/api/mcp/staged/{token}": {
       "get": {
-        "description": "Serve a STAGED export zip by signed token (UNAUTHENTICATED).\n\nThe subtree-Markdown export channel (domain: backend/subtree_md.py) — the\ndownload half of the staged-artifact transport in mcp_gateway/staging.py\n(see SYSTEM: mcp-upload-url for the upload half). A staged zip has no\ndocuments row, which is why this does NOT go through\nresolve_reference_file: the token binds exactly one staging-root\nartifact id and expires, and staged_path re-validates the id and the\ncontainment under the staging root.\n\n# INVARIANT (security): same posture as serve_mcp_download — a valid\n# token is the ONLY way in, it cannot be widened (single artifact, short\n# exp), a bad/expired/tampered token is a uniform 403, and there is no\n# app-layer rate limit by design (edge job; blast radius is one immutable\n# swept-by-TTL zip).",
+        "description": "Serve a STAGED export zip by signed token (UNAUTHENTICATED).\n\nThe subtree-Markdown export channel (domain: backend/subtree_md/) — the\ndownload half of the staged-artifact transport in mcp_gateway/staging.py\n(see SYSTEM: mcp-upload-url for the upload half). A staged zip has no\ndocuments row, which is why this does NOT go through\nresolve_reference_file: the token binds exactly one staging-root\nartifact id and expires, and staged_path re-validates the id and the\ncontainment under the staging root.\n\n# INVARIANT (security): same posture as serve_mcp_download — a valid\n# token is the ONLY way in, it cannot be widened (single artifact, short\n# exp), a bad/expired/tampered token is a uniform 403, and there is no\n# app-layer rate limit by design (edge job; blast radius is one immutable\n# swept-by-TTL zip).",
         "operationId": "serve_mcp_staged_download_api_mcp_staged__token__get",
         "parameters": [
           {
@@ -17654,137 +17581,6 @@
         ]
       }
     },
-    "/api/tool/close_topic": {
-      "post": {
-        "description": "Close one open topic of the caller's visible chats on the user's plain\nwords — no approval step. Refused while the admin disabled the `chat-recall`\nskill; refused, each with its reason, for a chat `visible_sessions` does not\nreturn and for an address that does not name exactly one topic; a topic\nalready closed or no longer open is a no-op. Returns `{closed: true, title}`.",
-        "operationId": "tool_close_topic_api_tool_close_topic_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": true,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Call-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Call-Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Session-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Session-Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Message-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Message-Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Verdict",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Verdict"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Driver-Secret",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Driver-Secret"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ToolCloseTopic"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Tool Close Topic",
-        "tags": [
-          "tool-api"
-        ]
-      }
-    },
     "/api/tool/consolidate_memory": {
       "post": {
         "description": "Start (or continue) a consolidation run: mint the run, serve its FIRST portion.\n\nAccess note: the target is gated by the CALLING key's project, so a target in\nanother project 404s uniformly (no existence oracle). The run key this mints is\nnarrower than the caller's, never wider — it is sandboxed to `Memory` while the\ncaller's chat key is whole-project.",
@@ -20264,136 +20060,6 @@
         ]
       }
     },
-    "/api/tool/list_open_topics": {
-      "post": {
-        "description": "The caller's open topics. Default: the «Left open» list THIS conversation\nreceived (its memory record — what the chat's memory row shows), as each topic\nstands now, closed ones left out. `all: true`: every open topic of the\npersona's visible chats, no limit and no window. Rows `{chat_id, message_id,\ntitle, date, outcome, quote}`; reads only over `visible_sessions`' output.",
-        "operationId": "tool_list_open_topics_api_tool_list_open_topics_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": true,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Call-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Call-Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Session-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Session-Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Message-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Message-Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Verdict",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Verdict"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Driver-Secret",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Driver-Secret"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ToolListOpenTopics"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Tool List Open Topics",
-        "tags": [
-          "tool-api"
-        ]
-      }
-    },
     "/api/tool/list_pipelines": {
       "post": {
         "description": "Every live extractor/digest binding of the key's project (never\n`conversational` rows), narrowed to the key's scope; each row carries its\ndocuments by id AND title, its schedule and its last recorded run.",
@@ -20650,6 +20316,136 @@
           }
         },
         "summary": "Tool List Secrets",
+        "tags": [
+          "tool-api"
+        ]
+      }
+    },
+    "/api/tool/list_tasks": {
+      "post": {
+        "description": "Every visible task list with its name (`project`, `aliases`), status\ncounts and open tasks — or only the list governing `under` — plus the\ncalling chat's id (`current_chat`, null off a chat) for a new task's\n`source_chat`.",
+        "operationId": "tool_list_tasks_api_tool_list_tasks_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Call-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Call-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Session-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Message-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Message-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Verdict",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Verdict"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Driver-Secret",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Driver-Secret"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolListTasks"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Tool List Tasks",
         "tags": [
           "tool-api"
         ]
@@ -21173,137 +20969,6 @@
           }
         },
         "summary": "Tool Next Task",
-        "tags": [
-          "tool-api"
-        ]
-      }
-    },
-    "/api/tool/open_topic": {
-      "post": {
-        "description": "Mark a topic of THIS conversation open on the user's own words: `message_id`\nmust be a live user message of the calling conversation and `quote` must stand\nin it (the labeller's quote rule). Stored on the calling session's\n`opened_topics`; «Left open» lists it from the next conversation on. Returns\n`{opened: true, title, chat_id, message_id}`; the same open entry twice is a no-op.",
-        "operationId": "tool_open_topic_api_tool_open_topic_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": true,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Call-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Call-Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Session-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Session-Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Message-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Message-Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Agent-Verdict",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Verdict"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Driver-Secret",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Driver-Secret"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ToolOpenTopic"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Tool Open Topic",
         "tags": [
           "tool-api"
         ]

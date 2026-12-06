@@ -566,7 +566,7 @@ app.add_middleware(WSOriginGuardMiddleware)
 
 _JSON_MAX_BYTES = 1 * 1024 * 1024  # 1MB limit for non-upload JSON endpoints
 # ARCH: request-body cap for chat completions (which carry base64 images). Derived
-# from the shared CHAT_MAX_IMAGE_SIZE_MB total-attachment budget (config.py). The
+# from the shared CHAT_MAX_IMAGE_SIZE_MB total-attachment budget (config/chat.py). The
 # budget counts PRESSED bytes: every chat image is pressed by the attach route
 # (/api/chat/images/normalize) before it becomes a data URL, and the client sums
 # the pressed sizes at send time. The *1.5 factor covers base64 inflation (~33%)

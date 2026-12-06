@@ -10,13 +10,11 @@
  * memory is off; an empty one a chip with a count of 0 whose body says memory
  * is on with nothing to bring yet. A recall record is written only with hits,
  * so the recall chip has the "on" branch alone — the two rows share it.
- * The «Left open» chip lists the open topics the memory block carried, each
- * with its outcome read now; one closed by this conversation is struck through.
  * Chat-store: setActiveSession only.
  */
 
 import { useEffect, useState } from 'react';
-import { Brain, History, ListTodo, MessageSquare } from 'lucide-react';
+import { Brain, History, MessageSquare } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { useChatStore } from '../../store/chat-store';
 import { useTranslation } from '../../i18n';
@@ -27,7 +25,6 @@ import { useLastMessagePreview } from '../../hooks/useLastMessagePreview';
 import { useRightPanelHoverPreview } from '../../hooks/useRightPanelHoverPreview';
 
 type RecordKind = 'memory' | 'recall';
-type Kind = RecordKind | 'threads';
 
 interface ResolvedChats {
   chats: { sid: string; title: string; date: string }[];
@@ -45,26 +42,12 @@ const ROW_KEY = {
     one: 'chatRecallRow_one', few: 'chatRecallRow_few', many: 'chatRecallRow_many',
     two: 'chatRecallRow_other', zero: 'chatRecallRow_other', other: 'chatRecallRow_other',
   },
-  threads: {
-    one: 'chatThreadsRow_one', few: 'chatThreadsRow_few', many: 'chatThreadsRow_many',
-    two: 'chatThreadsRow_other', zero: 'chatThreadsRow_other', other: 'chatThreadsRow_other',
-  },
 } as const;
 
 const ROW_ICON = { memory: Brain, recall: History };
 
-const OUTCOME_KEY = {
-  open: 'chatThreadsOpen', postponed: 'chatThreadsPostponed',
-  done: 'chatThreadsDone', rejected: 'chatThreadsRejected',
-} as const;
-
-interface ResolvedThread {
-  sid: string; message_id: string; title: string; date: string | null;
-  outcome: string | null; closed_in_this_chat: boolean;
-}
-
 interface SessionMemory {
-  memory: (ResolvedChats & { threads: ResolvedThread[] }) | null;
+  memory: ResolvedChats | null;
   recall: ResolvedChats | null;
 }
 
@@ -87,8 +70,8 @@ function useSessionMemory(sessionId: string): MemoryState {
 }
 
 /** A chat's title that opens it. WHY only the title: the row's empty rest is not a target. */
-function ChatLink({ sid, title, className = '', onMouseEnter, onMouseLeave }: {
-  sid: string; title: string; className?: string;
+function ChatLink({ sid, title, onMouseEnter, onMouseLeave }: {
+  sid: string; title: string;
   onMouseEnter?: (ev: React.MouseEvent<HTMLElement>) => void; onMouseLeave?: () => void;
 }) {
   const open = () => useChatStore.getState().setActiveSession(sid);
@@ -96,7 +79,7 @@ function ChatLink({ sid, title, className = '', onMouseEnter, onMouseLeave }: {
     <span
       role="link"
       tabIndex={0}
-      className={`truncate cursor-pointer hover:underline${className}`}
+      className="truncate cursor-pointer hover:underline"
       onClick={open}
       onKeyDown={e => { if (e.key === 'Enter') open(); }}
       onMouseEnter={onMouseEnter}
@@ -107,7 +90,7 @@ function ChatLink({ sid, title, className = '', onMouseEnter, onMouseLeave }: {
   );
 }
 
-function useRowTitle(kind: Kind): (count: number) => string {
+function useRowTitle(kind: RecordKind): (count: number) => string {
   const { t, language } = useTranslation();
   return count => t(ROW_KEY[kind][new Intl.PluralRules(language).select(count)], { count });
 }
@@ -145,51 +128,6 @@ function RecordChats({ sessionId, kind }: { sessionId: string; kind: RecordKind 
         <div className="py-1 text-text-muted">{t('chatMemoryHidden', { count: chats.hidden })}</div>
       )}
       <HoverPreviewPopup hover={hover} title={hovered?.title} content={hoverContent} />
-    </div>
-  );
-}
-
-/** The «Left open» body: fetched on every expand, as RecordChats. A topic the
- * labeller dropped since (outcome null) shows its recorded title, unmarked. */
-function ThreadList({ sessionId, recorded }: { sessionId: string; recorded: number }) {
-  const { t } = useTranslation();
-  const state = useSessionMemory(sessionId);
-
-  if (state.status === 'loading') return <div className="py-1 text-text-muted">{t('loading')}</div>;
-  const threads = state.status === 'ready' ? state.res.memory?.threads : undefined;
-  if (!threads) return <div className="py-1 text-text-muted" role="alert">{t('chatMemoryLoadFailed')}</div>;
-  return (
-    <div className="flex flex-col">
-      {threads.map(th => (
-        <div key={`${th.sid}:${th.message_id}:${th.title}`} className="flex items-center gap-1 min-w-0 py-1 text-text">
-          {th.date && <span className="shrink-0 text-text-muted">{th.date.slice(0, 10)} ·</span>}
-          {/* WHY the key check: the labeller's enum also has `none`, which has no label. */}
-          {th.outcome && th.outcome in OUTCOME_KEY && (
-            <span className="shrink-0 text-text-muted">[{t(OUTCOME_KEY[th.outcome as keyof typeof OUTCOME_KEY])}]</span>
-          )}
-          <ChatLink
-            sid={th.sid}
-            title={th.title || t('untitledLink')}
-            className={th.closed_in_this_chat ? ' line-through text-text-muted' : ''}
-          />
-        </div>
-      ))}
-      {/* WHY counted here: the server drops the topics of chats no longer visible. */}
-      {recorded > threads.length && (
-        <div className="py-1 text-text-muted">{t('chatMemoryHidden', { count: recorded - threads.length })}</div>
-      )}
-    </div>
-  );
-}
-
-/** The «Left open» chip; shown only when the memory record carried threads. */
-export function ChatThreadsRow({ sessionId, count }: { sessionId: string; count: number }) {
-  const rowTitle = useRowTitle('threads');
-  return (
-    <div data-chat-threads="on">
-      <ToolPlate icon={<ListTodo size={13} className="text-green" />} title={<span>{rowTitle(count)}</span>} bare>
-        <ThreadList sessionId={sessionId} recorded={count} />
-      </ToolPlate>
     </div>
   );
 }

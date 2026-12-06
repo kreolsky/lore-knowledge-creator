@@ -1,15 +1,12 @@
 ---
 name: chat-recall
-description: Use when the user refers to what was said in another of their chats in this project, or asks to list, read or analyse one of their chats, or says a topic is settled or should stay open. «мы обсуждали», «я говорил в другом чате», «что мы тогда решили», «разбери чат», «список чатов», «вопрос закрыт», «это открытый вопрос», «что у нас висит»; we discussed, in the other chat, export this chat, that question is settled. Saving facts from this conversation is the memory skill.
+description: Use when the user refers to what was said in another of their chats in this project, or asks to list, read or analyse one of their chats. «мы обсуждали», «я говорил в другом чате», «что мы тогда решили», «разбери чат», «список чатов»; we discussed, in the other chat, export this chat. Saving facts from this conversation is the memory skill.
 tools:
   - search_my_chats
   - list_my_chats
   - read_my_chat
   - view_chat_image
   - export_chat
-  - close_topic
-  - open_topic
-  - list_open_topics
 ---
 
 # Chat recall
@@ -55,15 +52,6 @@ Omit `chat_id` to export this conversation.
 
 A hidden (`unindexed`) chat is invisible to these tools — if the user asks for one,
 ask them to turn hiding off first.
-
-## Open topics
-
-«Left open» lists topics the user left hanging in their own words. `list_open_topics`
-returns the same list; pass `all: true` only when the user asks for everything open.
-The user says a topic is settled → `close_topic` with its `chat_id` and `message_id`
-(any of their visible chats, not only those in your block); the user says to keep
-something open → `open_topic` with the `message_id` of their message in THIS
-conversation and their words as `quote`. Never open or close on your own guess.
 
 ## What a hit is
 

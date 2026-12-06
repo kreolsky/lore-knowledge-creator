@@ -28,11 +28,15 @@ import {
 process.env.LORE_DRIVER_SECRET ||= 't3st-s3cr3t'
 const {
   AGENT_KEY_REF, anthropicRoute, contextUsageFrame, ensureAgentKey,
-  ensureModelEntry, ensureTitleConfig, ensureTitleEntry, ensureWebSearch,
+  ensureModelEntry, ensureTitleEntry, ensureWebSearch,
   forkModel, loreRoute, PROVIDER, ROUTE_BY_API, childEntries, sessionEntries,
   sessionFork, turnConfigProblem,
 } = await import('../src/index.ts')
 const { sessionAgents } = await import('../src/session-agents.ts')
+const {
+  TITLE_MAX_INPUT_BYTES, TITLE_PROVIDER_ID, firstAnswerAfter, fitInput,
+  registerSessionTitle, retitleAfterFirstExchange, setTitleRoute,
+} = await import('../src/session-title.ts')
 
 /** Mark a dsh session as RUNNING a turn — the liveness the log read branches
  * on (sessionAgentLive) — for the duration of `body`. */
@@ -186,21 +190,29 @@ test('cordis.patch.yml routes line B through the llm-pi-ai lore route', () => {
     'the old native adapter is disabled loudly (its default endpoint is the PUBLIC DeepSeek API, and DEEPSEEK_API_KEY is in the env — a soft miss would bill another tenant)')
   assert.match(yml, /- id: agent-default-model\n  config:\n    provider: lore\n    model: ''/,
     'the entry stays (dsh injects agentDefaultModel — deleting it breaks activation) with NO env link: no model rides the composition, every turn names its own. The empty string, not undefined — undefined fails the entry\'s own "$.model missing required value" validation (proven on the gray boot)')
-  // The MOVED composition: `web` and `session-title-llm` carry no config in
-  // the home patch (the config-editor refuses an entry a home patch
-  // overrides); their whole config lives in the profile patch — the editor's
-  // write target — as STATIC rows the per-turn apply edits.
+  // The title provider is the plugin's OWN (session-title.ts, registered
+  // once through ctx.sessionTitle): dsh's first-prompt titler row stays
+  // DISABLED (the service accepts exactly ONE provider — a mounted dsh row
+  // registers first and the plugin's registration throws, so the driver
+  // never listens) and carries no config; the profile patch — the config
+  // editor's write target — carries no block for it, because nothing edits
+  // that entry per turn any more (the title route is the provider's own
+  // per-turn state, setTitleRoute). The provider's fixed LLM policy is
+  // pinned by behaviour in the title section below.
   const homeDir = process.env.DSH_HOME || '/app/home'
   const profilePatch = readFileSync(join(homeDir, 'profiles/lore/cordis.patch.yml'), 'utf8')
   const homeTitleBlock = yml.split('- id: session-title-llm')[1]!.split('\n- id:')[0]!
-  assert.ok(!/config:/.test(homeTitleBlock),
-    'the home row carries no titler config — the editor must reach the entry')
-  const profileTitleBlock = profilePatch.split('- id: session-title-llm')[1]!.split('- id:')[0]!
-  for (const field of ['targetWords: 5', 'targetCjkCharacters: 10', 'maxInputBytes: 4096', 'maxOutputTokens: 2048', 'timeoutMs: 60000']) {
-    assert.ok(profileTitleBlock.includes(field), `the profile row restates ${field}`)
-  }
-  assert.ok(!/provider:/.test(profileTitleBlock) && !/model:/.test(profileTitleBlock),
-    'NO committed provider/model pair — the pair is per-turn state (ensureTitleConfig), dsh refuses a half or empty one at activation')
+  assert.match(homeTitleBlock, /^\n  disabled: true\n/,
+    'the dsh titler row is disabled')
+  assert.ok(!/config:/.test(homeTitleBlock), 'and carries no config')
+  assert.ok(!profilePatch.includes('- id: session-title-llm'),
+    'the profile patch carries no titler block')
+  assert.match(yml, /- id: session-title\n  config:\n    fallbackMaxWords: 5\n    fallbackMaxBytes: 4096\n    maxTitleBytes: 4096/,
+    'the session-title SERVICE stays mounted as the log-backed title store, with the wide budgets')
+  // `web` carries no config in the home patch (the config-editor refuses an
+  // entry a home patch overrides); its whole config lives in the profile
+  // patch — the editor's write target — as a STATIC row the per-turn apply
+  // edits.
   const homeWebBlock = yml.split('- id: web')[1]!.split('\n- id:')[0]!
   assert.ok(!/config:/.test(homeWebBlock), 'the home web row carries no config either')
   const profileWebBlock = profilePatch.split('- id: web')[1]!.split('- id:')[0]!
@@ -498,7 +510,7 @@ test('the turn key is stored under the internal ref only when it differs', async
   await assert.rejects(ensureAgentKey(undefined, 'sk'), /credentials service is not composed/)
 })
 
-// ─── the per-turn admin config: search pin + credential, title pair ──────────
+// ─── the per-turn admin config: search pin + credential ─────────────────────
 
 /** A duck-typed configEditor: rows by id, `edit` recorded and applied. */
 function fakeConfigEditor(rows: Record<string, Record<string, unknown>>) {
@@ -516,11 +528,6 @@ function fakeConfigEditor(rows: Record<string, Record<string, unknown>>) {
       rows[id] = next
     },
   }
-}
-
-const TITLE_FIXED = {
-  targetWords: 5, targetCjkCharacters: 10, maxInputBytes: 4096,
-  maxOutputTokens: 2048, timeoutMs: 60000,
 }
 
 test('a changed provider edits web exactly once, keeping every other field; the same value again edits nothing', async () => {
@@ -576,30 +583,230 @@ test('a missing seam fails loud — the pin and the key are not optional', async
     /credentials service is not composed/)
 })
 
-test('a title change edits session-title-llm with the pair; an empty title removes it; no change edits nothing', async () => {
-  const editor = fakeConfigEditor({ 'session-title-llm': { ...TITLE_FIXED } })
-  await ensureTitleConfig(editor, 'local/orange/titler')
-  await ensureTitleConfig(editor, 'local/orange/titler')
-  assert.deepEqual(editor.edits, [
-    { id: 'session-title-llm', next: { ...TITLE_FIXED, provider: 'lore', model: 'local/orange/titler' } },
-  ], 'one edit for a change, none for the same value')
-  // The provider param names the TITLE model's own route (an anthropic-api
-  // title model rides providers.anthropic).
-  await ensureTitleConfig(editor, 'deepseek-a/flash', 'anthropic')
-  assert.deepEqual(editor.edits.at(-1)!.next,
-    { ...TITLE_FIXED, provider: 'anthropic', model: 'deepseek-a/flash' })
-  await ensureTitleConfig(editor, 'deepseek-a/flash', 'anthropic')
-  assert.equal(editor.edits.length, 2, 'the same pair edits nothing')
-  await ensureTitleConfig(editor, '')
-  assert.deepEqual(editor.edits.at(-1)!.next, TITLE_FIXED,
-    'an empty title_model removes the pair — the titler rides the session\'s own route')
-  await ensureTitleConfig(editor, '')
-  assert.equal(editor.edits.length, 3, 'removing an absent pair edits nothing')
-  await assert.rejects(ensureTitleConfig(undefined, 'm'), /config editor is not composed/)
+// ─── the title provider: the first message alone, then the first exchange ──
+// The ONE ctx.sessionTitle registration (session-title.ts). The drives below
+// run the REAL dsh executor (executeSessionTitleLlm: route resolution, the
+// input bound, the logged request record, stream assembly) against a fake
+// ctx.llm — only the model is faked.
+
+/** The stream chunks of one text reply, in the shape every adapter yields. */
+function titleChunks(text: string): any[] {
+  return [
+    { type: 'block-start', index: 0, blockType: 'text' },
+    { type: 'text-delta', index: 0, text },
+    { type: 'block-end', index: 0, block: { type: 'text', text } },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ]
+}
+
+/** A fake ctx.llm recording every prepared route and replying `reply`. */
+function fakeTitleLlm(reply = 'VPS для бэкапов') {
+  const routes: any[] = []
+  return {
+    routes,
+    ctx: {
+      llm: {
+        prepareCall: async (route: any, _signal: unknown, controls: (c: any, m: any) => any) => {
+          routes.push(route)
+          return {
+            config: controls({}, { provider: route.provider, id: route.model, name: route.model }),
+            stream: async function* () { for (const chunk of titleChunks(reply)) yield chunk },
+          }
+        },
+      },
+    } as any,
+  }
+}
+
+/** The registered provider, captured through a fake sessionTitle registry
+ * over the given ctx (its llm is what the executor calls). */
+function titleProvider(ctx: any) {
+  let registered: any
+  registerSessionTitle({
+    llm: ctx.llm,
+    sessionTitle: { register: (p: any) => { registered = p; return async () => {} } },
+  } as any)
+  return registered
+}
+
+/** A request as the dsh service hands it to generate(): the live session,
+ * the eligible human messages, the session's logged route. */
+function titleRequest(session: any, messages: Array<{ seq: number, text: string }>) {
+  return { session, messages, route: { provider: 'lore', model: 'm1' }, signal: new AbortController().signal } as any
+}
+
+/** A session double: its id, header and log; every append recorded. */
+function titleSession(events: any[], header: Record<string, unknown> = {}) {
+  const appends: Array<{ type: string, data: any }> = []
+  return {
+    id: 's-title',
+    header: { isSeeded: false, ...header },
+    appends,
+    snapshotEvents: () => events,
+    append: (type: string, data: any) => { appends.push({ type, data }) },
+  }
+}
+
+/** The provider input's JSON payload after its instruction line. */
+function framedJson(input: string): any {
+  return JSON.parse(input.slice(input.indexOf('\n') + 1))
+}
+
+/** The model-visible input of the logged auxiliary request. */
+function loggedInput(session: any): string {
+  const record = session.appends.find((a: { type: string }) => a.type === 'session/title-llm-request')!
+  return record.data.messages[0].content[0].text as string
+}
+
+function userMsgAt(seq: number, text: string, kind = 'user'): any {
+  return ev(seq, 'user/message',
+    { role: 'user', content: [{ type: 'text', text }], source: { kind } }, 'append')
+}
+
+function answerMsg(seq: number, text: string, extra: Record<string, unknown> = {}): any {
+  return ev(seq, 'assistant/message', {
+    turn: 1, step: 1, stream: [],
+    message: { role: 'assistant', model: 'm1', source: { kind: 'model', provider: 'lore', model: 'm1' }, content: [{ type: 'text', text }] },
+    ...extra,
+  }, 'append')
+}
+
+// TEST-WHY: cross-process-contract — the provider reads the agent's answer off dsh's session log (the `assistant/message` shape) and frames message + answer for the model; the dsh service itself only ever hands a provider the human texts.
+test('the provider takes dsh\'s first-prompt cadence and titles the first exchange from the log', async () => {
+  const llm = fakeTitleLlm()
+  const provider = titleProvider(llm.ctx)
+  assert.equal(provider.id, TITLE_PROVIDER_ID)
+  assert.equal(provider.automatic, 'first-prompt', "dsh's own cadence: the service schedules the call on a fresh chat's first message, and seeds/subagents are excluded by the service itself")
+  setTitleRoute('lore', 'local/orange/titler')
+  const question = 'привет, помоги с выбором VPS под бэкапы'
+  const session = titleSession([
+    ev(0, 'turn/start', { turn: 1 }),
+    userMsgAt(1, question),
+    ev(2, 'tool/call', { turn: 1, step: 1, callId: 'c1', name: 'read_document', arguments: '{}' }),
+    ev(3, 'tool/result', { turn: 1, step: 1, message: { role: 'tool', callId: 'c1', content: [{ type: 'text', text: 'doc' }] } }),
+    answerMsg(4, ''), // a textless step hosts no answer
+    answerMsg(5, 'Для бэкапов хватит 20 ГБ…'),
+    ev(6, 'turn/end', { reason: { kind: 'completed' } }),
+  ])
+  const result = await provider.generate(titleRequest(session, [{ seq: 1, text: question }]))
+  assert.equal(result.title, 'VPS для бэкапов', 'the first text line of the reply, through the dsh normalizer')
+  assert.deepEqual(result.messageSeqs, [1], 'attribution stays the human message — the answer is context, not a source message')
+  assert.deepEqual(result.model, { provider: 'lore', model: 'local/orange/titler' }, 'the exact route the call rode')
+  assert.deepEqual(llm.routes, [{ provider: 'lore', model: 'local/orange/titler', maxTokens: 2048 }],
+    'the per-turn pair names the TITLE model, and the output cap counts a reasoner\'s thinking (2048)')
+  const record = session.appends.find((a: { type: string }) => a.type === 'session/title-llm-request')!
+  assert.equal(record.data.maxTokens, 2048, 'the logged auxiliary request carries the same cap')
+  assert.deepEqual(record.data.messageSeqs, [1])
+  assert.deepEqual(framedJson(loggedInput(session)), { message: question, answer: 'Для бэкапов хватит 20 ГБ…' },
+    'the model sees the message AND the first completed answer after it — a textless tool-call step is skipped')
+  assert.match(record.data.system, /The assistant's answer is context: name the subject the person is after, not a greeting or a pleasantry\./,
+    'the prompt tells the model what the answer is for')
+})
+
+// TEST-WHY: pure-logic-edge — the automatic call runs before any answer exists, and with no title model the route falls back to the session's own logged one; both are the pre-change behaviours the new provider must keep.
+test('without an answer the input is the first message alone — and with no title model the call rides the session route', async () => {
+  const llm = fakeTitleLlm('Приветствие')
+  const provider = titleProvider(llm.ctx)
+  setTitleRoute('lore', '')
+  const events = [ev(0, 'turn/start', { turn: 1 }), userMsgAt(1, 'привет')]
+  const session = titleSession(events)
+  const result = await provider.generate(titleRequest(session, [{ seq: 1, text: 'привет' }]))
+  assert.equal(result.title, 'Приветствие')
+  assert.deepEqual(framedJson(loggedInput(session)), [{ seq: 1, text: 'привет' }],
+    "dsh's first-prompt framing, verbatim — today's input")
+  assert.doesNotMatch(session.appends[0]!.data.system, /answer is context/)
+  assert.deepEqual(llm.routes, [{ provider: 'lore', model: 'm1', maxTokens: 2048 }],
+    'no pair ⇒ request.route, the session\'s own logged request route')
+  // An anthropic-protocol title model rides its own route.
+  setTitleRoute('anthropic', 'deepseek-a/flash')
+  await provider.generate(titleRequest(titleSession(events), [{ seq: 1, text: 'привет' }]))
+  assert.deepEqual(llm.routes.at(-1), { provider: 'anthropic', model: 'deepseek-a/flash', maxTokens: 2048 })
+  setTitleRoute('lore', '')
+})
+
+// TEST-WHY: cross-process-contract — dsh's executor REFUSES an oversized input instead of truncating it, so the provider must fit the answer itself; the measure is the framed string in UTF-8 bytes, and the cut must not split a code point.
+test('an answer over the input budget is cut on a code-point boundary, its start kept; the message never is', () => {
+  const first = { seq: 1, text: 'привет' }
+  const short = fitInput(first, 'короткий ответ', TITLE_MAX_INPUT_BYTES)
+  assert.deepEqual(framedJson(short), { message: 'привет', answer: 'короткий ответ' }, 'a fitting answer rides whole')
+  assert.equal(fitInput(first, null, TITLE_MAX_INPUT_BYTES),
+    `Generate the session title from this JSON array of human messages:\n${JSON.stringify([first])}`,
+    'no answer ⇒ the first-prompt framing')
+  // Cyrillic: 2 UTF-8 bytes a character, unescaped by JSON — every step of
+  // the search costs exactly 2 bytes.
+  const cyrillic = fitInput(first, 'п'.repeat(3000), TITLE_MAX_INPUT_BYTES)
+  const bytes = Buffer.byteLength(cyrillic, 'utf8')
+  assert.ok(bytes <= TITLE_MAX_INPUT_BYTES && bytes > TITLE_MAX_INPUT_BYTES - 2,
+    `the largest fitting prefix: ${bytes} bytes of ${TITLE_MAX_INPUT_BYTES}`)
+  const cut = framedJson(cyrillic).answer as string
+  assert.ok(cut.length > 1000 && cut === 'п'.repeat(cut.length), 'the START of the answer is kept')
+  // An emoji is one code point and two code units: a cut inside it would
+  // leave a lone surrogate and JSON.stringify would escape it as \uXXXX.
+  const emoji = fitInput(first, '😀'.repeat(2000), TITLE_MAX_INPUT_BYTES)
+  const emojiCut = framedJson(emoji).answer as string
+  assert.ok(emojiCut.length > 0 && Array.from(emojiCut).every((cp) => cp === '😀'), 'every kept character is whole')
+  assert.ok(Buffer.byteLength(emoji, 'utf8') <= TITLE_MAX_INPUT_BYTES)
+  // Quotes and newlines grow under JSON escaping: the measure must be the
+  // framed string, not the raw text.
+  const quoted = fitInput(first, '"\n'.repeat(1500), TITLE_MAX_INPUT_BYTES)
+  assert.ok(Buffer.byteLength(quoted, 'utf8') <= TITLE_MAX_INPUT_BYTES)
+  assert.ok((framedJson(quoted) as { answer: string }).answer.length > 0)
+  // A message over the budget alone stays whole: the executor's refusal
+  // (an input over maxInputBytes) is the pre-change behaviour.
+  const huge = { seq: 1, text: 'в'.repeat(3000) }
+  const alone = fitInput(huge, 'ответ', 64)
+  assert.equal(alone, `Generate the session title from this JSON array of human messages:\n${JSON.stringify([huge])}`,
+    'no part of the answer fits ⇒ the message alone, never cut')
+  assert.equal(firstAnswerAfter([
+    userMsgAt(1, 'Q'),
+    answerMsg(2, 'partial', { interrupted: true }),
+    answerMsg(3, 'full answer'),
+  ], 1), 'full answer', 'an interrupted prefix is not a completed answer')
+  assert.equal(firstAnswerAfter([userMsgAt(1, 'Q'), answerMsg(2, 'partial', { interrupted: true })], 1), null)
+})
+
+// TEST-WHY: refused-principal — the refresh is the dsh service's UNPIN: a seeded session (a Lore branch) or a subagent child must never be re-titled, and a chat past its first message or without a completed answer must pay no model call.
+test('the re-derivation refreshes exactly a fresh chat with one message and a completed answer — and never throws', async () => {
+  const refreshed: unknown[] = []
+  const titles = { refresh: async (session: unknown) => { refreshed.push(session) } }
+  const first = [ev(0, 'turn/start', { turn: 1 }), userMsgAt(1, 'привет, помоги с VPS'), answerMsg(2, 'Вот что советую…'), ev(3, 'turn/end', { reason: { kind: 'completed' } })]
+  const due = titleSession(first)
+  await retitleAfterFirstExchange(titles, due)
+  assert.deepEqual(refreshed, [due], 'one human message followed by an answer ⇒ refresh(session), the live session itself')
+
+  // An injected context beside the person's message is not a second message.
+  const withContext = titleSession([...first, userMsgAt(4, '[chat started …]', 'lore-time')])
+  await retitleAfterFirstExchange(titles, withContext)
+  assert.equal(refreshed.length, 2, 'only source kind `user` counts — the dsh eligibility test')
+
+  const notDue: Array<[string, any]> = [
+    ['a second message', titleSession([...first, userMsgAt(4, 'а сколько это стоит?')])],
+    ['an aborted first turn (an interrupted prefix only)', titleSession([ev(0, 'turn/start', { turn: 1 }), userMsgAt(1, 'привет'), answerMsg(2, 'частичный', { interrupted: true }), ev(3, 'turn/end', { reason: { kind: 'aborted', reason: { kind: 'user' } } })])],
+    ['a failed first turn (no answer)', titleSession([ev(0, 'turn/start', { turn: 1 }), userMsgAt(1, 'привет'), ev(2, 'turn/end', { reason: { kind: 'error', error: { message: 'down', code: 'E' } } })])],
+    ['a Lore branch (a seeded session)', titleSession(first, { isSeeded: true })],
+    ['a subagent child', titleSession(first, { origin: 'subagent' })],
+  ]
+  for (const [why, session] of notDue) {
+    await retitleAfterFirstExchange(titles, session)
+    assert.equal(refreshed.length, 2, `${why} ⇒ no refresh`)
+  }
+
+  // A failing refresh is logged with the session id and swallowed: the
+  // caller handed it a turn's close.
+  const original = console.error
+  const logged: unknown[][] = []
+  console.error = (...args: unknown[]) => { logged.push(args) }
+  try {
+    await retitleAfterFirstExchange({ refresh: async () => { throw new Error('title model down') } }, due)
+  } finally {
+    console.error = original
+  }
+  assert.equal(logged.length, 1)
+  assert.match(String(logged[0]![0]), /re-title after the first exchange failed session=s-title/)
+  assert.match(String(logged[0]![1]), /title model down/)
 })
 
 // ─── the title model: a catalog entry, a warning never an exit ──────────────
-
 function fakeCatalogSettings() {
   const updates: [unknown, Record<string, unknown>][] = []
   const lore: Record<string, unknown> = { baseURL: 'http://gw/v1', apiKeyEnv: 'LORE_AGENT_API_KEY', models: [] }

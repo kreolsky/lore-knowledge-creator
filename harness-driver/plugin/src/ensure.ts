@@ -1,8 +1,9 @@
 /**
  * The per-turn configuration ensurers — everything a turn applies to the
  * composition BEFORE the agent runs: the model-catalog upsert
- * (ensureModelEntry), the agent key, the web-search pin, the title model.
- * index.ts re-exports the public surface.
+ * (ensureModelEntry), the agent key, the web-search pin, and the title
+ * model's catalog entry (its route is the title provider's own state —
+ * session-title.ts). index.ts re-exports the public surface.
  */
 
 import { resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
@@ -363,49 +364,13 @@ export async function ensureWebSearch(
   await configEditor.edit(entry, (current) => ({ ...current, searchProvider: provider }))
 }
 
-/**
- * Apply the turn's title model to the `session-title-llm` entry: the pair
- * `{provider, model}` when the payload names one (the provider names the
- * TITLE model's own route — an anthropic-api title model rides
- * `providers.anthropic`), the pair removed when it is empty (the titler then
- * rides the session's own logged route). Edits only on difference; the
- * composition's profile row carries no pair, so the pair on disk is always
- * per-turn state. Runs AFTER ensureTitleEntry declared the model in its
- * route's catalog.
- */
-export async function ensureTitleConfig(
-  configEditor: ConfigEditorSeam | undefined, titleModel: string,
-  provider: string = PROVIDER,
-): Promise<void> {
-  if (!configEditor) {
-    throw new Error('the config editor is not composed — cannot apply the title model')
-  }
-  const entry = entryConfig(configEditor, 'session-title-llm')
-  if (!entry) {
-    throw new Error('the session-title-llm entry is not configurable — cannot apply the title model')
-  }
-  const current = entry.options.config ?? {}
-  if (titleModel) {
-    if (current.provider === provider && current.model === titleModel) return
-    await configEditor.edit(entry, (cur) => ({ ...cur, provider, model: titleModel }))
-    return
-  }
-  if (current.provider === undefined && current.model === undefined) return
-  await configEditor.edit(entry, (cur) => {
-    const next = { ...cur }
-    delete next.provider
-    delete next.model
-    return next
-  })
-}
-
 /** Declare the turn's title model (payload `title_model` — admin CHAT_TITLE_MODEL,
  * else the backend's CHAT_MODEL) in the title model's OWN route catalog
  * (provider + scaffold as resolved by the turn — an anthropic-api title
  * model lands under `providers.anthropic`): pi-ai refuses an id outside the
  * catalog, and a fresh install's first route write is a turn, not the boot. A
- * reasoning model is accepted: its thinking rides the titler's
- * maxOutputTokens budget in the profile patch.
+ * reasoning model is accepted: its thinking rides the title provider's
+ * maxOutputTokens budget (session-title.ts).
  * WHY ifAbsent also for compat: a committed title entry is never rewritten,
  * so a compat the router adds later reaches a title-only model on its first
  * chat turn, not here — accepted, a titler call carries no effort and the
@@ -432,8 +397,9 @@ export async function ensureTitleEntry(
 //   a committed entry (a previous turn already filled its caps/efforts) is
 //   left untouched, never downgraded to id-only; the caps numbers, compat
 //   and effort levels land on each model's first turn (ensureModelEntry).
-//   The title model (payload title_model, applied per turn by
-//   ensureTitleConfig) is declared by each turn too (ensureTitleEntry) —
+//   The title model (payload title_model; its route pair is set per turn on
+//   the title provider — session-title.ts setTitleRoute) is declared by
+//   each turn too (ensureTitleEntry) —
 //   under its OWN route, which may differ from the turn model's. There is
 //   no boot writer and no env model to write: the model comes only from the
 //   turn — the backend resolves body.model →

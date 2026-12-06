@@ -7,7 +7,7 @@
 # fills only the marked inputs per call and never touches anything else; an
 # absent optional marker means the workflow's own value applies.
 
-# WHY top-level, not under routes/tool_api/: config.py imports the validators
+# WHY top-level, not under routes/tool_api/: config/comfy.py imports the validators
 # while config is loading, and routes/tool_api/__init__ imports every tool
 # module, which import config — a cycle.
 """

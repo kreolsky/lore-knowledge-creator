@@ -1,9 +1,9 @@
-"""Registry binds the admin settings surface — derived over config.py and the code.
+"""Registry binds the admin settings surface — derived over the config package and the code.
 
-config.py declares every setting ONCE: a `setting(...)` call reads the env,
+The config package declares every setting ONCE: a `setting(...)` call reads the env,
 registers the spec and returns the value for the constant's assignment. These
 tests bind the machinery to its two dependencies so neither drifts alone:
-config.py (every env read is a setting declaration — no bare `os.environ.get`
+the config package (every env read is a setting declaration — no bare `os.environ.get`
 can silently fall off the admin surface) and the code (no live key is still
 read at import time anywhere under backend/).
 """

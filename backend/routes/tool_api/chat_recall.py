@@ -7,11 +7,6 @@ and the skill pack's list (whole-chat find), read (whole-chat paging),
 export_chat (the whole chat as a JSON file in the sandbox) and
 view_chat_image (one attached image) tools over the SAME predicate.
 
-open_topic and close_topic are the pack's WRITES: open_topic marks a topic of the
-calling conversation open on the user's quoted words; close_topic closes any open
-topic of the visible chats, re-proved against `visible_sessions` at call time.
-list_open_topics serves by default what the calling chat's «Left open» received.
-
 # ARCH (dsh comparison, recorded per the rented-brain rule): dsh already ships
 # cross-session query machinery — `ctx.sessionQuery`, consumed by
 # vendor/dsh/packages/context/session-reference (@label mentions turned into
@@ -39,7 +34,6 @@ from typing import NamedTuple
 import settings
 from agent.context import get_agent_context, owned_session_row
 from agent_config_load import instance_skill_disabled
-from chat_memory import open_threads, persona_chats
 from chat_sessions.conversation import conversation_session_ids
 from chat_sessions.recall import CHAT_RECALL_SKILL
 from chat_sessions.recall_search import (
@@ -54,19 +48,9 @@ from fastapi import Body, Depends, HTTPException
 
 from access import require_full_project_access
 from db import get_db, iso_str
-from jobs.tasks.chat_topics_answer import is_open, own_words, topic_at, verified_outcome
-from jobs.tasks.chat_topics_seed import (
-    close_opened_topic,
-    close_stored_topic,
-    store_opened_topic,
-    topics_with_opened,
-)
 from models import (
-    ToolCloseTopic,
     ToolExportChat,
     ToolListMyChats,
-    ToolListOpenTopics,
-    ToolOpenTopic,
     ToolReadMyChat,
     ToolSearchMyChats,
     ToolViewChatImage,
@@ -294,7 +278,7 @@ def _toc_fields(toc: dict | None, turns: list[list[dict]]) -> dict:
                          for f in t.get("facts") or [] if f.get("message_id") in opening]
                 topics.append({"title": t["title"], "synopsis": t["synopsis"],
                                "turn": placed[0][0], "message_id": placed[0][1],
-                               **{k: t[k] for k in ("kind", "outcome", "marks") if t.get(k)},
+                               **{k: t[k] for k in ("kind", "marks") if t.get(k)},
                                **({"facts": facts} if facts else {})})
         fields["topics"] = sorted(topics, key=lambda t: t["turn"])
     labelled = set((toc or {}).get("labelled_ids") or [])
@@ -587,183 +571,6 @@ def _message_row(m: dict, content: str) -> dict:
         row["truncated"] = True
         row["next_offset"] = len(content)
     return row
-
-
-# ─── open topics: list, open, close ───────────────────────────────────────────
-
-
-def _topic_to_close(topics: list[dict], first_id: str, title: str | None) -> tuple[dict | None, str]:
-    """The topic `close_topic` addresses and, when there is none, why: among the
-    chat's topics whose first exchange is `first_id`, the one — or, where several
-    share it, the one titled `title`. A shared id is ambiguous without a title that
-    names one: closing "the open one" would close the wrong topic when the user
-    meant an already-closed one."""
-    topic = topic_at(topics, first_id, (title,) if title else ())
-    if topic is not None:
-        return topic, ""
-    if not any((t.get("message_ids") or [None])[0] == first_id for t in topics):
-        return None, ("no topic of that chat starts at that message — it was re-labelled "
-                      "or edited away, or the address is wrong")
-    return None, ("several topics of that chat start at that message — pass the `title` "
-                  "of the one to close")
-
-
-async def _close_topic(db, ctx: dict, body: ToolCloseTopic) -> dict:
-    """The close, every refusal with its reason (the handler's contract): the chat
-    not visible → the address names no single topic; a topic no longer open is a
-    no-op; then the one conditional write, and 409 when the topic changed under it."""
-    exclude, anchor = await _current_conversation(db, ctx)
-    sessions = await visible_sessions(db, ctx["user"]["user_id"], ctx["project_id"], exclude,
-                                      viewer_doc_id=anchor)
-    # WHY the calling conversation is admitted for its `opened_topics` only: the user
-    # may take back an open mark in the chat that set it; its labelled topics are
-    # closed from another chat, as before.
-    own = body.chat_id in exclude
-    if body.chat_id not in sessions and not own:
-        raise HTTPException(
-            status_code=403,
-            detail=f"chat {body.chat_id} is not one of your visible chats (hidden, unindexed, "
-                   "or deleted) — its topic cannot be closed from here")
-    topics = (await topics_with_opened(db, [body.chat_id])).get(body.chat_id) or []
-    # WHY an opened entry at a labelled topic's first exchange is dropped: «Left open»
-    # does not list it (chat_memory._chat_threads), so it must not make the address ambiguous.
-    starts = {(t.get("message_ids") or [None])[0] for t in topics if not t.get("opened")}
-    topics = [t for t in topics if not (t.get("opened") and t["message_ids"][0] in starts)]
-    if own:
-        topics = [t for t in topics if t.get("opened")]
-    topic, why = _topic_to_close(topics, body.message_id, body.title)
-    if topic is None:
-        raise HTTPException(status_code=403, detail=why)
-    if not is_open(topic):
-        # WHY a no-op and not a refusal: the topic is already off «Left open» — what the
-        # user asked for already holds.
-        logger.info("close_topic: not open chat=%s message=%s title=%r outcome=%s — no-op",
-                    body.chat_id, body.message_id, topic["title"], topic.get("outcome"))
-        return {"closed": True, "title": topic["title"]}
-    closed_at = datetime.now(UTC).isoformat()
-    close = close_opened_topic if topic.get("opened") else close_stored_topic
-    if not await close(db, body.chat_id, body.message_id, topic["title"], body.outcome,
-                       ctx["session_id"], closed_at):
-        raise HTTPException(
-            status_code=409,
-            detail="the topic changed while it was being closed — list the open topics "
-                   "again and retry")
-    logger.info("close_topic: chat=%s message=%s title=%r outcome=%s closed_in=%s",
-                body.chat_id, body.message_id, topic["title"], body.outcome, ctx["session_id"])
-    return {"closed": True, "title": topic["title"]}
-
-
-async def _recall_gate(ctx: dict):
-    """The pack's common entry: in-app agent only, refused while the admin disabled
-    the `chat-recall` skill. Returns the db."""
-    _require_in_app_agent(ctx)
-    db = await get_db()
-    if await instance_skill_disabled(db, CHAT_RECALL_SKILL):
-        raise HTTPException(status_code=403,
-                            detail="chat-recall is disabled by the administrator")
-    return db
-
-
-@track_agent_tool("close_topic")
-async def tool_close_topic(
-    body: ToolCloseTopic = Body(...),
-    ctx: dict = Depends(get_agent_context),
-):
-    """Close one open topic of the caller's visible chats on the user's plain
-    words — no approval step. Refused while the admin disabled the `chat-recall`
-    skill; refused, each with its reason, for a chat `visible_sessions` does not
-    return and for an address that does not name exactly one topic; a topic
-    already closed or no longer open is a no-op. Returns `{closed: true, title}`.
-
-    # INVARIANT(security): the scope is the visible-session wall, re-read at call time.
-    # Why: the user may close any topic of their own visible chats (operator ruling);
-    # a guessed `(chat_id, message_id)` must not reach another person's or a hidden chat.
-    """
-    db = await _recall_gate(ctx)
-    return await _close_topic(db, ctx, body)
-
-
-@track_agent_tool("open_topic")
-async def tool_open_topic(
-    body: ToolOpenTopic = Body(...),
-    ctx: dict = Depends(get_agent_context),
-):
-    """Mark a topic of THIS conversation open on the user's own words: `message_id`
-    must be a live user message of the calling conversation and `quote` must stand
-    in it (the labeller's quote rule). Stored on the calling session's
-    `opened_topics`; «Left open» lists it from the next conversation on. Returns
-    `{opened: true, title, chat_id, message_id}`; the same open entry twice is a no-op.
-
-    # INVARIANT(security): only a message of the caller's own conversation, quoted.
-    # Why: an open topic is a claim about what the user left hanging — the user's
-    # words are its only evidence, and only their own chat may carry it.
-    """
-    db = await _recall_gate(ctx)
-    exclude, _ = await _current_conversation(db, ctx)
-    if not exclude:
-        raise HTTPException(status_code=403, detail="open_topic needs the calling conversation")
-    hit = (await live_rows(db, {body.message_id}, _conversation_sessions(exclude))).get(body.message_id)
-    if hit is None or hit.get("role") != "user":
-        raise HTTPException(status_code=403,
-                            detail="message_id is not a user message of this conversation")
-    outcome, quote = verified_outcome(
-        {"outcome": body.outcome, "outcome_quote": body.quote}, [body.message_id],
-        {body.message_id: own_words(hit.get("content") or "")})
-    if quote is None:
-        raise HTTPException(status_code=403,
-                            detail="quote does not stand in that message — copy the user's own "
-                                   "words exactly, as they wrote them")
-    entry = {"message_id": body.message_id, "title": body.title.strip(), "outcome": outcome,
-             "outcome_quote": quote, "opened_by": ctx["session_id"],
-             "opened_at": datetime.now(UTC).isoformat()}
-    added = await store_opened_topic(db, ctx["session_id"], entry)
-    logger.info("open_topic: chat=%s message=%s title=%r outcome=%s added=%s",
-                ctx["session_id"], body.message_id, entry["title"], outcome, added)
-    return {"opened": True, "title": entry["title"], "chat_id": ctx["session_id"],
-            "message_id": body.message_id}
-
-
-def _thread_row(sid: str, date: str | None, topic: dict) -> dict:
-    return {"chat_id": sid, "message_id": (topic.get("message_ids") or [""])[0],
-            "title": topic["title"], "date": date, "outcome": topic.get("outcome"),
-            "quote": topic.get("outcome_quote")}
-
-
-@track_agent_tool("list_open_topics")
-async def tool_list_open_topics(
-    body: ToolListOpenTopics = Body(...),
-    ctx: dict = Depends(get_agent_context),
-):
-    """The caller's open topics. Default: the «Left open» list THIS conversation
-    received (its memory record — what the chat's memory row shows), as each topic
-    stands now, closed ones left out. `all: true`: every open topic of the
-    persona's visible chats, no limit and no window. Rows `{chat_id, message_id,
-    title, date, outcome, quote}`; reads only over `visible_sessions`' output."""
-    db = await _recall_gate(ctx)
-    caller = await owned_session_row(ctx) if ctx.get("session_id") else None
-    if not caller:
-        raise HTTPException(status_code=403, detail="list_open_topics needs the calling conversation")
-    memory = caller.get("memory") or {}
-    if body.all:
-        persona_id = memory.get("persona_id") or caller.get("origin_persona_id") or ""
-        picked, _, _ = await persona_chats(
-            db, session_id=ctx["session_id"], session=caller, user_id=ctx["user"]["user_id"],
-            project_id=ctx["project_id"], persona_id=persona_id)
-        threads = open_threads(picked, None)
-        rows = [_thread_row(c["sid"], c["last_at"].date().isoformat(), t) for c, t in threads]
-        return {"topics": rows, "total": len(rows)}
-    exclude, anchor = await _current_conversation(db, ctx)
-    visible = await visible_sessions(db, ctx["user"]["user_id"], ctx["project_id"], exclude,
-                                     viewer_doc_id=anchor)
-    received = [t for t in memory.get("threads") or [] if t.get("sid") in visible]
-    topics = await topics_with_opened(db, [t["sid"] for t in received])
-    dates = {c["sid"]: c.get("date") for c in memory.get("chats") or []}
-    rows = []
-    for t in received:
-        current = topic_at(topics.get(t["sid"]) or [], t["message_id"], (t.get("title"),))
-        if current and is_open(current):
-            rows.append(_thread_row(t["sid"], dates.get(t["sid"]), current))
-    return {"topics": rows, "total": len(rows)}
 
 
 # ─── view: one attached image of a visible message ────────────────────────────

@@ -63,9 +63,7 @@ from jobs.tasks.chat_topics_answer import (
     FACTS_MAX,
     KINDS,
     MARKS_MAX,
-    OUTCOMES,
     QUOTE_MAX,
-    THREAD_OUTCOMES,
     TOC_VERSION,
     merge_window,
     next_window,
@@ -92,7 +90,7 @@ USER_CLIP, ASSISTANT_CLIP, ANSWER_MAX_TOKENS = 1500, (400, 200), 8000
 
 # WHY the closed lists and limits are substituted from chat_topics_answer: the prompt
 # and the check that enforces it cannot drift. A hint per name, keyed by the closed list
-# itself — a name added to KINDS/OUTCOMES without a hint fails at import.
+# itself — a name added to KINDS without a hint fails at import.
 _KIND_HINTS = {
     "feature": "a new capability or an improvement",
     "bug": "an error, a breakage",
@@ -104,14 +102,7 @@ _KIND_HINTS = {
     "smalltalk": "an exchange with no subject that continues no topic: a greeting at the start, chit-chat",
     "other": "",
 }
-_OUTCOME_HINTS = {
-    "done": "done, or the question is settled",
-    "open": "the user themselves said they will come back to it («вернёмся к этому») or that the question stays open",
-    "postponed": "the user themselves put it off: «потом», «не сейчас», «давай позже»",
-    "rejected": "rejected",
-    "none": "no outcome; a conversation that just broke off or ended without a result is none, not open",
-}
-assert tuple(_KIND_HINTS) == KINDS and tuple(_OUTCOME_HINTS) == OUTCOMES
+assert tuple(_KIND_HINTS) == KINDS
 
 
 def _hinted(hints: dict[str, str]) -> str:
@@ -122,8 +113,7 @@ _PROMPT = Template(
     (Path(__file__).resolve().parents[2] / "configs" / "chat_topics_prompt.md")
     .read_text(encoding="utf-8")
 ).substitute(
-    kinds=_hinted(_KIND_HINTS), outcomes=_hinted(_OUTCOME_HINTS),
-    thread_outcomes=" or ".join(THREAD_OUTCOMES), quote_max=QUOTE_MAX,
+    kinds=_hinted(_KIND_HINTS), quote_max=QUOTE_MAX,
     marks_max=MARKS_MAX, attitude_max=ATTITUDE_MAX, facts_max=FACTS_MAX, fact_max=FACT_MAX,
 ).rstrip("\n") + "\n\n"
 _STITCH = ("Темы предыдущей части разговора: {titles}.\n"

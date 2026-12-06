@@ -37,6 +37,7 @@ from migrations._shared import (
 )
 from migrations.migrate_chat_context_drop import _migrate_chat_context_drop
 from migrations.migrate_chat_has_region_drop import _migrate_chat_has_region_drop
+from migrations.migrate_chat_left_open_drop import _migrate_chat_left_open_drop
 from migrations.migrate_chat_memory_fields_optional import (
     _migrate_chat_memory_fields_optional,
 )
@@ -113,6 +114,10 @@ _MIGRATIONS: list[tuple[str, MigrationFn]] = [
     # schema.surql says. Runs after chat_has_region_drop / chat_context_drop (their
     # REMOVE FIELD leaves the row data this one UNSETs); no other dependency.
     ("strict_tables", _migrate_strict_tables),
+    # The open-topics fields (chat_sessions.opened_topics, memory.threads, the
+    # chat_tocs topic outcome keys) and users.agent_defaults.chat_threads, plus
+    # the stored value and its admin rows. No dependency.
+    ("chat_left_open_drop", _migrate_chat_left_open_drop),
 ]
 
 
@@ -234,7 +239,7 @@ def _enforce_fingerprint_fatal(drift: dict | None) -> None:
     field loss is data-loss-grade (2026-07-28: 2668 messages destroyed), and
     log-only ran for one deploy cycle (v1) without a single ERROR line being acted
     on; refusing boot is the one signal an operator cannot scroll past. Escape
-    hatch: SCHEMA_FINGERPRINT_FATAL (config.py, default on) — a severity dial, not
+    hatch: SCHEMA_FINGERPRINT_FATAL (config/infra.py, default on) — a severity dial, not
     critical data, so an operator can boot a wedged environment without a code
     push; the drift still logs.
     """

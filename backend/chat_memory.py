@@ -3,18 +3,9 @@
 Order: by last message, newest first; a persona with `chat_memory_order: document`
 puts the chats under the current document's subtree first.
 
-The block OPENS with «Left open» (`chat_threads`, off by default): the newest topics
-the person left open on their own words (`is_open`: the labeller's quoted ones and
-the ones the agent opened with `open_topic`), each one pointer line with its date —
-what stood THEN, so the persona picks up the thread without being reminded. How
-many is the persona's; the lines cost the same budget as the chats below them. The
-threads shown are recorded on the chat (`memory.threads`) — what the chat's memory
-row shows and `list_open_topics` serves by default; the block being built once, a
-close (`close_topic`, routes/tool_api/chat_recall.py) shows from the NEXT chat on.
-
-Before both comes «In effect now» (`regimes_under`): the `type: regime` documents
+The block OPENS with «In effect now» (`regimes_under`): the `type: regime` documents
 under the persona's regimes folder whose `expires_at` has not passed — current
-truth, taken when the chat starts; it costs the budget like the threads.
+truth, taken when the chat starts; it costs the same budget as the chats below it.
 
 # ARCH: the block is built ONLY from `visible_sessions` (see SYSTEM: chat-recall,
 # chat_sessions/recall_search.py) — the security function is called unchanged,
@@ -38,7 +29,6 @@ from chat_sessions.recall_search import root_documents, visible_sessions
 from config import count_tokens_approx
 from db import get_db
 from doc_properties import FRONTMATTER_RE, visible_header_docs
-from jobs.tasks.chat_topics_answer import is_open
 from scope import subtree_doc_ids
 
 logger = logging.getLogger(__name__)
@@ -57,26 +47,6 @@ HEADER = (
     "refers to a conversation not listed here, find it with `search_my_chats` or `list_my_chats`."
 )
 
-# The «Left open» section: the window it draws from and its header; what counts as
-# a thread left hanging is `is_open` (jobs/tasks/chat_topics_answer.py).
-# WHY the window counts back from now (operator ruling): a chat the person has not
-# returned to in that time is not needed.
-# WHY the header sends the agent to the NEWER chats and a search rather than to the
-# original: the original says the item is open — only a later chat can show it
-# settled; and `read_my_chat` pages by turn (`from_turn`), only `search_my_chats`
-# jumps to a message.
-THREADS_WINDOW_DAYS = 30
-THREADS_HEADER = (
-    "# Left open\n"
-    "What the user left open or put off in recent chats with you — as it stood THEN. "
-    "A later chat may have settled it: before you treat one as still open, check the newer "
-    "chats below and `search_my_chats` for its subject; the original (`search_my_chats`, "
-    "message_id=…) shows only what stood then. To bring one up, ask where it stands. "
-    "When the user says plainly that one of these is settled or no longer relevant, "
-    "close it with `close_topic` (`done` / `rejected`). If you only suspect it is "
-    "settled, ask them."
-)
-
 # The «In effect now» section: how many regimes get an excerpt of their body,
 # how many lines the section holds at most, and the excerpt's length.
 # WHY title-only lines past REGIME_MAX rather than a cut: soonest-first puts short
@@ -87,11 +57,14 @@ REGIME_TITLE_MAX = 30
 REGIME_BODY_CHARS = 300
 
 
-def _regimes_header(under: str) -> str:
+def _regimes_header(under: str, now: datetime) -> str:
+    # WHY "as of" the chat start: regimes are read once when the chat starts, so in a
+    # chat continued for days one may have ended since — the model must see the date.
     return (
         "# In effect now\n"
-        "Standing circumstances the user recorded, each until its end date — true NOW, unlike "
-        "the chats below. Take them into account without being asked. When the user says one "
+        f"Standing circumstances the user recorded, each until its end date — as of "
+        f"{now.strftime('%Y-%m-%d')} (when this chat started), unlike the chats below; if the "
+        "chat has gone on since, one may have ended. Take them into account without being asked. When the user says one "
         "ended or changed, offer to update its document, or create a new `type: regime` document "
         f"with `expires_at` under (doc {under}). A line shows only the start of its document: "
         "before you rely on a specific — a dose, a limit, a date inside — open the document "
@@ -188,7 +161,7 @@ async def regimes_text(user: dict, project_id: str, folder: str, now: datetime) 
     total = len(_regime_rows(rows, now))
     if total > REGIME_TITLE_MAX:
         lines.append(f"…and {total - REGIME_TITLE_MAX} more under (doc {folder})")
-    return "\n".join([_regimes_header(folder), *lines]), min(total, REGIME_TITLE_MAX)
+    return "\n".join([_regimes_header(folder, now), *lines]), min(total, REGIME_TITLE_MAX)
 
 
 def _shown_topics(chat: dict) -> list[dict]:
@@ -200,10 +173,7 @@ def _shown_topics(chat: dict) -> list[dict]:
 def _topic_line(topic: dict) -> str:
     """`- [kind] title — synopsis · about: attitude («quote») (from message …)`,
     empty parts and `other` left out. Facts are not rendered: they cost the
-    block 17 → 10 chats per budget on the memory bench; the tools serve them.
-    WHY no outcome: «Left open» is the block's one statement of what is open — an
-    `open` tag here listed topics the section had left out, and the agent read
-    them back as open."""
+    block 17 → 10 chats per budget on the memory bench; the tools serve them."""
     kind = topic.get("kind")
     head = f"[{kind}] " if kind and kind != "other" else ""
     # WHY `·` is replaced: HEADER tells the agent to trust what follows it, and the
@@ -222,65 +192,14 @@ def _chat_text(chat: dict) -> str:
     return "\n".join(lines)
 
 
-def _chat_threads(chat: dict) -> list[dict]:
-    """The chat's open topics, later first: its labelled ones, then the ones the
-    agent opened in it (`opened_topics`) at a first message no labelled topic of
-    the chat starts at. `smalltalk` never counts (see _shown_topics)."""
-    labelled = [t for t in reversed(_shown_topics(chat)) if is_open(t)]
-    starts = {(t.get("message_ids") or [None])[0] for t in chat["topics"]}
-    opened = [{**o, "message_ids": [o["message_id"]]}
-              for o in reversed(chat.get("opened_topics") or [])
-              if o.get("message_id") and o["message_id"] not in starts and is_open(o)]
-    return labelled + opened
-
-
-def open_threads(chats: list[dict], limit: int | None,
-                  now: datetime | None = None) -> list[tuple[dict, dict]]:
-    """The chats' open topics (`is_open`) — `(chat, topic)` pairs, the chat's
-    `last_at` newest first and a chat's later topics first, only from chats whose
-    last message is within THREADS_WINDOW_DAYS of `now`, the first `limit`
-    (0 = none). `limit=None` lifts both the limit and the window."""
-    if limit == 0 or not chats:
-        return []
-    since = None if limit is None else (now or datetime.now(timezone.utc)) - timedelta(days=THREADS_WINDOW_DAYS)
-    ordered = sorted((c for c in chats if c["last_at"]), key=lambda c: c["last_at"], reverse=True)
-    threads = [
-        (chat, topic)
-        for chat in ordered
-        if since is None or chat["last_at"] >= since
-        for topic in _chat_threads(chat)
-    ]
-    return threads if limit is None else threads[:limit]
-
-
-def _threads_text(threads: list[tuple[dict, dict]]) -> str:
-    """The «Left open» section over `open_threads`' pairs: one pointer line per thread —
-    the chat's date, the outcome, the title, the chat and the message it was
-    raised in; "" when there is none. Title only, no synopsis: the line is a
-    pointer (~25 tokens), and the chat's own entry carries the synopsis when
-    the chat fits the budget."""
-    if not threads:
-        return ""
-    lines = [THREADS_HEADER]
-    for chat, topic in threads:
-        first = (topic.get("message_ids") or [""])[0]
-        # WHY `·` is replaced: as in _topic_line — the title is the model's words,
-        # and HEADER tells the agent to trust what follows that mark.
-        lines.append(f"- {chat['last_at'].date().isoformat()} · [{topic['outcome']}] "
-                     f"{topic['title'].replace('·', '-')} (chat {chat['sid']}, from message {first})")
-    return "\n".join(lines)
-
-
 def render_block(
-    chats: list[dict], budget: int, *, threads: str = "", regimes: str = "",
+    chats: list[dict], budget: int, *, regimes: str = "",
 ) -> tuple[str, list[dict]]:
     """The block for `chats` (already ordered) and the chats it includes: each
     chat WHOLE, in order, stopping right after the chat that brings the block
     to `budget` tokens. `regimes` («In effect now», regimes_text) opens the block
     and is counted first; with no chats the block is that section alone (""
-    without it). `threads` is the «Left open» section (_threads_text): it goes
-    after the header and is counted before the first chat, so regimes and
-    threads cost chats, never tokens on top.
+    without it). Regimes cost chats, never tokens on top.
 
     WHY whole chats and a budget that is overshot: operator ruling — nothing
     is skipped, or a piece falls out of the thread of the conversation; the
@@ -292,9 +211,6 @@ def render_block(
     parts = [regimes, HEADER] if regimes else [HEADER]
     shown: list[dict] = []
     used = count_tokens_approx("\n\n".join(parts))
-    if threads:
-        parts.append(threads)
-        used += count_tokens_approx("\n\n" + threads)
     for chat in chats:
         text = _chat_text(chat)
         parts.append(text)
@@ -305,25 +221,6 @@ def render_block(
     return "\n\n".join(parts), shown
 
 
-def _memory_record(shown: list[dict], left_open: list[tuple[dict, dict]]) -> dict:
-    """The chat's memory record `{chats, threads}`: `chats` — the budgeted chats, then
-    the threads' chats that did not fit the budget (the «Persona memory» row lists
-    every chat the agent received a line from); `threads` — the «Left open» topics
-    it received, `{sid, message_id, title}` as their lines addressed them.
-
-    WHY the threads are recorded: they are what the chat's memory row shows and
-    what `list_open_topics` serves by default — the address is the first message,
-    the title only tells apart the topics that share one. A topic with no first
-    message is not recorded: nothing can address it."""
-    record = {c["sid"]: {"sid": c["sid"], "date": c["date"]} for c in shown}
-    for chat, _ in left_open:
-        record.setdefault(chat["sid"], {"sid": chat["sid"], "date": chat["date"]})
-    threads = [{"sid": chat["sid"], "message_id": topic["message_ids"][0],
-                "title": topic["title"]}
-               for chat, topic in left_open if topic.get("message_ids")]
-    return {"chats": list(record.values()), "threads": threads}
-
-
 async def _persona_candidates(
     db, visible: dict[str, dict], user_id: str, project_id: str, persona_id: str,
 ) -> list[dict]:
@@ -331,7 +228,7 @@ async def _persona_candidates(
     the owner may re-bind), with their topics and last message time — every
     read runs over `visible`'s ids only (INVARIANT in persona_chats)."""
     meta = await db.query(
-        "SELECT meta::id(id) AS sid, origin_persona_id, opened_topics "
+        "SELECT meta::id(id) AS sid, origin_persona_id "
         "FROM $ids.map(|$x| type::record('chat_sessions', $x))",
         {"ids": sorted(visible)},
     ) or []
@@ -348,7 +245,6 @@ async def _persona_candidates(
     return [
         {"sid": sid, "root": visible[sid]["root"], "title": visible[sid]["title"],
          "document_id": visible[sid]["document_id"], "topics": topics.get(sid, []),
-         "opened_topics": mine[sid].get("opened_topics") or [],
          "created_at": visible[sid]["created_at"], "last_at": last_at.get(sid)}
         for sid in mine
     ]
@@ -387,11 +283,11 @@ async def persona_chats(
 
 async def build_memory_block(
     db, *, session_id: str, session: dict, user_id: str, project_id: str,
-    persona_id: str, budget: int, order: str, threads: int, regimes: str = "", regimes_count: int = 0,
+    persona_id: str, budget: int, order: str, regimes: str = "", regimes_count: int = 0,
 ) -> tuple[str, dict]:
     """The persona's conversation-memory block for this chat and its record
-    `{chats: [{sid, date}], threads: [{sid, message_id, title}]}` — both lists
-    empty when nothing was shown (see _memory_record for what each holds).
+    `{chats: [{sid, date}]}` — the chats the block carries, empty when nothing
+    was shown.
     `regimes` (the «In effect now» section, `regimes_count` lines, for the log)
     opens it, and is the whole block when no chat is shown.
 
@@ -400,8 +296,7 @@ async def build_memory_block(
     re-bind), one per thread — its newest branch (newest_branch_per_thread,
     the labeller's pick) — and only those with topics the block shows (no
     `smalltalk`-only chat), by last message newest first; `order="document"`
-    puts the ones under the current document's subtree first. `threads` is how
-    many left-open topics open the block (0 = none).
+    puts the ones under the current document's subtree first.
     """
     # see INVARIANT in chat_memory.persona_chats
     picked, viewer_doc, visible = await persona_chats(
@@ -410,24 +305,21 @@ async def build_memory_block(
     if not visible:
         logger.info("chat memory block chat=%s persona=%s: no other visible chats regimes=%d",
                     session_id, persona_id, regimes_count)
-        return regimes, {"chats": [], "threads": []}
+        return regimes, {"chats": []}
     if not picked:
         logger.info("chat memory block chat=%s persona=%s: visible=%d, none bound to this persona regimes=%d",
                     session_id, persona_id, visible, regimes_count)
-        return regimes, {"chats": [], "threads": []}
+        return regimes, {"chats": []}
     for chat in picked:
         chat["date"] = chat["last_at"].date().isoformat() if chat["last_at"] else ""
-    # WHY threads over `picked`, not `chats`: a chat whose only open topic the agent
-    # opened (`opened_topics`) may have no toc yet.
-    left_open = open_threads(picked, threads)
     chats = sorted((c for c in picked if _shown_topics(c)), key=lambda c: c["last_at"], reverse=True)
     if order == "document" and viewer_doc:
         subtree = set(await subtree_doc_ids(viewer_doc, project_id))
         chats.sort(key=lambda c: c["document_id"] not in subtree)  # stable: subtree first
-    block, shown = render_block(chats, budget, threads=_threads_text(left_open), regimes=regimes)
+    block, shown = render_block(chats, budget, regimes=regimes)
     logger.info(
-        "chat memory block chat=%s persona=%s candidates=%d labelled=%d threads=%d regimes=%d tokens=%d",
-        session_id, persona_id, len(picked), len(chats), len(left_open), regimes_count,
+        "chat memory block chat=%s persona=%s candidates=%d labelled=%d regimes=%d tokens=%d",
+        session_id, persona_id, len(picked), len(chats), regimes_count,
         count_tokens_approx(block),
     )
-    return block, _memory_record(shown, left_open)
+    return block, {"chats": [{"sid": c["sid"], "date": c["date"]} for c in shown]}

@@ -1,6 +1,7 @@
 """The harness titler's relay: a `session/title` dsh event → chat_sessions.title.
 
-The title is minted dsh-side (session-title-first-prompt-llm, deterministic
+The title is minted harness-side (the driver's own title provider,
+harness-driver/plugin/src/session-title.ts; deterministic
 fallback first) and arrives as a verbatim `dsh_event` frame, kind
 `session/title` — the plugin relays it like any other event (plan
 lore-renders-dsh-conversation step 3). The LEAK GUARD moved backend-side with
@@ -24,8 +25,9 @@ Guards under test:
 """
 from __future__ import annotations
 
-import driver.frames  # seam home since the driver.client mechanical split: _persist_session_title
+import driver.frames  # the arm's home since the driver.client mechanical split: _relay_frame
 import driver.persistence
+import driver.projection  # _TurnProjection's home since the frame-kind split
 
 
 class _AsyncBox:
@@ -54,8 +56,8 @@ async def _noop(*_a, **_k):
     return None
 
 
-def _turn(session_id: str = "chat-1") -> "driver.frames._TurnProjection":
-    return driver.frames._TurnProjection(
+def _turn(session_id: str = "chat-1") -> "driver.projection._TurnProjection":
+    return driver.projection._TurnProjection(
         assistant_msg_id="m1", persist_content=_noop,
         persist_extras=_noop, session_id=session_id,
     )

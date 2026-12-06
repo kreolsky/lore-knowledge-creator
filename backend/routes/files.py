@@ -383,7 +383,7 @@ async def serve_mcp_download(token: str):
 async def serve_mcp_staged_download(token: str):
     """Serve a STAGED export zip by signed token (UNAUTHENTICATED).
 
-    The subtree-Markdown export channel (domain: backend/subtree_md.py) — the
+    The subtree-Markdown export channel (domain: backend/subtree_md/) — the
     download half of the staged-artifact transport in mcp_gateway/staging.py
     (see SYSTEM: mcp-upload-url for the upload half). A staged zip has no
     documents row, which is why this does NOT go through

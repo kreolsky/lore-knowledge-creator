@@ -19,11 +19,8 @@ from artifacts import html_node_sentence
 
 from agent_tools.registry import ToolEntry, register
 from agent_tools.specs.chat_recall import (
-    CLOSE_TOPIC_TOOL,
     EXPORT_CHAT_TOOL,
     LIST_MY_CHATS_TOOL,
-    LIST_OPEN_TOPICS_TOOL,
-    OPEN_TOPIC_TOOL,
     READ_MY_CHAT_TOOL,
     SEARCH_MY_CHATS_TOOL,
     VIEW_CHAT_IMAGE_TOOL,
@@ -64,6 +61,7 @@ from agent_tools.specs.pipelines import (
 from agent_tools.specs.properties import (
     CLAIM_TASK_TOOL,
     FIND_DOCUMENTS_TOOL,
+    LIST_TASKS_TOOL,
     NEXT_TASK_TOOL,
     SET_TASK_STATUS_TOOL,
 )
@@ -85,7 +83,6 @@ from models import (
     ToolApplyMemoryVerdicts,
     ToolBindPipeline,
     ToolClaimTask,
-    ToolCloseTopic,
     ToolConsolidateMemory,
     ToolCreateDocument,
     ToolCreateTable,
@@ -105,14 +102,13 @@ from models import (
     ToolImportSubtreeMd,
     ToolListDocumentVersions,
     ToolListMyChats,
-    ToolListOpenTopics,
     ToolListPipelines,
     ToolListSecrets,
+    ToolListTasks,
     ToolMoveChat,
     ToolMoveDocument,
     ToolNextReference,
     ToolNextTask,
-    ToolOpenTopic,
     ToolPipelineRuns,
     ToolReadDocument,
     ToolReadMyChat,
@@ -297,6 +293,11 @@ for _spec, (_model, _handler) in zip((*READ_TOOLS, *MUTATE_TOOLS), _BASE):
 register(ToolEntry(
     spec=FIND_DOCUMENTS_TOOL, request_model=ToolFindDocuments,
     handler_path="routes.tool_api.properties:tool_find_documents",
+    surfaces=_PUBLIC,
+))
+register(ToolEntry(
+    spec=LIST_TASKS_TOOL, request_model=ToolListTasks,
+    handler_path="routes.tool_api.properties:tool_list_tasks",
     surfaces=_PUBLIC,
 ))
 register(ToolEntry(
@@ -493,24 +494,6 @@ register(ToolEntry(
 register(ToolEntry(
     spec=EXPORT_CHAT_TOOL, request_model=ToolExportChat,
     handler_path="routes.tool_api.chat_recall:tool_export_chat",
-    surfaces=_AGENT_HTTP,
-))
-# The open-topics trio: close_topic / open_topic write on the user's words
-# (mutating without `apply`, so never held; scopes are the handlers' INVARIANTs),
-# list_open_topics reads what «Left open» gave this chat, or everything.
-register(ToolEntry(
-    spec=CLOSE_TOPIC_TOOL, request_model=ToolCloseTopic,
-    handler_path="routes.tool_api.chat_recall:tool_close_topic",
-    surfaces=_AGENT_HTTP,
-))
-register(ToolEntry(
-    spec=OPEN_TOPIC_TOOL, request_model=ToolOpenTopic,
-    handler_path="routes.tool_api.chat_recall:tool_open_topic",
-    surfaces=_AGENT_HTTP,
-))
-register(ToolEntry(
-    spec=LIST_OPEN_TOPICS_TOOL, request_model=ToolListOpenTopics,
-    handler_path="routes.tool_api.chat_recall:tool_list_open_topics",
     surfaces=_AGENT_HTTP,
 ))
 # The fact-saving pair: agent-only, the memory skill's capture from THIS

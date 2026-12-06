@@ -50,7 +50,6 @@ DEFINE FIELD IF NOT EXISTS timezone      ON users TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS agent_defaults ON users TYPE option<object>;
 DEFINE FIELD IF NOT EXISTS agent_defaults.chat_memory_budget ON users TYPE option<int>;
 DEFINE FIELD IF NOT EXISTS agent_defaults.chat_recall_budget ON users TYPE option<int>;
-DEFINE FIELD IF NOT EXISTS agent_defaults.chat_threads       ON users TYPE option<int>;
 DEFINE FIELD IF NOT EXISTS agent_defaults.chat_memory_order  ON users TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS agent_defaults.keep_tool_trace    ON users TYPE option<bool>;
 DEFINE FIELD IF NOT EXISTS agent_defaults.preload_defaults   ON users TYPE option<bool>;
@@ -712,10 +711,6 @@ DEFINE FIELD IF NOT EXISTS system_prompt_id    ON chat_sessions TYPE option<stri
 -- the harness materializes the adapter default). Validated at PATCH time against
 -- the target model's advertised list (models_catalog.advertised_effort_levels).
 DEFINE FIELD IF NOT EXISTS reasoning_effort    ON chat_sessions TYPE option<string>;
--- WHY: a chat carries no pinned document context — no `context_document_ids`
--- column. This REMOVE is the fresh-DB twin of the chat_context_drop migration
--- (which covers DBs created while the column lived).
-REMOVE FIELD IF EXISTS context_document_ids ON chat_sessions;
 -- (API param reference_id is preserved — see models.py AliasChoices.)
 DEFINE FIELD IF NOT EXISTS created_at       ON chat_sessions TYPE datetime DEFAULT time::now();
 DEFINE FIELD IF NOT EXISTS updated_at       ON chat_sessions TYPE datetime DEFAULT time::now();
@@ -1140,10 +1135,6 @@ DEFINE FIELD IF NOT EXISTS target_doc_id ON chat_sessions TYPE option<string>;
 -- INVARIANT: switching away from agent forces agent_auto=false so re-entering
 -- agent mode always starts in confirm mode (no stale auto-apply grant).
 DEFINE FIELD OVERWRITE agent_auto ON chat_sessions TYPE option<bool> DEFAULT false;
--- WHY: the agent is never confined to a text span — no `has_region` column. This
--- REMOVE is the fresh-DB twin of the chat_has_region_drop migration (which covers
--- DBs created while the column lived).
-REMOVE FIELD IF EXISTS has_region ON chat_sessions;
 -- ARCH (plan: session-title-from-the-harness): the session title is minted by
 -- the harness titler and relayed as session/title; the backend's relay write
 -- lands ONLY while this flag is falsy. A PATCH title is a USER rename and sets
@@ -1232,10 +1223,6 @@ DEFINE FIELD IF NOT EXISTS origin_persona_id ON chat_sessions TYPE option<string
 
 -- ARCH: what conversation memory this chat received —
 -- {message_id: the user message of the turn that carried it, chats: [{sid, date}],
--- threads: [{sid, message_id, title}]: the «Left open» topics its block carried, as
--- their lines addressed them — the ONLY topics the agent may close (close_topic
--- refuses every other); the title is stored as shown because one exchange may
--- open several topics,
 -- error: why the persona's memory is off | NONE,
 -- persona_id: the persona the block was built for; a different current persona
 -- rebuilds and overwrites}. NONE = nothing decided yet.
@@ -1263,25 +1250,9 @@ DEFINE FIELD IF NOT EXISTS memory.persona_id ON chat_sessions TYPE option<string
 DEFINE FIELD IF NOT EXISTS memory.chats ON chat_sessions TYPE option<array<object>>;
 DEFINE FIELD IF NOT EXISTS memory.chats[*].sid ON chat_sessions TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS memory.chats[*].date ON chat_sessions TYPE option<string>;
-DEFINE FIELD IF NOT EXISTS memory.threads ON chat_sessions TYPE option<array<object>>;
-DEFINE FIELD IF NOT EXISTS memory.threads[*].sid ON chat_sessions TYPE option<string>;
-DEFINE FIELD IF NOT EXISTS memory.threads[*].message_id ON chat_sessions TYPE option<string>;
-DEFINE FIELD IF NOT EXISTS memory.threads[*].title ON chat_sessions TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS memory.error ON chat_sessions TYPE option<string>;
 -- How many «In effect now» regime lines the block carried; > 0 marks it final like chats.
 DEFINE FIELD IF NOT EXISTS memory.regimes ON chat_sessions TYPE option<int>;
--- Topics the agent marked open in THIS conversation on the user's words (`open_topic`,
--- routes/tool_api/chat_recall.py) — on the session because the chat may have no toc yet.
--- «Left open» lists them beside the labelled ones; close_topic closes them in place.
-DEFINE FIELD IF NOT EXISTS opened_topics ON chat_sessions TYPE option<array<object>>;
-DEFINE FIELD IF NOT EXISTS opened_topics[*].message_id ON chat_sessions TYPE option<string>;
-DEFINE FIELD IF NOT EXISTS opened_topics[*].title ON chat_sessions TYPE option<string>;
-DEFINE FIELD IF NOT EXISTS opened_topics[*].outcome ON chat_sessions TYPE option<string>;
-DEFINE FIELD IF NOT EXISTS opened_topics[*].outcome_quote ON chat_sessions TYPE option<string>;
-DEFINE FIELD IF NOT EXISTS opened_topics[*].opened_by ON chat_sessions TYPE option<string>;
-DEFINE FIELD IF NOT EXISTS opened_topics[*].opened_at ON chat_sessions TYPE option<string>;
-DEFINE FIELD IF NOT EXISTS opened_topics[*].closed_at ON chat_sessions TYPE option<string>;
-DEFINE FIELD IF NOT EXISTS opened_topics[*].closed_in ON chat_sessions TYPE option<string>;
 
 -- ARCH: what earlier conversations this chat was reminded of on its own — the
 -- persona auto-recall (backend/chat_auto_recall.py):
@@ -1338,22 +1309,16 @@ DEFINE INDEX IF NOT EXISTS chat_chunks_embedding_hnsw ON chat_chunks
 
 -- ARCH: chat tables of contents — one row per labelled chat (id = the chat
 -- session id), written by the chat-topics reconcile
--- (jobs/tasks/chat_topics.py) from `messages`, and — one topic's outcome at a
--- time — by the agent's `close_topic` (routes/tool_api/chat_recall.py) on the
--- user's words. A row lives as long as its
+-- (jobs/tasks/chat_topics.py) from `messages`. A row lives as long as its
 -- chat; an edited labelled exchange drops the topics that cover it and
 -- re-labels those exchanges. Exchanges are keyed by the USER message id,
 -- never by position. frozen_ids ⊆ labelled_ids; labelled_hashes is aligned
 -- to labelled_ids, each the exchange's content-only hash (exchange_hash) —
 -- a changed hash or a missing id drops every topic covering that id, and
--- the row when none is left. `version` absent = 1: topics without kind,
--- outcome and marks; 2 adds kind, outcome, marks; 3 adds facts (each tied to
+-- the row when none is left. `version` absent = 1: topics without kind
+-- and marks; 2 adds kind, marks; 3 adds facts (each tied to
 -- the exchange it came from) — an older version is re-labelled by the
--- reconcile. A topic the user closed carries `closed_at` (ISO) and
--- `closed_in` (the chat that closed it) beside its `done` / `rejected`
--- outcome: the labeller never writes them, its save carries them onto a
--- topic it re-creates (save_toc), and a continued topic's fresh outcome
--- reopens it (_join drops them). Visibility is decided at READ time through
+-- reconcile. Visibility is decided at READ time through
 -- recall_search.visible_sessions; a row here proves nothing about
 -- visibility.
 DEFINE TABLE IF NOT EXISTS chat_tocs SCHEMAFULL;
@@ -1370,7 +1335,6 @@ DEFINE FIELD IF NOT EXISTS topics[*].synopsis    ON chat_tocs TYPE string;
 DEFINE FIELD IF NOT EXISTS topics[*].message_ids ON chat_tocs TYPE array<string>;
 DEFINE FIELD IF NOT EXISTS topics[*].frozen      ON chat_tocs TYPE bool;
 DEFINE FIELD IF NOT EXISTS topics[*].kind        ON chat_tocs TYPE option<string>;
-DEFINE FIELD IF NOT EXISTS topics[*].outcome     ON chat_tocs TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS topics[*].marks       ON chat_tocs TYPE option<array<object>>;
 DEFINE FIELD IF NOT EXISTS topics[*].marks[*].about    ON chat_tocs TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS topics[*].marks[*].attitude ON chat_tocs TYPE option<string>;
@@ -1378,11 +1342,6 @@ DEFINE FIELD IF NOT EXISTS topics[*].marks[*].quote    ON chat_tocs TYPE option<
 DEFINE FIELD IF NOT EXISTS topics[*].facts       ON chat_tocs TYPE option<array<object>>;
 DEFINE FIELD IF NOT EXISTS topics[*].facts[*].text       ON chat_tocs TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS topics[*].facts[*].message_id ON chat_tocs TYPE option<string>;
-DEFINE FIELD IF NOT EXISTS topics[*].closed_at   ON chat_tocs TYPE option<string>;
-DEFINE FIELD IF NOT EXISTS topics[*].closed_in   ON chat_tocs TYPE option<string>;
--- The user's words that left an open/postponed topic so — without them it is not open
--- (is_open, jobs/tasks/chat_topics_answer.py).
-DEFINE FIELD IF NOT EXISTS topics[*].outcome_quote ON chat_tocs TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS version       ON chat_tocs TYPE option<int>;
 DEFINE INDEX IF NOT EXISTS idx_chat_tocs_user_project ON chat_tocs FIELDS user_id, project_id;
 

@@ -1,6 +1,6 @@
 """Staged artifacts — ephemeral zip transport for the subtree Markdown tools.
 
-The domain mapper (tree ⇄ folder) lives in backend/subtree_md.py; this module
+The domain mapper (tree ⇄ folder) lives in backend/subtree_md/; this module
 is the staged-zip HALF of the byte channel both directions share (see
 SYSTEM: mcp-upload-url / the download route in routes/files.py for the
 node-file halves). An export stages a built zip and serves it by a signed

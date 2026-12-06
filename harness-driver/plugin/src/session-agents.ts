@@ -24,6 +24,7 @@ import type { ModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { SessionHandleClosedError } from '@deepseek-ai/dsh-session-persistence'
 
 import { turnFailureLine } from './map.ts'
+import type { TitleSession } from './session-title.ts'
 import { timeStampMessage } from './time-stamps.ts'
 import { collapseToolTraces } from './tool-trace.ts'
 import {
@@ -99,6 +100,9 @@ export interface SessionAgentDeps {
   idleMs: number
   /** The context_usage frame at a turn's end (null = emit nothing). */
   contextUsage(session: unknown, cap: number): Record<string, unknown> | null
+  /** The chat title's one re-derivation after a turn's close (session-title.ts:
+   * fire-and-forget; the module decides from the log whether it is due). */
+  retitle(session: TitleSession): void
 }
 
 // WHY 10 minutes: a live agent holds its session's writer lock and its
@@ -442,10 +446,18 @@ function sessionWatch(entry: SessionAgent): (session: any, ev: any) => void {
 /** Close the Lore turn once the agent is idle AND its subagent tree settled —
  * dsh's own host loop (bundle/headless `whenIdle` + `waitForTreeWork`): a
  * settlement notice wakes the idle parent, so the parent's answer to it is
- * part of the same Lore turn. */
+ * part of the same Lore turn. The title's re-derivation is requested at the
+ * close — HERE, not on `agent/status` idle: a parent with subagents goes
+ * idle and is woken again by their settlement, so an idle can carry an
+ * intermediate answer; the turn's close is where the first exchange really
+ * ends. */
 async function awaitTreeThenClose(entry: SessionAgent): Promise<void> {
   const subagents = (entry.deps.ctx as any).get?.('subagents')
-  if (!subagents) { closeOpenTurn(entry); return }
+  if (!subagents) {
+    closeOpenTurn(entry)
+    entry.deps.retitle(entry.agent.session)
+    return
+  }
   entry.treeWait = true
   try {
     while (true) {
@@ -462,6 +474,7 @@ async function awaitTreeThenClose(entry: SessionAgent): Promise<void> {
     entry.treeWait = false
   }
   closeOpenTurn(entry)
+  entry.deps.retitle(entry.agent.session)
   if (entry.agent.status === 'idle') scheduleIdleDispose(entry)
 }
 

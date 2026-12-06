@@ -1,11 +1,8 @@
 """Tool-argument models split by tool domain; the package root re-exports every public name."""
 from models.tools.chat_recall import (
-    ToolCloseTopic,
     ToolExportChat,
     ToolListMyChats,
-    ToolListOpenTopics,
     ToolMoveChat,
-    ToolOpenTopic,
     ToolReadMyChat,
     ToolSearchMyChats,
     ToolSetChatPersona,
@@ -63,7 +60,12 @@ from models.tools.tables import (
     ToolEditTableCell,
     ToolTableCellEdit,
 )
-from models.tools.tasks import ToolClaimTask, ToolNextTask, ToolSetTaskStatus
+from models.tools.tasks import (
+    ToolClaimTask,
+    ToolListTasks,
+    ToolNextTask,
+    ToolSetTaskStatus,
+)
 
 __all__ = [
     "RunId",
@@ -76,7 +78,6 @@ __all__ = [
     "ToolAppendDocument",
     "ToolApply",
     "ToolClaimTask",
-    "ToolCloseTopic",
     "ToolCreateDocument",
     "ToolCreateTable",
     "ToolDiffDocumentVersions",
@@ -94,12 +95,11 @@ __all__ = [
     "ToolImportSubtreeMd",
     "ToolListDocumentVersions",
     "ToolListMyChats",
-    "ToolListOpenTopics",
     "ToolListSecrets",
     "ToolMoveChat",
     "ToolMoveDocument",
+    "ToolListTasks",
     "ToolNextTask",
-    "ToolOpenTopic",
     "ToolReadDocument",
     "ToolReadMyChat",
     "ToolRenameDocument",

@@ -7,7 +7,7 @@ its PROJECTION, written by ONE `content_flushed` subscriber and nothing else
 (a second writer of one fact drifts silently — the same argument as the
 edges.py header). Tasks are documents with properties plus a convention on
 top; this module owns the properties half (find_documents + visibility), the
-convention half (next_task / claim_task) is task_convention.py.
+convention half (next_task / claim_task) is the task_convention/ package.
 
 # ARCH (one splitter): the frontmatter grammar is parse_persona's regex,
 # moved HERE verbatim (persona_settings imports it back), so a persona that works

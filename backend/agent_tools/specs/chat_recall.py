@@ -86,8 +86,8 @@ LIST_MY_CHATS_TOOL: dict = {
             "chat), `document_title`, `created_at`, `last_message_at`, "
             "`message_count` (live messages; a chat with none stays listed at 0). "
             "`with_topics: true` adds each chat's table of contents: `topics` "
-            "(`[{title, synopsis, kind, outcome, marks, facts, turn, message_id}]` in chat "
-            "order, or null while the chat has none; `kind`, `outcome`, `marks` and "
+            "(`[{title, synopsis, kind, marks, facts, turn, message_id}]` in chat "
+            "order, or null while the chat has none; `kind`, `marks` and "
             "`facts` are left out where not noted; a mark's `quote` is the user's own words "
             "behind that `attitude` to `about`, or the mood of the talk when `about` "
             "is empty; a fact (`{text, turn, message_id}`) is the labeller's note of "
@@ -166,9 +166,9 @@ READ_MY_CHAT_TOOL: dict = {
             "`offset` = `next_offset`) and never count characters yourself. "
             "`total_turns` counts turns after deleted messages are dropped. "
             "The first page (`from_turn` 0) also carries the chat's table of "
-            "contents: `topics` (`[{title, synopsis, kind, outcome, marks, facts, turn, "
+            "contents: `topics` (`[{title, synopsis, kind, marks, facts, turn, "
             "message_id}]` in chat order, or null while the chat has none; `kind`, "
-            "`outcome`, `marks` and `facts` are left out where not noted; a mark's `quote` is "
+            "`marks` and `facts` are left out where not noted; a mark's `quote` is "
             "the user's own words behind that `attitude` to `about`, or the mood of "
             "the talk when `about` is empty; a fact (`{text, turn, message_id}`) is "
             "the labeller's note of what was established in the topic, at the "
@@ -275,108 +275,6 @@ EXPORT_CHAT_TOOL: dict = {
                     "type": "string",
                     "description": "The chat to export; omit to export THIS chat.",
                 },
-            },
-        },
-    },
-}
-
-# WHY mutating without `apply`: open and close change stored state by the user's own
-# words, which ARE the confirmation — so they are never held by the mid-turn gate
-# (holdable_names: no `apply` field) and raise no confirmation_required.
-CLOSE_TOPIC_TOOL: dict = {
-    "type": "function",
-    "mutating": True,
-    "function": {
-        "name": "close_topic",
-        "description": (
-            "Close one open topic of the user's chats — from `# Left open` or from "
-            "`list_open_topics` — when the user says plainly that it is settled (`done`) "
-            "or no longer relevant (`rejected`). Address it by `chat_id` and `message_id` "
-            "(the topic's first message, as the line or row shows it); add `title` only "
-            "when a refusal says several topics start at that message. Only on the user's "
-            "explicit words in this conversation: when you merely suspect a topic is "
-            "settled, ask them. Returns `{closed: true, title}`; a topic already closed is "
-            "answered the same way without a change. A chat that is not one of the user's "
-            "visible chats is refused — read the refusal's detail. This conversation's "
-            "`# Left open` block is built once: the closed topic stays listed there and "
-            "is gone from the next conversation's."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "chat_id": {"type": "string", "description": "The topic's chat."},
-                "message_id": {"type": "string", "description": "The topic's first message."},
-                "title": {"type": "string",
-                          "description": "The topic's title — only to tell apart topics "
-                                         "that start at the same message."},
-                "outcome": {
-                    "type": "string",
-                    "enum": ["done", "rejected"],
-                    "description": "`done`: the user said the topic is settled; "
-                                   "`rejected`: the user said it is no longer relevant.",
-                },
-            },
-            "required": ["chat_id", "message_id", "outcome"],
-        },
-    },
-}
-
-OPEN_TOPIC_TOOL: dict = {
-    "type": "function",
-    "mutating": True,
-    "function": {
-        "name": "open_topic",
-        "description": (
-            "Mark a topic of THIS conversation as left open, when the user says in their "
-            "own words that they will come back to it (`open`) or puts it off (`postponed`): "
-            "«вернёмся к этому», «потом доделаем», «давай позже», «оставь открытым». "
-            "`message_id` is the user's message that said so (from this conversation), "
-            "`quote` their words copied exactly from that message (up to 10 words), `title` "
-            "a short name of the topic. A conversation that merely ended without a result "
-            "is not open — do not call this on your own guess. From the next conversation "
-            "on the topic appears in `# Left open` until the user closes it. Returns "
-            "`{opened: true, title, chat_id, message_id}`; a quote that does not stand in "
-            "that message is refused."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "message_id": {"type": "string",
-                               "description": "The user's message in this conversation "
-                                              "that left the topic open."},
-                "title": {"type": "string", "description": "A short name of the topic."},
-                "quote": {"type": "string",
-                          "description": "The user's words from that message, copied exactly."},
-                "outcome": {"type": "string", "enum": ["open", "postponed"],
-                            "description": "`open` (default): to come back to; "
-                                           "`postponed`: put off."},
-            },
-            "required": ["message_id", "title", "quote"],
-        },
-    },
-}
-
-LIST_OPEN_TOPICS_TOOL: dict = {
-    "type": "function",
-    "mutating": False,
-    "function": {
-        "name": "list_open_topics",
-        "description": (
-            "List the user's open topics — what they left open in earlier chats with you. "
-            "By default exactly the `# Left open` list this conversation received (what "
-            "the user sees in the chat's memory row), as each topic stands now: a topic "
-            "closed since is left out. `all: true` lists every open topic of the user's "
-            "chats with you, with no limit and no age window — use it only when the user "
-            "asks for all of them. Rows `{chat_id, message_id, title, date, outcome, "
-            "quote}`: `quote` is the user's words that left it open; close one with "
-            "`close_topic` (same `chat_id`, `message_id`)."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "all": {"type": "boolean",
-                        "description": "Every open topic, no limit and no window "
-                                       "(default false: the `# Left open` list)."},
             },
         },
     },

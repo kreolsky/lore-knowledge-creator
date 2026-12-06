@@ -68,6 +68,47 @@ FIND_DOCUMENTS_TOOL: dict = {
     },
 }
 
+LIST_TASKS_TOOL: dict = {
+    "type": "function",
+    "mutating": False,
+    "function": {
+        "name": "list_tasks",
+        "description": (
+            "List the project's task lists with their open tasks — use it to "
+            "answer «какие задачи?» and to find the list a new task goes "
+            "into. A list is the subtree governed by a task schema document "
+            "(`type: schema`, `schema_for: task`); its header may name the "
+            "list with `project: <name>` and `aliases: [<synonym>, ...]` — "
+            "match the person's words to these yourself; a list with "
+            "`project: null` is named by its container document's title "
+            "(`container_id`, null = the top level). Returns {lists: "
+            "[{schema_id, container_id, project, aliases, counts: "
+            "{<status>: n}, tasks: [{id, title, status, priority, "
+            "assignee}]}], current_chat}. `tasks` holds the tasks whose "
+            "status is not a closed one (at most 50; `counts` is complete). "
+            "A list whose schema is broken comes as {schema_id, "
+            "container_id, error} — report it, the other lists stay valid. "
+            "`current_chat` is this chat's id (null off a chat): write it "
+            "into a new task's header as `source_chat: <id>`; "
+            "from another chat, read_my_chat(chat_id=<id>) opens it again "
+            "for its author while it is visible to chat search."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "under": {
+                    "type": "string",
+                    "description": (
+                        "Only the list governing this document (the schema "
+                        "nearest up the tree from it). Omit: every list."
+                    ),
+                },
+            },
+            "required": [],
+        },
+    },
+}
+
 NEXT_TASK_TOOL: dict = {
     "type": "function",
     "mutating": False,

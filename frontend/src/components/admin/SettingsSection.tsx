@@ -67,7 +67,7 @@ export function SettingsSection({ tab }: { tab: SettingsTabId }) {
 
   // Registry order preserved; ALL same-section entries merge into one group
   // (first appearance wins the position). INVARIANT: one group per section
-  // name. Why: the group is keyed by its section, and config.py may aim two
+  // name. Why: the group is keyed by its section, and the config package may aim two
   // non-adjacent declaration blocks at the same section — a second group
   // with the same key made React duplicate/pin the heading across tab switches.
   const groups = useMemo(() => {

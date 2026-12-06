@@ -15,7 +15,7 @@ RUN python artifact_lib/fetch.py
 # WHY: the release version is baked into the image, not declared in .env. With a
 # moving tag (`stable`) a .env-declared version can disagree with the digest
 # actually pulled; a self-reported version is what makes the moving tag safe to
-# run. Unset (a local build) reads as empty, which config.py folds to "dev".
+# run. Unset (a local build) reads as empty, which config/infra.py folds to "dev".
 ARG APP_VERSION
 ENV APP_VERSION=${APP_VERSION}
 # INVARIANT: single web worker only. Collab session state (routes/collab/registry._sessions)

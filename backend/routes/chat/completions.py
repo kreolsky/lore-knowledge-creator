@@ -19,7 +19,7 @@
 # ARCH: the queue is dsh's inbox — a send is ALWAYS handed to the driver,
 # which queues it behind a running turn. There is no admission lock and no
 # tail check, and no rows are written here: the user + assistant pair is
-# minted when dsh claims the message (driver.channel `lore/claim`), from the
+# minted when dsh claims the message (driver.subscription `lore/claim`), from the
 # facts the send's prep carries.
 #
 # ARCH: the driver owns every turn; the POST /completions answer is JSON

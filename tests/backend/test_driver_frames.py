@@ -1,24 +1,27 @@
 """The backend relay layer after the translator's death (plan
-lore-renders-dsh-conversation step 3): `driver.frames` is no longer a
-VOCABULARY — it accumulates the backend's own facts off the verbatim
-`dsh_event` frames, mints the two backend-product lore events, and relays
-everything else byte-identical. The units under test:
+lore-renders-dsh-conversation step 3) and its split by frame kind (plan
+split-driver-relay-files): `driver.frames` is no longer a VOCABULARY — it
+accumulates the backend's own facts off the verbatim `dsh_event` frames,
+mints the two backend-product lore events, and relays everything else
+byte-identical. The units under test, each at its owning module:
 
-- `_TurnProjection` — the accumulation (content / model / the
-  finished-step count / the driver_seq stamp) and the abnormal writes;
-- `_relay_frame` — the dispatch (dsh_event → arm, accumulate frames, error
-  frame, everything else verbatim);
-- `_lore_event` — the backend-minted lore envelope, whose fractional offsets
-  PIN the parity with the browser's LORE_SEQ_OFFSETS (lore-events.ts);
-- the reload attach mints (`attach_reload_lore_mints`) — the backend products
-  a reload re-derives from the rows, anchored where the live mints were;
-- the image-gen anchors — the LAUNCHER's `resolve_image_gen_anchor` over
-  the same driver replay the reload reads, and the worker's settled/running
-  frame builders over that frozen anchor (one producer: live == reload by
-  construction, pinned by calling both).
+- `_TurnProjection` (`driver.projection`) — the accumulation (content / model
+  / the finished-step count / the driver_seq stamp) and the abnormal writes;
+- `_relay_frame` (`driver.frames`) — the dispatch (dsh_event → arm,
+  accumulate frames, error frame, everything else verbatim);
+- `_lore_event` (`driver.lore_events`) — the backend-minted lore envelope,
+  whose fractional offsets PIN the parity with the browser's LORE_SEQ_OFFSETS
+  (lore-events.ts);
+- the reload attach mints (`driver.reload_mints.attach_reload_lore_mints`) —
+  the backend products a reload re-derives from the rows, anchored where the
+  live mints were;
+- the image-gen anchors (`driver.image_gen`) — the LAUNCHER's
+  `resolve_image_gen_anchor` over the same driver replay the reload reads,
+  and the worker's settled/running frame builders over that frozen anchor
+  (one producer: live == reload by construction, pinned by calling both).
 
 The offsets are mirrored LITERALS: the plugin package's import graph cannot
-reach the backend, so `driver.frames._lore_event` restates
+reach the backend, so `driver.lore_events._lore_event` restates
 LORE_SEQ_OFFSETS (harness-driver/conversation/src/lore-events.ts). The TS
 side is pinned by its own tests (map.test.ts asserts 7.5 / 9.7); THIS file
 pins the Python side. Change both together or a reload lands elsewhere than
@@ -28,11 +31,14 @@ import json
 from unittest.mock import AsyncMock
 
 import driver.frames
+import driver.image_gen
+import driver.projection
+import driver.reload_mints
 from driver.timeline import DriverTimelineUnavailable
 
 
-def _turn(session_id: str = "chat-1") -> driver.frames._TurnProjection:
-    return driver.frames._TurnProjection(
+def _turn(session_id: str = "chat-1") -> driver.projection._TurnProjection:
+    return driver.projection._TurnProjection(
         assistant_msg_id="m1", persist_content=AsyncMock(),
         persist_extras=AsyncMock(),
         persist_turn_seq=AsyncMock(), session_id=session_id,
@@ -104,7 +110,7 @@ async def test_turn_start_sets_the_turn_coordinate_and_warns_without_one(caplog)
 async def test_driver_seq_stamp_carries_the_turns_dsh_session():
     """The stamp is the pair: the seq plus the dsh session the turn ran in
     (a seq names a boundary only inside its own session's log)."""
-    turn = driver.frames._TurnProjection(
+    turn = driver.projection._TurnProjection(
         assistant_msg_id="m1", persist_content=AsyncMock(),
         persist_extras=AsyncMock(),
         persist_turn_seq=AsyncMock(), session_id="chat-1",
@@ -200,7 +206,7 @@ async def test_reload_halt_mints_at_the_stored_anchor_with_its_turn():
     stood — inside its own turn, carrying the turn coordinate."""
     row = {"message_id": "m-ab", "created_at": "1",
            "halt": {"reason": "turn_timeout", "steps": 3, "anchor_seq": 7, "turn": 2}}
-    await driver.frames.attach_reload_lore_mints(
+    await driver.reload_mints.attach_reload_lore_mints(
         [row], tail_seq=42, session_id="chat-1")
     mint = row["frames"][0]
     assert mint["type"] == "lore/halt"
@@ -215,7 +221,7 @@ async def test_reload_halt_mints_every_anchored_row():
            "halt": {"reason": "disconnected", "anchor_seq": 4, "turn": 1}}
     new = {"message_id": "m-new", "created_at": "2",
            "halt": {"reason": "turn_timeout", "anchor_seq": 9, "turn": 2}}
-    await driver.frames.attach_reload_lore_mints(
+    await driver.reload_mints.attach_reload_lore_mints(
         [old, new], tail_seq=30, session_id="chat-1")
     assert old["frames"][0]["seq"] == 4.7
     assert old["frames"][0]["data"]["turn"] == 1
@@ -227,7 +233,7 @@ async def test_reload_halt_legacy_rows_keep_the_newest_only_tail():
     tail — so exactly one of them, the newest, still mints there."""
     old = {"message_id": "m-old", "created_at": "1", "halt": {"reason": "disconnected"}}
     new = {"message_id": "m-new", "created_at": "2", "halt": {"reason": "turn_timeout"}}
-    await driver.frames.attach_reload_lore_mints(
+    await driver.reload_mints.attach_reload_lore_mints(
         [old, new], tail_seq=30, session_id="chat-1")
     assert old.get("frames") is None
     assert new["frames"][0]["seq"] == 30.7
@@ -241,7 +247,7 @@ async def test_reload_halt_anchor_collision_drops_one_and_warns(caplog):
                 "halt": {"reason": "turn_timeout", "anchor_seq": 30, "turn": 2}}
     legacy = {"message_id": "m-leg", "created_at": "2", "halt": {"reason": "disconnected"}}
     with caplog.at_level("WARNING"):
-        await driver.frames.attach_reload_lore_mints(
+        await driver.reload_mints.attach_reload_lore_mints(
             [anchored, legacy], tail_seq=30, session_id="chat-1")
     assert anchored["frames"][0]["seq"] == 30.7
     assert legacy.get("frames") is None
@@ -254,7 +260,7 @@ async def test_reload_halt_two_anchored_rows_at_one_seq_drop_the_later(caplog):
     twin = {"message_id": "m-b", "created_at": "2",
             "halt": {"reason": "disconnected", "anchor_seq": 5, "turn": 2}}
     with caplog.at_level("WARNING"):
-        await driver.frames.attach_reload_lore_mints(
+        await driver.reload_mints.attach_reload_lore_mints(
             [anchored, twin], tail_seq=99, session_id="chat-1")
     assert anchored["frames"][0]["seq"] == 5.7
     assert twin.get("frames") is None
@@ -276,7 +282,7 @@ async def test_reload_image_gen_step_without_call_id_mints_nothing(monkeypatch, 
         "gen_steps": [{"tool": "generate_image", "run_id": "run-1",
                        "image_ref_ids": ["ref-1"]}],
     }
-    await driver.frames.attach_reload_lore_mints([row], tail_seq=4, session_id="c")
+    await driver.reload_mints.attach_reload_lore_mints([row], tail_seq=4, session_id="c")
     assert not [f for f in row["frames"] if f.get("type") == "lore/image-gen"]
     assert "run-1" in caplog.text
 
@@ -304,12 +310,13 @@ def _stub_replay(monkeypatch, replay=None, *, unavailable=False, forbidden=False
         if unavailable:
             raise DriverTimelineUnavailable("line down")
         return replay
-    monkeypatch.setattr(driver.frames, "fetch_session_entries", _fetch)
+    monkeypatch.setattr(driver.image_gen, "fetch_session_entries", _fetch)
 
 
 def _stub_live_refs(monkeypatch, live=None, *, boom=False, seen=None):
     """The ONE seam of the reload mint's deleted-image filter: the live-ref
-    query (`driver.frames._live_image_ref_ids`). Default (`live=None`) echoes
+    query, patched at its read site (`driver.reload_mints._live_image_ref_ids`;
+    the query itself lives in driver.image_gen). Default (`live=None`) echoes
     every id as live; `boom` simulates the query failing; `seen` records each
     page's queried ids."""
     async def _live(ids):
@@ -318,7 +325,7 @@ def _stub_live_refs(monkeypatch, live=None, *, boom=False, seen=None):
         if boom:
             raise RuntimeError("db down")
         return set(ids) if live is None else live
-    monkeypatch.setattr(driver.frames, "_live_image_ref_ids", _live)
+    monkeypatch.setattr(driver.reload_mints, "_live_image_ref_ids", _live)
 
 
 def _row_with_image_run(ref_ids, *, call_id="call-gen"):
@@ -342,7 +349,7 @@ async def test_reload_mint_live_query_failure_keeps_ids_verbatim(monkeypatch, ca
     row = _row_with_image_run(["ref-1", "ref-2"])
     _stub_live_refs(monkeypatch, boom=True)
     with caplog.at_level("WARNING"):
-        await driver.frames.attach_reload_lore_mints(
+        await driver.reload_mints.attach_reload_lore_mints(
             [row], tail_seq=9, session_id="c")
     mint = next(f for f in row["frames"] if f["type"] == "lore/image-gen")
     assert mint["data"]["imageRefIds"] == ["ref-1", "ref-2"]
@@ -353,14 +360,14 @@ async def test_resolve_without_a_call_id_returns_none(monkeypatch):
     """No dispatching call id — no anchor. The replay is never even read (the
     stub forbids the read)."""
     _stub_replay(monkeypatch, forbidden=True)
-    assert await driver.frames.resolve_image_gen_anchor("src-1", "") is None
+    assert await driver.image_gen.resolve_image_gen_anchor("src-1", "") is None
 
 
 async def test_resolve_on_an_unreadable_timeline_returns_none(monkeypatch, caplog):
     """The driver could not serve the replay — best-effort anchor, loud miss."""
     _stub_replay(monkeypatch, unavailable=True)
     with caplog.at_level("WARNING"):
-        anchor = await driver.frames.resolve_image_gen_anchor("src-1", "call-gen")
+        anchor = await driver.image_gen.resolve_image_gen_anchor("src-1", "call-gen")
     assert anchor is None
     assert "call-gen" in caplog.text
 
@@ -374,7 +381,7 @@ def test_running_frames_ladder_below_the_settled_offset():
     non-appended Match seq throws)."""
     anchor = {"seq": 3, "turn": 1}
     frames = [
-        driver.frames.image_gen_running_frame(anchor, "run-1", phase)
+        driver.image_gen.image_gen_running_frame(anchor, "run-1", phase)
         for phase in ("refining", "queued", "generating", "downloading")
     ]
     seqs = [f["seq"] for f in frames]
@@ -387,11 +394,11 @@ def test_running_frames_ladder_below_the_settled_offset():
         }
         assert frame["ignorable"] is True
     # An unknown phase still appends below the settled offset.
-    unknown = driver.frames.image_gen_running_frame(anchor, "run-1", "encoding")
+    unknown = driver.image_gen.image_gen_running_frame(anchor, "run-1", "encoding")
     assert 3.5 < unknown["seq"] < 3.6 and unknown["seq"] > seqs[-1]
     # No anchor seq (the launcher's resolve missed) — no frame at all.
-    assert driver.frames.image_gen_running_frame({}, "run-1", "refining") is None
-    assert driver.frames.image_gen_running_frame(
+    assert driver.image_gen.image_gen_running_frame({}, "run-1", "refining") is None
+    assert driver.image_gen.image_gen_running_frame(
         {"seq": "3", "turn": 1}, "run-1", "refining") is None
 
 
@@ -400,10 +407,10 @@ async def test_reload_compaction_mint_rides_its_frame(monkeypatch):
         assert (session_id, compaction_id) == ("src-1", "cpt-9")
         return False, None
 
-    monkeypatch.setattr(driver.frames, "_compaction_mint_outcome", fake_outcome)
+    monkeypatch.setattr(driver.reload_mints, "_compaction_mint_outcome", fake_outcome)
     cpt = _dsh(7, "compaction/end", {"compactionId": "cpt-9", "turn": 2})
     row = {"message_id": "m1", "created_at": "1", "frames": [cpt]}
-    await driver.frames.attach_reload_lore_mints([row], tail_seq=9, session_id="src-1")
+    await driver.reload_mints.attach_reload_lore_mints([row], tail_seq=9, session_id="src-1")
     mint = row["frames"][1]
     assert mint["type"] == "lore/compaction-mint"
     assert mint["seq"] == 7.8
@@ -414,14 +421,14 @@ async def test_reload_compaction_skips_failed_and_malformed_frames(monkeypatch):
     async def boom(session_id, compaction_id):  # pragma: no cover — must not be called
         raise AssertionError("no outcome should be minted for these frames")
 
-    monkeypatch.setattr(driver.frames, "_compaction_mint_outcome", boom)
+    monkeypatch.setattr(driver.reload_mints, "_compaction_mint_outcome", boom)
     row = {"message_id": "m1", "created_at": "1", "frames": [
         _dsh(7, "compaction/end", {"compactionId": "c", "error": "compaction failed"}),
         _dsh(8, "compaction/end", {"compactionId": ""}),
         _dsh(9, "compaction/end", None),
         _dsh(None, "compaction/end", {"compactionId": "c2"}),
     ]}
-    await driver.frames.attach_reload_lore_mints([row], tail_seq=9, session_id="s")
+    await driver.reload_mints.attach_reload_lore_mints([row], tail_seq=9, session_id="s")
     assert not [f for f in row["frames"] if f.get("type") == "lore/compaction-mint"]
 
 
@@ -458,5 +465,5 @@ async def test_live_image_ref_ids_against_the_real_delete(client, collab_ref_pro
     assert resp.status_code == 200, resp.text
 
     missing = str(uuid.uuid4())
-    live = await driver.frames._live_image_ref_ids([deleted_ref, kept_ref, missing])
+    live = await driver.image_gen._live_image_ref_ids([deleted_ref, kept_ref, missing])
     assert live == {kept_ref}

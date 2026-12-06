@@ -29,7 +29,7 @@ that works as a persona can never disagree with the props grammar.
 # (users.agent_defaults), then the persona's frontmatter; each layer overrides
 # only the keys it names, strongest last (resolve_agent_settings). AGENT_KEYS is
 # the ONE description of a cascaded key: the frontmatter parse, the admin
-# setting names it declares (config.py) and the profile endpoint
+# setting names it declares (config/agent_defaults.py) and the profile endpoint
 # (routes/cabinet_agent.py) all read it. Every number is clamped to its admin
 # ceiling whatever layer set it. The body, `base_prompt`, the skill lists and
 # `regimes_under` are persona-only.
@@ -67,9 +67,6 @@ class PersonaSettings:
     # The memory block's chat order: "recent" (newest first) or "document"
     # (chats under the current document's subtree first, then newest).
     chat_memory_order: str = "recent"
-    # How many of the newest left-open / put-off topics lead the memory block
-    # («Left open», chat_memory); 0 = none, the default. Meaningful only while memory is ON.
-    chat_threads: int = 0
     # The regimes folder (`regimes_under`): a Lore link or bare id, kept raw —
     # resolved to an id where the regimes are read (chat_memory.regimes_text).
     regimes_under: str | None = None
@@ -246,13 +243,23 @@ def _unreadable(raw: str, warning: str, asks_memory: bool, asks_recall: bool) ->
     )
 
 
+#: What a persona gets when its skill list is unreadable — said in the complaint,
+#: so the person learns how the agent behaves, not only that the key is wrong.
+_SKILL_LIST_FALLBACK = {
+    "skills": "nothing extra is preloaded",
+    "allow": "every skill stays visible",
+    "deny": "no skill is hidden",
+}
+
+
 def _persona_skills(value: object, warnings: list[str], key: str) -> tuple[str, ...]:
     """A skill-name-or-mask list (`skills`, `allow`, `deny`): non-empty strings,
     deduplicated in order; anything else warns."""
     if value is None:
         return ()
     if not isinstance(value, list):
-        warnings.append(f"{key} must be a list of skill names, got {type(value).__name__}")
+        warnings.append(f"{key} must be a list of skill names, got {type(value).__name__}"
+                        f" — {_SKILL_LIST_FALLBACK[key]}")
         return ()
     names = [v.strip() for v in value if isinstance(v, str) and v.strip()]
     if len(names) != len(value):
@@ -296,10 +303,6 @@ AGENT_KEYS: dict[str, AgentKey] = {
     "chat_recall_budget": AgentKey(
         "int", 0, _int_from(0), f"chat_recall_budget must be a non-negative integer, got {{value!r}} {_INHERITED}",
         admin="AGENT_DEFAULT_CHAT_RECALL_BUDGET", ceiling="CHAT_RECALL_MAX_TOKENS"),
-    # «Left open» costs budget, so the built-in count is none.
-    "chat_threads": AgentKey(
-        "int", 0, _int_from(0), f"chat_threads must be a non-negative integer, got {{value!r}} {_INHERITED}",
-        admin="AGENT_DEFAULT_CHAT_THREADS", ceiling="CHAT_THREADS_MAX"),
     "chat_memory_order": AgentKey(
         "choice", "recent", lambda value: value in MEMORY_ORDERS,
         f"chat_memory_order must be one of {', '.join(MEMORY_ORDERS)}, got {{value!r}} {_INHERITED}",

@@ -18,6 +18,8 @@ initial: draft
 ask: ask
 priority: [urgent, high, normal, low]
 archive: "[DONE](doc:<id>)"
+project: Lore Voice
+aliases: [голос, мобилка]
 ---
 # Tasks
 
@@ -29,6 +31,7 @@ The log heading is "## Log". Done means merged and checked on the test server.
 - The status that is none of these is the review status, where an agent hands the task back to you.
 - `priority` runs from the most urgent to the least: the first value is served first.
 - `archive` (optional) — the document where closed top-level tasks move.
+- `project` and `aliases` (optional) — the list's name and its other names, e.g. `project: Lore Voice`, `aliases: [голос, мобилка]`. Say «поставь задачу в мобилку» or «какие задачи по голосу?» in any chat of the project and the agent finds the list by them; a list without a `project` is called by its folder's title, and the project-root list by its schema's title. A task the built-in agent files from a chat gets `source_chat: <id>` in its header. From another chat, your agent can reopen that chat by it while the chat is still visible to chat search (not deleted, not marked unindexed, chat recall not switched off); a teammate's agent cannot.
 
 The schema's body holds the project's own rules: what the log heading is called, what "done" means, branch naming, which repository. An agent reads it before its first task, and the body overrides its generic method.
 

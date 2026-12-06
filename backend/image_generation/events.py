@@ -19,7 +19,7 @@ phase/settled pushers and the chip write call them here.
 
 import logging
 
-from driver.frames import image_gen_running_frame, image_gen_settled_frame
+from driver.image_gen import image_gen_running_frame, image_gen_settled_frame
 
 from db import fetch_one
 from event_bus import emit

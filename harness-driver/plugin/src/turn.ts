@@ -33,9 +33,10 @@ import { registerLoreTools } from './tools.ts'
 import {
   AGENT_KEY_REF, ROUTE_DEFAULT_CONTEXT_WINDOW, ROUTE_DEFAULT_MAX_TOKENS, REQUEST_IMAGE_MAX_BYTES, PROVIDER,
   ROUTE_RETRY_POLICY,
-  ensureAgentKey, ensureModelEntry, ensureTitleConfig, ensureTitleEntry, ensureWebSearch,
+  ensureAgentKey, ensureModelEntry, ensureTitleEntry, ensureWebSearch,
   type ConfigEditorSeam, type CredentialsSeam, type LoreRouteScaffold, type SettingsSeam,
 } from './ensure.ts'
+import { setTitleRoute, retitleAfterFirstExchange } from './session-title.ts'
 import { resumeOrCreate, restoreActivation, type SessionMap } from './sessions.ts'
 import { authorized, readBody } from './http.ts'
 import {
@@ -329,8 +330,9 @@ async function buildTurnPrep(ctx: Context, map: SessionMap, body: Record<string,
   const problem = turnConfigProblem(model, gateway)
   if (problem) throw new TurnConfigError(map.get(loreId), problem)
   // The title model rides the turn (admin CHAT_TITLE_MODEL, else the backend's
-  // CHAT_MODEL — the backend folds the fallback); applied to the titler entry
-  // in buildUserContent, after the catalog declares the model.
+  // CHAT_MODEL — the backend folds the fallback); its route pair is set on
+  // the title provider in buildUserContent, after the catalog declares the
+  // model.
   const titleModel = (typeof body.title_model === 'string' ? body.title_model : '').trim()
   // The turn's time ground (backend-owned bytes: user timezone, `[chat started]`
   // root anchor, root-fork stability — completions_turn._turn_time_stamps).
@@ -549,9 +551,11 @@ async function buildTurnPrep(ctx: Context, map: SessionMap, body: Record<string,
         ctx.get('settings') as SettingsSeam, titleModel, titleProvider,
         routeScaffoldFor(titleProvider, gateway.base), titleCaps.compat)
     }
-    await ensureTitleConfig(
-      ctx.get('configEditor') as ConfigEditorSeam | undefined, titleModel,
-      titleProvider)
+    // The pair the next title call rides (the automatic one in this turn,
+    // the re-derived one after it): the title model's own route while one is
+    // named, none while the payload's title_model is empty — the call then
+    // rides the session's own logged route.
+    setTitleRoute(titleProvider, titleModel)
     return blocks
   }
 
@@ -566,6 +570,9 @@ function agentDeps(ctx: Context, tap: SessionEventTap, channel: EventsChannel): 
     idleMs: AGENT_IDLE_DISPOSE_MS,
     contextUsage: (session, cap) => contextUsageFrame(
       (ctx as any).get?.('sessionProjections'), session, cap),
+    // Fire-and-forget by contract: the module decides from the log whether
+    // a refresh is due and logs a failure with the session id.
+    retitle: (session) => { void retitleAfterFirstExchange(ctx.sessionTitle, session) },
   }
 }
 

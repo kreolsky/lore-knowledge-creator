@@ -97,9 +97,19 @@ async function harness(script: Entry[], idleMs = 60_000) {
   ctx.on('session/event', (session: any, ev: any) => tap.emit(session, ev))
   const frames: Array<{ id: string; frame: any }> = []
   const opened: string[] = []
+  /** The wire-vs-trigger order: each turn_closed push and each retitle
+   * request, as they happen. */
+  const order: string[] = []
+  const retitles: unknown[] = []
   const deps = {
     ctx: ctx as any,
-    channel: { push: (id: string, frame: any) => { frames.push({ id, frame }) }, close() {} },
+    channel: {
+      push: (id: string, frame: any) => {
+        frames.push({ id, frame })
+        if (frame?.type === 'turn_closed') order.push('turn_closed')
+      },
+      close() {},
+    },
     tap,
     open: (id: string, options: Record<string, unknown>, setup: (c: any) => void) => {
       opened.push(id)
@@ -107,8 +117,9 @@ async function harness(script: Entry[], idleMs = 60_000) {
     },
     idleMs,
     contextUsage: () => null,
+    retitle: (session: unknown) => { retitles.push(session); order.push('retitle') },
   }
-  return { ctx, adapter, deps, frames, opened, tap }
+  return { ctx, adapter, deps, frames, opened, tap, order, retitles }
 }
 
 test.afterEach(async () => {
@@ -378,6 +389,22 @@ test('each claim swaps in ITS prep: model, prompt, time ground, request ctx', as
     'the first prep\'s stamp is not repeated on the second turn')
   assert.equal(docAtSecondCall, 'doc-2',
     'the tool ctx request half is the second prep\'s while its step runs')
+})
+
+// ── the chat title's re-derivation at the turn's close
+
+// TEST-WHY: cross-process-contract — the title re-derivation is requested by the driver's OWN turn close (after turn_closed is on the wire, once per turn, with the live session); the once-per-chat decision is the title module's (driver.test.ts).
+test('the title re-derivation is requested once per turn close, after the terminal, with the live session', async () => {
+  const h = await harness([{ text: 'A1' }, { text: 'B1' }])
+  await send(h, 's-title', 'A')
+  await until(settled('s-title'), 'the first turn')
+  await until(() => h.retitles.length === 1, 'the first retitle request')
+  assert.equal(h.retitles[0], sessionAgents.get('s-title')!.agent.session,
+    'the live session is handed over — the module reads its header and log')
+  await send(h, 's-title', 'B')
+  await until(() => h.retitles.length === 2, 'the second retitle request')
+  assert.deepEqual(h.order, ['turn_closed', 'retitle', 'turn_closed', 'retitle'],
+    'the terminal precedes the request: the backend meets the re-derived title on its out-of-turn arm')
 })
 
 // ── the creation-time clear

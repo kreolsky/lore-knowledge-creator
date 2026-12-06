@@ -89,9 +89,25 @@ export function ChatClarifyPopover() {
   // Detect selection on mouseup anywhere; show only for selections inside a chat bubble.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let pressInMarkdown = false;
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Element | null;
+      pressInMarkdown = !!target?.closest?.('.chat-markdown');
+      // WHY: a button press keeps the native selection, so the highlight outlived the
+      // dismissed button until the next click; drop it with the button.
+      if (!pressInMarkdown && !popoverRef.current?.contains(target) && selectionInChatMarkdown()) {
+        window.getSelection()?.removeAllRanges();
+      }
+    };
     const onMouseUp = (e: MouseEvent) => {
       // Ignore clicks inside the popover itself (button/form interactions).
       if (popoverRef.current?.contains(e.target as Node)) return;
+      // WHY: a click on a button or dropdown elsewhere keeps the old selection alive,
+      // so only a press that starts in a bubble may show the button.
+      if (!pressInMarkdown) {
+        if (!asking) hide();
+        return;
+      }
       const point = { x: e.clientX, y: e.clientY };
       // WHY: deferred — a click inside an existing selection collapses it only as
       // mouseup's default action, after this listener; read synchronously, the stale
@@ -103,9 +119,11 @@ export function ChatClarifyPopover() {
         else if (!asking) hide();
       }, 0);
     };
+    document.addEventListener('mousedown', onMouseDown);
     document.addEventListener('mouseup', onMouseUp);
     return () => {
       clearTimeout(timer);
+      document.removeEventListener('mousedown', onMouseDown);
       document.removeEventListener('mouseup', onMouseUp);
     };
   }, [showFor, hide, asking]);

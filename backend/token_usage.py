@@ -3,7 +3,7 @@
 # ARCH: one writer for every LLM call Lore makes. Chat turns: the provider usage
 #       dsh puts on each settled `assistant/message` event (read the way dsh's own
 #       token-meter does — vendor/dsh/packages/llm/token-meter/src/turn-usage.ts),
-#       recorded from driver/channel.py on the event itself, so an errored turn
+#       recorded from driver/subscription.py on the event itself, so an errored turn
 #       still counts. Pipelines: the OpenAI-compatible `usage` of the JSON
 #       response, attributed through the `usage_actor` ContextVar the job entry
 #       sets, so the LLM helpers keep their signatures.

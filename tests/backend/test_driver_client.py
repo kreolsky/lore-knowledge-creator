@@ -82,13 +82,14 @@ async def _drive_turn(
     channel's own dispatch/breach/unsubscribe machinery is pinned in
     test_driver_channel.py; what THIS helper preserves is the arms +
     persistence against the real row."""
-    from driver.frames import _relay_frame, _TurnProjection
+    from driver.frames import _relay_frame
     from driver.persistence import (
         _persist_content,
         _persist_context_usage,
         _persist_projection_extras,
         _persist_turn_seq,
     )
+    from driver.projection import _TurnProjection
 
     turn = _TurnProjection(
         assistant_msg_id=assistant_msg_id,
@@ -115,8 +116,9 @@ async def _drive_turn(
 async def test_turn_end_stamps_the_dsh_session_beside_the_seq(client, test_db, project_with_doc):
     """The branch point is the pair: `driver_session` lands on the row with
     `driver_seq`; a turn with no known dsh id writes NONE (the legacy path)."""
-    from driver.frames import _relay_frame, _TurnProjection
+    from driver.frames import _relay_frame
     from driver.persistence import _persist_content, _persist_turn_seq
+    from driver.projection import _TurnProjection
 
     for msg_id, dsh in (("pi-msg-pair", "lore-x~f0badc0d"), ("pi-msg-pair-none", None)):
         await _mk_msg(test_db, msg_id)

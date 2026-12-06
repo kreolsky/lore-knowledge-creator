@@ -219,6 +219,7 @@ async function harness(script: Entry[], idleMs = 60_000) {
       resumeOrCreate(ctx as any, id, options, setup),
     idleMs,
     contextUsage: () => null,
+    retitle: () => {},
   }
   registerLoreApprovalBridge(ctx, loreTurnCtxFor)
   return { ctx, adapter, deps, frames }

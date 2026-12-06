@@ -1,9 +1,15 @@
-"""Tool-argument models: the task loop (next_task, claim_task, set_task_status)."""
+"""Tool-argument models: the task loop (list_tasks, next_task, claim_task, set_task_status)."""
 from __future__ import annotations
 
 from pydantic import BaseModel, Field, field_validator
 
 from models.tools.common import ToolApply
+
+
+class ToolListTasks(BaseModel):
+    """`list_tasks` body — every task list's open tasks, or only the list
+    governing `under` (SYSTEM: task-convention)."""
+    under: str | None = None
 
 
 class ToolNextTask(BaseModel):

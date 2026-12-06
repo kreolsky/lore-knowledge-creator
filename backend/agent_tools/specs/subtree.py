@@ -1,6 +1,6 @@
 """Subtree Markdown tool specs (pure data) — export_subtree_md /
 import_subtree_md. Same uniform spec shape as the other modules; the handlers
-live in routes.tool_api.subtree, the domain mapper in backend/subtree_md.py
+live in routes.tool_api.subtree, the domain mapper in backend/subtree_md/
 (see SYSTEM: subtree-md).
 """
 

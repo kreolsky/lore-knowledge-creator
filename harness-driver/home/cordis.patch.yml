@@ -123,41 +123,41 @@
 - id: permission
   disabled: true
 
-# Session titles come from the harness titler: dsh-base composes
-# session-title-first-prompt-llm under the `session-title-llm` id below (a
-# config there REPLACES the base row's). It runs once per fresh non-fork
-# session on the first prompt and never retries on its own — acceptable
-# because the session-title service's deterministic first-words fallback
-# always lands before any model call. The provider of the pair the plugin
-# applies per turn names the TITLE model's own route (ROUTE_BY_API — `lore`
-# or `anthropic`, both pointing at OUR gateway; the same route the model's
-# own catalog entry rides).
-# WHY the model must be non-reasoning on the gateway: the title call names no
-# effort, and on either route a request with no effort (no `reasoning_effort`
-# on `lore`, no `thinking` on `anthropic`) gets the PROVIDER's default — there
-# is no per-purpose way to say "don't think", so a reasoner would think on
-# every title. The plugin's turn gate warns loudly
-# (assertNonReasoningTitleModel) and upserts the model's id-only catalog entry
-# per turn (ensureTitleEntry). The title's byte budget: dsh-base caps a title
-# at 80 UTF-8 bytes (40 Cyrillic characters) and cuts it mid-word; the UI
-# ellipsizes a long title itself (ChatRow `truncate`), so the budgets here sit
-# wide and the deterministic first-words fallback keeps its 5-word cap.
+# Session titles: the dsh session-title SERVICE stays mounted as the
+# log-backed title store (every accepted revision is a `session/title` event
+# the backend's title arm persists and relays); the provider is the plugin's
+# OWN (plugin/src/session-title.ts, registered once through
+# ctx.sessionTitle — the service accepts exactly one). Two moments:
+#   — a fresh chat's first human message titles it AT ONCE from the message
+#     alone (dsh's first-prompt cadence; the deterministic first-words
+#     fallback lands even earlier);
+#   — the Lore turn's close re-derives the title ONCE from the first
+#     exchange (the message + the agent's answer): the answer is context
+#     the first-message title never had, so a subject the first message
+#     under-describes gets named from the exchange.
+# The title route is per turn: the plugin sets the payload's title model pair
+# (admin CHAT_TITLE_MODEL, else the backend's CHAT_MODEL) on the provider
+# before the followup, and the model's catalog entry rides the same turn
+# (ensureTitleEntry). An empty title model leaves no pair — the call rides
+# the session's own logged route. A reasoning title model is accepted: its
+# thinking counts against the provider's maxOutputTokens budget.
+# The title's byte budget: dsh-base caps a title at 80 UTF-8 bytes (40
+# Cyrillic characters) and cuts it mid-word; the UI ellipsizes a long title
+# itself (the list row's `truncate`), so the budgets here sit wide and the
+# deterministic first-words fallback keeps its 5-word cap.
 - id: session-title
   config:
     fallbackMaxWords: 5
     fallbackMaxBytes: 4096
     maxTitleBytes: 4096
 
-# The titler's LLM policy: the five fixed fields live in the profile patch
-# (the config-editor's write target — see profiles/lore/cordis.patch.yml);
-# the provider/model pair is PER-TURN state, applied by the plugin from the
-# payload's title_model (admin CHAT_TITLE_MODEL, else the backend's
-# CHAT_MODEL): set while one is named, removed when it is empty — the titler
-# then rides the session's own logged route, so the entry activates on an
-# install with no AI config. dsh refuses a half or empty pair at activation,
-# which is why no pair is committed here.
+# dsh's own first-prompt titler stays OFF: the session-title service accepts
+# exactly ONE provider, and a mounted dsh row registers first — the plugin's
+# registration would then throw and the driver would never listen. The
+# titler's LLM policy (input bound, output cap, timeout) is the plugin's own,
+# not a composition row.
 - id: session-title-llm
-  disabled: false
+  disabled: true
 
 # Raw JSONL (not zstd frames): the Lore-side tooling (and any post-mortem of a
 # drive) can line-read the session logs without the backend codec.

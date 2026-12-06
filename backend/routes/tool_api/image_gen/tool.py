@@ -16,7 +16,7 @@ from uuid import uuid4
 import settings
 from agent.context import get_agent_context
 from comfy_markers import marked_nodes, parse_size
-from driver.frames import resolve_image_gen_anchor
+from driver.image_gen import resolve_image_gen_anchor
 from fastapi import Depends, HTTPException
 from share_guard import refuse_under_system_root
 from tiers import require_tier
@@ -87,7 +87,7 @@ async def _resolve_run_anchor(ctx: dict) -> dict | None:
     """The run's placement, resolved ONCE at launch: {seq, turn} of the dispatching `tool/call`, taken over the
     chat's LINEAGE log (a continuation chat's turns live under
     `compacted_from`) — the anchor half of the reload mint
-    (driver.frames.resolve_image_gen_anchor), frozen into the job payload so
+    (driver.image_gen.resolve_image_gen_anchor), frozen into the job payload so
     the worker mints every frame from it and reads no driver timeline. A
     miss (no call id, unreadable timeline, call not yet in the log) is
     best-effort None: the run proceeds, the chips persist, only the live

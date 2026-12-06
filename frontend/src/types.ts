@@ -415,8 +415,6 @@ export interface ReasoningCapability {
 export interface ChatMemoryRecord {
   message_id: string;
   chats: { sid: string; date: string }[];
-  // The «Left open» topics the block carried; absent on records older than it.
-  threads?: { sid: string; message_id: string; title: string }[];
   error: string | null;
 }
 

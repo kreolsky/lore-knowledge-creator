@@ -29,7 +29,6 @@ You are a careful research assistant for this project...
 | `keep_tool_trace` | `true` | `false` — after each finished answer the agent keeps only a one-line receipt per tool call instead of the full results. Cheaper long chats; avoid for personas that edit across several messages. |
 | `chat_memory_budget` | `0` (off) | Turns on conversation memory; the number is its size in tokens. Capped by the administrator (**Settings → Agent**, 32000 by default). |
 | `chat_memory_order` | `recent` | `document` — chats under the current document come first, then the newest. |
-| `chat_threads` | `0` (off) | How many topics you left open or put off lead the memory, as «Left open». Needs memory on. |
 | `regimes_under` | none | Link or id of a folder of standing circumstances shown as «In effect now». Needs memory on. A link must be quoted. |
 | `chat_recall_budget` | `0` (off) | Turns on auto-recall; the number is its size in tokens. Needs memory on. |
 
@@ -41,13 +40,11 @@ Other keys are ignored. A wrong value falls back to the default and the chat sho
 
 Memory lets a persona start each new chat knowing what you talked about with it before. It covers only your own chats with this persona, never another member's, and it is separate from the project memory of facts.
 
-- **Topics.** In the background, each chat with the persona is split into topics: a title, the substance in a sentence or two, up to five facts tied to their messages, the kind of talk, how it ended, and attitudes you stated in your own quoted words. Older chats catch up when memory is turned on.
+- **Topics.** In the background, each chat with the persona is split into topics: a title, the substance in a sentence or two, up to five facts tied to their messages, the kind of talk, and attitudes you stated in your own quoted words. Older chats catch up when memory is turned on.
 - **The memory block.** A new chat receives whole chats' topics, newest first (or by `chat_memory_order`), until `chat_memory_budget` is used up. Older chats are found by search when you refer to them; the agent opens a chat itself when it needs the details.
-- **«Left open»** (`chat_threads: N`). The block opens with the N newest topics that ended open or put off in your recent chats, each with its date and source chat. Each is shown as it stood then, so the agent checks the newer chats before treating it as still open.
-- **Closing a topic.** Tell the agent plainly that one of those topics is settled or no longer relevant, and it closes it: the topic is marked done or rejected and stops appearing in «Left open» from the next chat. The agent closes only on your explicit words, and only topics this chat received in «Left open». When it merely suspects a topic is settled, it asks you. A closed topic stays in history as a normal finished topic. If you later continue the original chat and the topic comes back to life, it is open again.
-- **«In effect now»** (`regimes_under`). Standing circumstances — a course of treatment, a trip, a release freeze — each a document in that folder with `type: regime` and `expires_at: <date or date-time>` in its header. They lead the memory until they expire. The agent can add, change or end one from the chat. Everyone who chats with the persona and can open the folder sees them, so keep regimes in a personal project.
+- **«In effect now»** (`regimes_under`). Standing circumstances — a course of treatment, a trip, a release freeze — each a document in that folder with `type: regime` and `expires_at: <date or date-time>` in its header. They lead the memory until they expire. Track something you want the agent to follow up on — a chore, an errand, a question to come back to — as a task instead (see the in-app guide, Tasks). The agent can add, change or end one from the chat. Everyone who chats with the persona and can open the folder sees them, so keep regimes in a personal project.
 - **Auto-recall** (`chat_recall_budget`). Among the first five messages of a new chat, a message close in subject to an earlier discussion brings in the original exchanges word for word, at most two per topic. Short messages (*thanks*, *ok*) are not compared.
-- **What you see.** The persona list shows a brain for a persona with memory. Above the message that received it, the chat shows a memory group: **Persona memory** (the chats it received), **Recalled** (exchanges brought in by auto-recall) and **Left open** (the topics received as open, with the ones closed in this chat struck through and their new status). Each entry opens its chat.
+- **What you see.** The persona list shows a brain for a persona with memory. Above the message that received it, the chat shows a memory group: **Persona memory** (the chats it received) and **Recalled** (exchanges brought in by auto-recall). Each entry opens its chat.
 - **Membership.** A chat belongs to the memory of the persona selected in it; switching persona moves the whole chat to the new persona's memory, and Default takes it out. Deleted chats and chats marked **Unindexed** never count.
 - **Prerequisite.** Memory runs on the `chat-recall` skill. If an administrator disables it, or the persona hides it with `allow` / `deny`, memory is off and the chat says why.
 
@@ -60,26 +57,24 @@ Sizing: the budget is counted as characters ÷ 4 × 0.85, about 1.5 tokens per R
 ```yaml
 ---
 chat_memory_budget: 8000
-chat_threads: 5
 ---
 You are my thinking partner for this project...
 ```
 
-Every new chat starts with your recent chats with this persona and the five newest open questions. Say *"the pricing question is settled"* and the agent closes it, so the next chat no longer lists it.
+Every new chat starts with the topics of your recent chats with this persona, so you can pick a thread up without retelling it.
 
 ### Personal assistant with circumstances and recall
 
 ```yaml
 ---
 chat_memory_budget: 12000
-chat_threads: 5
 chat_recall_budget: 2000
 regimes_under: "[Now](doc:abc123)"
 ---
 You are my personal assistant...
 ```
 
-Memory, open questions, the current circumstances from the `Now` folder, and verbatim recall of earlier exchanges on the same subject.
+Memory, the current circumstances from the `Now` folder, and verbatim recall of earlier exchanges on the same subject.
 
 ### Answers first, edits on request
 

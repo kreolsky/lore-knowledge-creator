@@ -36,12 +36,16 @@ payload builder.
 # explicit error frames.
 #
 # This module is the package's thin head: the line descriptor, the
-# capability answer and the turn payload builder. The frame arms
-# (projection + per-kind relay, FRAME DICTS — the WS vocabulary) live in
-# frames.py, the timeline fetchers + turn RPCs (/session-entries, /followup,
-# /stop) in timeline.py, and the STANDING event channel (the backend→driver
-# /ws/events subscription + resync) in channel.py — every consumer imports
-# the owning module.
+# capability answer and the turn payload builder. The live per-kind relay
+# arms (FRAME DICTS — the WS vocabulary) live in frames.py, over the turn
+# accumulator projection.py and the backend-minted lore envelopes
+# lore_events.py; the image-gen frames in image_gen.py and the reload mint
+# attach in reload_mints.py; the timeline fetchers + turn RPCs
+# (/session-entries, /followup, /stop) in timeline.py; and the STANDING event
+# channel (the backend→driver /ws/events subscription + resync) in
+# channel.py, its per-session frame state machine in subscription.py and the
+# whole-turn deadline in deadline.py — every consumer imports the owning
+# module.
 #
 # This module keeps the single `# SYSTEM: driver-client` marker; the sibling
 # modules carry plain docstrings (systems-index.py --check enforces ONE
@@ -139,7 +143,7 @@ async def resolve_driver_line() -> DriverLine | None:
     # the capability signal answers unavailable WITHOUT a probe or any other
     # reachability dependency — a misconfigured deployment must never call an
     # unauthenticated RPC surface. The address and secret are not
-    # configuration (see the INVARIANT above the agent section in config.py):
+    # configuration (see the INVARIANT above the agent section in config/harness.py):
     # constants bound at import off the compose service name and the
     # generated secret file — read through config at call time so the value
     # is the module's, not a stale from-import.
@@ -260,7 +264,7 @@ async def _driver_capability(line: DriverLine, model: str) -> dict:
 #       through the channel dispatch's terminal arm (a duplicate after a
 #       delivered live push is the browser's no-registration drop to cover).
 #       The backend mints it itself only where no replay can arrive: the
-#       deadline breach (driver.channel) and the setup-failure tail
+#       deadline breach (driver.subscription `_breach`) and the setup-failure tail
 #       (completions_harness).
 #   {"type":"error","message":<str>,"halt_reason":<str>}                # TERMINAL,
 #       backend-minted (deadline breach, unreachable line, stream failure,
@@ -343,7 +347,7 @@ def _admin_config_fields(
 # owns them (settings.get — admin override, else env), and the turn
 # is the one path by which an admin change reaches the harness without a restart.
 # The session title model and the web-search provider + its ONE credential ride
-# the SAME path (title_model keeps config.py's CHAT_MODEL fallback; an unset
+# the SAME path (title_model keeps config/ai.py's CHAT_MODEL fallback; an unset
 # credential rides as '' — web search has no off state, the harness fails the
 # call loudly naming the provider and the admin path).
 # INVARIANT(security): ai_api_key, web_search_credential and the rendered

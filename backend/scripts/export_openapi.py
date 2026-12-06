@@ -32,7 +32,7 @@ _BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_BACKEND_DIR))
 
 # Config loads at `import main` time and _require_env-s a handful of vars
-# (MAX_*_SIZE_MB — see backend/config.py, the canonical list; the infra
+# (MAX_*_SIZE_MB — see backend/config/storage.py, the canonical list; the infra
 # addresses are constants and the session key is generated at
 # $STORAGE_PATH/.lore/secret_key, so STORAGE_PATH is kept as a dummy to keep
 # that write inside /tmp). openapi export never starts the server or opens

@@ -1,6 +1,6 @@
 """Import half of the subtree Markdown zip tools — import_subtree_md.
 
-# SYSTEM: subtree-md (see backend/subtree_md.py) — the IMPORT direction: an
+# SYSTEM: subtree-md (see backend/subtree_md/importer.py) — the IMPORT direction: an
 # md-folder zip (Obsidian-shaped) → a Lore subtree under a parent. Drives the
 # real MCP surface for the staged-upload flow (mint → POST → staged_id →
 # import) and the Tool-API surface for the sandbox_path flow, plus a full

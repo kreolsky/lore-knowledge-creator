@@ -55,7 +55,7 @@ async def _entry_payload(entry: SettingSpec, row_value: str | None) -> dict:
     ignores any row: its readers are boot-frozen, so the honest display is the
     backend process's own env-effective value, never an unreachable override.
     That value comes off settings_registry.VALUES — the raw parsed env value,
-    immune to config.py's binding wraps (e.g. STORAGE_PATH's Path).
+    immune to the config package's binding wraps (e.g. STORAGE_PATH's Path).
     """
     overridden = row_value is not None and entry.effect == "live"
     if entry.effect == "restart":

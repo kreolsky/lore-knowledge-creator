@@ -126,7 +126,7 @@ services:
       - storage:/storage
       - secrets:/secrets:ro
       # Read-only: the surreal data volume, for GET /api/admin/info/storage to
-      # stat the lore.db files (backend/config.py SURREAL_DB_DIR). The endpoint
+      # stat the lore.db files (backend/config/infra.py SURREAL_DB_DIR). The endpoint
       # only reads file sizes, never contents.
       - surreal:/surreal-data:ro
       - sandbox-keys:/sandbox-keys:ro

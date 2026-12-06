@@ -1,7 +1,7 @@
 """Tool-API subtree tools — export_subtree_md / import_subtree_md.
 
 The surface half (auth + staged-zip transport) of the subtree Markdown tools;
-the tree ⇄ folder domain mapper lives in backend/subtree_md.py, the staged
+the tree ⇄ folder domain mapper lives in backend/subtree_md/, the staged
 # artifacts + signed tokens in mcp_gateway/staging.py.
 
 # ARCH: export is NON-mutating (the staged zip is ephemeral, so a read-only

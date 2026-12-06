@@ -18,7 +18,10 @@
  *   session (session-agents.ts): kept while active, its inbox IS the chat
  *   queue, disposed after an idle period; the canonical conversation lives
  *   in the dsh session log (JSONL under $DSH_HOME/sessions — a HOST bind
- *   mount in compose).
+ *   mount in compose). Chat titles: this plugin registers the ONE
+ *   `ctx.sessionTitle` provider (session-title.ts) — titled at once from the
+ *   first message, re-derived once from the first exchange at the turn's
+ *   close; the dsh session-title service stays the log-backed title store.
  *
  * # ARCH: Lore session id → dsh session id. A chat's dsh session id EQUALS
  *   its Lore session id (a branch is its own
@@ -43,16 +46,19 @@ import { registerNoRetryAfterText } from './no-retry-after-text.ts'
 import { disposeLoreTools, loreTurnCtxFor } from './tools.ts'
 import { disposeSessionAgents, installChildRestriction } from './session-agents.ts'
 import { SessionMap } from './sessions.ts'
+import { registerSessionTitle } from './session-title.ts'
 import { handleRequest, authorized, PORT } from './http.ts'
 
 export const name = 'lore-driver'
-export const inject = ['agents', 'approval', 'sessionPersistence', 'sessions', 'skills', 'systemPrompt', 'tools', 'subagents']
+// llm + sessionTitle: the title provider (session-title.ts) executes through
+// ctx.llm and registers through ctx.sessionTitle — both dsh-base services.
+export const inject = ['agents', 'approval', 'llm', 'sessionPersistence', 'sessions', 'sessionTitle', 'skills', 'systemPrompt', 'tools', 'subagents']
 
 // The plugin's public surface, unchanged for every importer: the split files
 // own the bodies; index.ts stays the cordis entry
 // (name/inject/apply) and re-exports the symbols the tests import from here.
 export {
-  AGENT_KEY_REF, PROVIDER, ensureAgentKey, ensureModelEntry, ensureTitleConfig,
+  AGENT_KEY_REF, PROVIDER, ensureAgentKey, ensureModelEntry,
   ensureTitleEntry, ensureWebSearch,
 } from './ensure.ts'
 export {
@@ -62,6 +68,9 @@ export {
 export { childEntries, forkModel, sessionEntries, sessionFork } from './sessions.ts'
 
 export function apply(ctx: Context): void {
+  // The chat title provider: the ONE registration the dsh session-title
+  // service accepts — before any turn can schedule its automatic call.
+  registerSessionTitle(ctx)
   const map = new SessionMap(process.env.DSH_HOME)
   // The ONE session-event tap: apply() holds the single
   // ctx.on('session/event') subscription; the standing WS channel and the

@@ -29,6 +29,7 @@ import json
 import pathlib
 
 import driver.channel
+import driver.subscription
 import pytest
 from driver.client import DriverLine
 from routes.chat import fanout as chat_fanout
@@ -118,7 +119,7 @@ class TestFanoutBackpressure:
         pid, _doc, _admin_token, user_token, *_ = collab_project
         sid = await _harness_chat(client, pid, _doc, user_token)
         _ch, connector = wired_channel
-        monkeypatch.setattr(driver.channel, "_LISTENER_QUEUE_BOUND", 2)
+        monkeypatch.setattr(driver.subscription, "_LISTENER_QUEUE_BOUND", 2)
 
         owner = _open_ws(sync_app, pid, user_token)
         try:

@@ -41,7 +41,7 @@ const ENTRIES = [
   { key: 'EMBEDDING_CONCURRENCY', env: 'EMBEDDING_CONCURRENCY', tab: 'models', section: 'Embeddings', type: 'int', label: 'Embedding concurrency', help: 'Parallel embedding requests.', effect: 'restart', min: 1, max: null, source: 'default', value: 4 },
   { key: 'MCP_RUN_EXTRACTOR', env: 'MCP_RUN_EXTRACTOR', tab: 'tools', section: 'MCP gateway', type: 'bool', label: 'Run extractor over MCP', help: 'Lets an MCP key launch the extractor.', effect: 'live', min: null, max: null, source: 'default', value: true },
   { key: 'TURN_TIMEOUT_S', env: 'TURN_TIMEOUT_S', tab: 'agent', section: 'Agent line — the rented harness', type: 'float', label: 'No-progress budget (legacy), s', help: 'Legacy spelling.', effect: 'live', min: 1, max: null, source: 'default', value: 240 },
-  // A section config.py aims at TWICE, non-adjacently (the real registry does
+  // A section the config package aims at TWICE, non-adjacently (the real registry does
   // this for "CRDT / Backplane / Job Queue"): must fold into ONE heading.
   { key: 'YDOC_COMPACT_EVERY', env: 'YDOC_COMPACT_EVERY', tab: 'storage', section: 'CRDT / Backplane / Job Queue', type: 'int', label: 'Compact every', help: 'Updates per compaction.', effect: 'live', min: 1, max: null, source: 'default', value: 100 },
   { key: 'COLLAB_MAX_CLIENTS', env: 'COLLAB_MAX_CLIENTS', tab: 'storage', section: 'Collab limits', type: 'int', label: 'Max clients', help: 'Per-entity cap.', effect: 'live', min: 1, max: null, source: 'default', value: 20 },

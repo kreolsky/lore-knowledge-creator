@@ -96,7 +96,7 @@ async def test_halted_row_takes_its_dead_turn_by_anchor_and_never_a_stamped_one(
 # TEST-WHY: recurring-regression — the dead turn's card showed the /stop closer's "aborted" instead of the stored turn_timeout.
 @pytest.mark.asyncio
 async def test_dead_turn_card_carries_the_rows_reason_not_the_stop_closers():
-    from driver.frames import attach_reload_lore_mints
+    from driver.reload_mints import attach_reload_lore_mints
     dead = {**row("dead"), "halt": {"reason": "turn_timeout", "anchor_seq": 9, "turn": 1}}
     closer_halt = {"type": "lore/halt", "seq": 10.7, "data": {"reason": "aborted"}}
     turns = [{"end_seq": 10, "frames": [_dsh(9, "tool/result"), _dsh(10, "turn/end"), closer_halt]}]

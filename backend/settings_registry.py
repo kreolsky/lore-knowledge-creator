@@ -1,13 +1,13 @@
-"""Instance settings registry — machinery; the keys are declared in config.py.
+"""Instance settings registry — machinery; the keys are declared in the config package.
 
-# ARCH: each editable key is declared ONCE, AT ITS CONFIG.PY SITE — a
+# ARCH: each editable key is declared ONCE, AT ITS SITE IN THE CONFIG PACKAGE — a
 `setting(...)` call there reads the env, parses the value, registers the spec
-and RETURNS the value for the constant's assignment (config.py's import order
+and RETURNS the value for the constant's assignment (the the config package's import order
 is the declaration order, and the fold order for `fallback` links: a base is
 declared before its dependents, so its parsed value is already in VALUES).
 Default and env VALUES are never restated: live reads resolve through
 settings.get → getattr(config, key) at call time; the admin page reads VALUES
-for restart keys (the raw parsed env value — config.py may wrap what it binds,
+for restart keys (the raw parsed env value — the the config package may wrap what it binds,
 e.g. STORAGE_PATH's Path, and the honest display is the process's own
 env-effective value). The admin UI renders from GET /api/admin/settings,
 derived from REGISTRY.
@@ -59,7 +59,7 @@ class SettingValueError(ValueError):
 class SettingSpec:
     """One editable key. `env` names the env var the declaration reads for the
     chip's `.env` state (name in os.environ) — the VALUE still comes off
-    config/VALUES. `fallback` declares config.py's import-time fold for a
+    config/VALUES. `fallback` declares the the config package's import-time fold for a
     DERIVED key (e.g. STT_API_URL ← AI_API_URL) on the dependent's own
     declaration: settings.get walks `(key, *fallback)` so an override on a
     base key reaches the dependent's readers."""
@@ -83,7 +83,7 @@ class SettingSpec:
     # one row (default + cap, one Save) and drops the cap's own row.
     ceiling: str | None = None
     # A value check beyond type/bounds, raising SettingValueError. WHY
-    # compare=False: a re-executed config.py hands over a fresh callable, and
+    # compare=False: a re-executed the config package hands over a fresh callable, and
     # that must not count as a different spec in _register.
     validate: Callable[[object], None] | None = field(default=None, compare=False)
 
@@ -133,14 +133,14 @@ class SettingSpec:
 #: `setting("…", "secret")` passes the string form through unchanged).
 _TYPE_NAMES = {int: "int", float: "float", bool: "bool", str: "str"}
 
-#: Populated by `setting()` calls at config.py import time, in declaration
+#: Populated by `setting()` calls at the config package import time, in declaration
 #: order — which IS the fold order for `fallback` links (a base is declared
 #: before its dependents). A test that injects an entry patches BY_KEY (the
 #: one source every surface resolves through).
 REGISTRY: list[SettingSpec] = []
 
 #: key → the parsed env⊕default value the declaration produced (the raw form,
-#: before any config.py wrap of what gets bound — e.g. STORAGE_PATH's Path).
+#: before any the config package wrap of what gets bound — e.g. STORAGE_PATH's Path).
 #: The admin page reads THIS for restart keys.
 VALUES: dict[str, object] = {}
 
@@ -150,13 +150,13 @@ VALUES: dict[str, object] = {}
 BY_KEY: dict[str, SettingSpec] = {}
 
 #: The (tab, section) the next `setting()` calls register under, set by
-#: `_section()`; None until config.py picks a section.
+#: `_section()`; None until the the config package picks a section.
 _CURSOR: tuple[str, str] | None = None
 
 
 def _section(tab: str, section: str) -> None:
     """Aim the next `setting()` calls at a tab/section — the code form of
-    config.py's `# ─── Title ───` headers (comments are not code, and the
+    the the config package's `# ─── Title ───` headers (comments are not code, and the
     header→tab map is a decision the call spells out)."""
     global _CURSOR
     _CURSOR = (tab, section)
@@ -176,7 +176,7 @@ def _read_env(
         if required:
             raise ConfigError(f"Required environment variable {env} is not set")
         if fallback:
-            # Fold order = config.py declaration order: the base was declared
+            # Fold order = the config package declaration order: the base was declared
             # by an earlier setting() call, so its parsed value is already in
             # VALUES; an unknown member KeyErrors at import.
             return VALUES[fallback[0]]
@@ -208,7 +208,7 @@ def setting(
     label: str,
     help: str,
 ):
-    """Declare one setting at its config.py site: read env, parse, register, return.
+    """Declare one setting at its site in the config package: read env, parse, register, return.
 
     The assignment binds the return — ONE declaration for value and admin
     metadata together. `type_` is the Python type or "secret"; `env` defaults
@@ -277,7 +277,7 @@ def _register(spec: SettingSpec, value) -> None:
     """Enter one declaration into REGISTRY/BY_KEY/VALUES (or refresh its value)."""
     existing = BY_KEY.get(spec.key)
     if existing is not None:
-        # Re-execution of config.py (a fresh-namespace probe, a reload):
+        # Re-execution of the config package (a fresh-namespace probe, a reload):
         # INVARIANT: the registry holds ONE entry per key. Why: executing the
         # declarations twice must stay side-effect-idempotent — a duplicated
         # REGISTRY breaks the key-uniqueness contract and any consumer that

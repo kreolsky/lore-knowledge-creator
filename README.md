@@ -33,6 +33,7 @@ Notes apps keep the text but lose the discussion that produced it; chat assistan
 - Chats live **next to the documents**, and the agent **sees the whole project**: documents, files and your earlier chats, so a dropped thread can be picked up in a new chat without retelling it.
 - **Voice input** runs through the whole app; a voice note is transcribed and kept with its document.
 - Works for one person as a notebook or for a small team with comments and roles; a page or a section can be **shared by public link**.
+- **Tasks and automation** in the same project: a team backlog or your own list of chores, worked by you and by agents, plus pipelines that process material in the background.
 - **Self-hosted**: your texts leave the server only for the model provider you configure, which can be your own.
 
 ## Documentation
@@ -70,11 +71,23 @@ The chat panel is a full agent loop, not a text box bolted onto an editor. It wo
 - **Plans and subagents**: a larger task becomes a live checklist above the chat input, and parts of it go to subagents that never get more rights than the chat that started them.
 - **HTML pages**: ask for a dashboard, a calculator, an interactive chart or a small tool, and the agent saves a working web page into the tree like any document. It reworks the page in place on request; you can edit its source, publish it by link or download it as a file. Pages run in an isolated frame from a separate address, so their scripts cannot reach your session — which is why serving them needs a second domain (see [docs/self-hosting.md → HTML pages](docs/self-hosting.md#html-pages)).
 - **Project memory**: the agent distills durable facts into small linked documents — one fact per card — that you read, link and correct like any other page.
-- **Personas with conversation memory**: a persona is a switchable role for the agent with its own skill set. It can remember your past chats with it: each new chat starts knowing the topics you discussed, the questions you left open and your current circumstances, and recalls earlier exchanges word for word when a subject comes back. Tell it a question is settled and it drops it from the open list. Only your own chats count. See [docs/personas.md](docs/personas.md).
+- **Personas with conversation memory**: a persona is a switchable role for the agent with its own skill set. It can remember your past chats with it: each new chat starts knowing the topics you discussed and your current circumstances (see [Keep track and automate](#keep-track-and-automate)), and recalls earlier exchanges word for word when a subject comes back. Only your own chats count. See [docs/personas.md](docs/personas.md).
 - **Skills**: reusable instructions the agent loads on demand; the agent can write new ones for itself.
 - **Tools beyond the project**: web search, image generation (ComfyUI), a **sandboxed shell** for scripts and data work, and **external MCP servers** an administrator connects — each user with their own key.
 - **Sees pictures**: images attached to the project and images it produces in its sandbox.
 - Works with **any OpenAI-compatible endpoint** — hosted models or your own (vLLM, llama.cpp…). Providers with an API of their own go through the optional bundled router (see [Enable AI](#enable-ai)).
+
+### Keep track and automate
+
+Built for small teams, and just as much for one person: the same lists hold a release backlog or the chores at home.
+
+- **Tasks**: a task is an ordinary document with a status in its header. A folder can hold its own list with its own statuses, so one project can keep a team backlog next to a personal *Home* list; say *"add a task to Home"* in any chat and the agent files it there. Agents — the built-in one, or a coding agent over MCP or the `lore` console client — take the next ready task, work it, log a report and hand it back for your review. A question they cannot settle parks the task and leaves you a note; nothing is closed without your word. We test this on ourselves: a whole companion service was built end to end by coding agents working a Lore task list.
+- **A persona that tracks your state**: standing circumstances — a course of treatment, a trip, a release freeze — are documents with an end date. Every new chat with the persona starts knowing them, and the agent adds, updates or ends them as you talk. See [docs/personas.md](docs/personas.md).
+- **Pipelines**: background automation over your material. The extractor fills a form or a call summary from every new recording; the digest keeps a running report on a theme — health, a project, a hobby — from your chats and the files attached to it, by hand or on a schedule the agent sets for you.
+
+![Asked in chat to add a task to Home, the agent files it in the Chores list as a draft](assets/readme/tasks-add.png)
+
+![Asked what tasks are at Home, the agent answers in chat with the six tasks under a subheading per status — waiting for your answer, in review, to do, draft](assets/readme/tasks-list.png)
 
 ### Work together and share
 
@@ -95,7 +108,6 @@ The chat panel is a full agent loop, not a text box bolted onto an editor. It wo
 ### Connect other tools
 
 - **MCP server**: connect Claude Desktop, Cursor or any MCP client to a project with a scoped key — external agents get the same tools, limited to the documents you allow.
-- **Pipelines**: background jobs such as structured data extraction from transcripts, on demand or on a schedule.
 - **REST API** with an OpenAPI schema (`openapi.json`).
 
 ### Yours to run

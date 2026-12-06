@@ -88,11 +88,11 @@ async def _persist_and_announce(
         "image_ref_ids": reference_ids,
         "run_id": run_id,
         # The dispatching dsh call id — the ONLY anchor the card mint uses
-        # (driver.frames._image_run_anchor_index, both the reload attach and
+        # (driver.image_gen._image_run_anchor_index, both the reload attach and
         # the worker's live mint over the replay).
         "call_id": ctx.get("call_id"),
         # The target document title rides the chip so the lore/image-gen mint
-        # (driver.frames) carries it on BOTH paths — the live frame and the
+        # (driver.image_gen) carries it on BOTH paths — the live frame and the
         # reload re-derivation are the same bytes from the same step dicts.
         "title": title,
     }]
