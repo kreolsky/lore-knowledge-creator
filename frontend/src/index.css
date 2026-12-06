@@ -767,6 +767,7 @@ body.is-resizing * { transition: none !important; }
   background: transparent;
   border: none;
   border-bottom: 1px solid var(--accent);
+  box-shadow: inset 0 -1px 0 0 var(--accent); /* WHY: the second pixel of the 2px (--select-edge) underline, painted INSIDE the box: entering rename does not grow the row, and an overflow:hidden row cannot clip it */
   outline: none;
   padding: 0;
   min-width: 40px;
@@ -792,6 +793,7 @@ body.is-resizing * { transition: none !important; }
   background: transparent;
   border: none;
   border-bottom: 1px solid var(--accent);
+  box-shadow: inset 0 -1px 0 0 var(--accent); /* WHY: the second pixel of the 2px (--select-edge) underline, painted INSIDE the box: entering rename does not grow the row, and an overflow:hidden row cannot clip it */
   outline: none;
   padding: 0;
 }
@@ -804,8 +806,8 @@ body.is-resizing * { transition: none !important; }
  *  2. Vertical: the base .doc-rename-input's `border-bottom: 1px` is IN the
  *     layout box — a 21px input next to a 20px span sits 0.5px higher in the
  *     items-center header (and more in WebKit), visibly lifting the text. Here
- *     the underline is REPAINTED via an outset box-shadow 1px BELOW the box:
- *     same accent bar in the same place, zero layout footprint — the input box
+ *     the underline is REPAINTED via an inset box-shadow at the box bottom
+ *     (inside, so an overflow:hidden header cannot clip it): same accent bar (--select-edge thick), zero layout footprint — the input box
  *     is exactly the span's 20px (text-sm 14px / 1.25rem line-height, weight
  *     500). display:block removes inline-block/strut line-box games.
  * Scoped to the chat header rename and the admin project card (same 14px /
@@ -820,7 +822,7 @@ body.is-resizing * { transition: none !important; }
   line-height: 1.25rem;
   padding: 0;
   border-bottom: none;
-  box-shadow: 0 1px 0 0 var(--accent);
+  box-shadow: inset 0 calc(-1 * var(--select-edge)) 0 0 var(--accent);
 }
 
 /* Scroll wrapper — both edit and preview modes */
@@ -2244,4 +2246,16 @@ html.dark .mic-btn-wrap > button.mic-transcribing:hover {
 /* Dark: the composer selectors rest on --bg, which is now the composer panel itself. */
 html.dark .chat-mode-composer {
   --composer-control-bg: var(--surface2);
+}
+/* Focus frame for every text-entry field: the same edge, colour and radius as a selected
+   table cell (.cm-table-block :is(th, td):focus-within::before) — the radius exception
+   extended here on operator request. WHY outline, not border: it draws over the field's own
+   border without shifting layout. WHY unlayered and this specificity: it must beat the
+   per-field `outline: none` and Tailwind's `outline-none`. Excluded: the document editor
+   (.cm-content), not a form field, and inline rename inputs ([data-rename-input]), which keep
+   their accent underline on operator request. */
+:is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='button'], [type='submit'], [type='file'], [type='color']), textarea, select, [contenteditable='true']:not(.cm-content)):not([data-rename-input]):focus-visible {
+  outline: var(--select-edge) solid var(--accent);
+  outline-offset: 0;
+  border-radius: 3px;
 }

@@ -40,10 +40,6 @@
   transition: border-color 0.15s, background 0.15s;
   user-select: none;
 }
-.crumbProjectWrap:hover {
-  border-color: var(--border);
-  background: var(--surface3);
-}
 .crumbProjectName {
   color: var(--text-muted);
   font-size: 15.6px;
@@ -64,10 +60,6 @@
   cursor: default;
   transition: border-color 0.15s;
 }
-.crumbTitleWrap:hover {
-  border-color: var(--border);
-  background: var(--surface3);
-}
 .crumbRenameInput {
   appearance: none;
   font: inherit;
@@ -78,6 +70,7 @@
   background: transparent;
   border: none;
   border-bottom: 1px solid var(--accent);
+  box-shadow: inset 0 -1px 0 0 var(--accent); /* WHY: the second pixel of the 2px (--select-edge) underline, inside the box so the plaque keeps its height and no overflow clips it */
   outline: none;
   padding: 0;
   margin: 0;

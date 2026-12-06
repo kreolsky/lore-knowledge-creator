@@ -204,7 +204,7 @@ export function ChatComposer({
               maxLength={maxLength}
               highlight={highlight}
               rows={compactLayout ? 2 : undefined}
-              className={compactLayout ? 'w-full resize-none' : 'w-full h-full resize-none'}
+              className={compactLayout ? 'w-full !resize-none' : 'w-full h-full !resize-none'}
             />
           </div>
 

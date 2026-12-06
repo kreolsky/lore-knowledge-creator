@@ -59,7 +59,7 @@ interface FieldTextareaProps {
 }
 
 const inputCls =
-  'py-2 px-3 border border-border bg-surface2 text-text font-inherit text-sm outline-none transition-[border-color] duration-150 focus:border-border focus:shadow-none';
+  'py-2 px-3 border border-border bg-surface2 text-text font-inherit text-sm transition-[border-color] duration-150';
 
 const textareaCls =
   `${inputCls} resize-y min-h-[80px] leading-[1.55]`;
