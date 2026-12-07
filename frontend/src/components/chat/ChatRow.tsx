@@ -238,13 +238,13 @@ export const ChatRow = memo(function ChatRow({ session, isActive, activeColor = 
             backdrop={isActive && activeColor === 'tree' ? 'tree' : undefined}
             primary={(<>
               {onRename && (
-                <IconButton size="sm" title={t('rename')} onClick={startRename}>
-                  <Pencil size={13} />
+                <IconButton size="md" title={t('rename')} onClick={startRename}>
+                  <Pencil size={14} />
                 </IconButton>
               )}
               {onDelete && (
                 <IconButton
-                  size="sm"
+                  size="md"
                   danger
                   filled={deleteAction.armed}
                   title={t('deleteChat')}
@@ -254,7 +254,7 @@ export const ChatRow = memo(function ChatRow({ session, isActive, activeColor = 
                   }}
                   onMouseLeave={deleteAction.disarm}
                 >
-                  <Trash2 size={13} />
+                  <Trash2 size={14} />
                 </IconButton>
               )}
             </>)}

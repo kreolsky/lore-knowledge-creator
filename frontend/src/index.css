@@ -52,6 +52,12 @@
   --radius-xl: 0px;
   --radius-2xl: 0px;
   --radius-full: 0px;
+  /* Operator-approved corner exceptions: buttons/IconButton/header logo, text fields, Modal. */
+  --radius-btn: 3px;
+  --radius-field: 3px;
+  --radius-modal: 14px;
+  /* The selection frame's radius exception (tables, images, thumbnails): `rounded-select`. */
+  --radius-select: 3px;
 }
 
 /* ─── JetBrains Mono (self-hosted, OFL license) ─────────────────── */
@@ -321,7 +327,9 @@ html.dark {
   --dsw-alias-label-caption: var(--text-dim);
   --dsw-alias-state-business-primary: var(--accent);
   --dsw-alias-markdown-code-block: var(--code-bg);
-  --dsw-alias-markdown-code-block-banner: var(--surface2);
+  /* WHY surface3 in both themes: one step off the block (darker in light, lighter in dark),
+     so the header strip reads as separate from the code. */
+  --dsw-alias-markdown-code-block-banner: var(--surface3);
   --dsw-alias-markdown-inline-code: var(--surface3);
 
   --dsw-font-markdown-base: 400 16px/28px var(--dsw-font-family);
@@ -358,11 +366,8 @@ html.dark {
   --shiki-token-link: #1971c2;
 }
 
-/* Dark overrides: dsh's dark banner sits one step LIGHTER than the block
-   (light themes use the same value for both). */
+/* Dark overrides. */
 html.dark {
-  --dsw-alias-markdown-code-block-banner: var(--surface3);
-
   --shiki-token-constant: #4dabf7;
   --shiki-token-string: #69db7c;
   --shiki-token-comment: #adb5bd;
@@ -1722,7 +1727,7 @@ html.dark .cm-color-swatch[style*="rgb(253, 214, 99)"] { background-color: var(-
   position: absolute;
   inset: -1px;
   border: var(--select-edge) solid var(--accent);
-  border-radius: 3px;
+  border-radius: var(--radius-select);
   pointer-events: none;
 }
 .cm-image-resize-handle {
@@ -1841,7 +1846,7 @@ body.ref-drag-none, body.ref-drag-none * { cursor: no-drop !important; }
   z-index: 2;
   inset: -1px;
   border: var(--select-edge) solid transparent;
-  border-radius: 3px;
+  border-radius: var(--radius-select);
   pointer-events: none;
 }
 .cm-table-block-wrap--selected .cm-table-block-frame { border-color: var(--accent); }
@@ -1932,7 +1937,7 @@ body.ref-drag-none, body.ref-drag-none * { cursor: no-drop !important; }
   position: absolute;
   inset: 0;
   border: var(--select-edge) solid var(--accent);
-  border-radius: 3px; /* the selection frame's radius exception, see .cm-table-selection-box */
+  border-radius: var(--radius-select); /* the selection frame's radius exception, see .cm-table-selection-box */
   pointer-events: none;
   z-index: 1;
 }
@@ -1958,7 +1963,7 @@ body.ref-drag-none, body.ref-drag-none * { cursor: no-drop !important; }
 .cm-table-selection-box {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   border: var(--select-edge) solid var(--accent);
-  border-radius: 3px;
+  border-radius: var(--radius-select);
 }
 .cm-table-selection-head {
   background:
@@ -2257,5 +2262,14 @@ html.dark .chat-mode-composer {
 :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='button'], [type='submit'], [type='file'], [type='color']), textarea, select, [contenteditable='true']:not(.cm-content)):not([data-rename-input]):focus-visible {
   outline: var(--select-edge) solid var(--accent);
   outline-offset: 0;
-  border-radius: 3px;
+  border-radius: var(--radius-select);
+}
+
+/* Hover frame of a dashboard project card: the field focus frame above, on the card's own
+   1px border. WHY no transition: an animated outline passes through a thick white frame. */
+.project-card:hover {
+  border-color: transparent;
+  outline: var(--select-edge) solid var(--accent);
+  outline-offset: -1px;
+  border-radius: var(--radius-select);
 }

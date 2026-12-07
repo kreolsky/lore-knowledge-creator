@@ -89,12 +89,16 @@ async def _target_line(session: dict, doc_id: str, project_id: str) -> str:
     )
 
 
-async def _open_doc_lines(open_doc_id: str | None, doc_id: str, user) -> str:
+async def _open_doc_line(open_doc_id: str | None, doc_id: str | None, user) -> str:
     """Live open document (per-turn, client-supplied — the doc actually shown in
-    the central panel right now)."""
+    the central panel right now), as one line of the turn's `lore-time` ground."""
     # ARCH: this is per-turn and ephemeral — it NEVER mutates document_id or
     # target_doc_id (the session pin is the stable scope by design). It is the
     # intended target when the user says "the open document".
+    # ARCH: it rides the turn's context message (the history zone), never the
+    # system prompt — the provider layout is [tools][system][history], so a
+    # line that changes with the open doc in the system prompt re-tokenizes
+    # the whole history behind it, and each past turn keeps its own line.
     # WHY: emit the open-doc anchor on EVERY turn open_doc_id is present —
     # even when it equals the working doc (then a "same as Working in" line).
     # Why: a line that appears/disappears between turns is itself a noise signal
@@ -103,8 +107,14 @@ async def _open_doc_lines(open_doc_id: str | None, doc_id: str, user) -> str:
     # (a user decision).
     if not open_doc_id:
         return ""
+    # WHY "when this message was sent", not "right now": the line stays in the
+    # history, so every past turn keeps one — "right now" in an old turn reads
+    # as current and competes with the newest line.
     if open_doc_id == doc_id:
-        return f"- Open on the user's screen right now: this same document (id: {open_doc_id}).\n"
+        return (
+            "Open on the user's screen when this message was sent: the document "
+            f"this chat is about (id: {open_doc_id})."
+        )
     open_doc = await fetch_one("documents", open_doc_id)
     detail = f"(id: {open_doc_id})"
     # INVARIANT(security): the title is revealed only when get_document_access is
@@ -117,22 +127,22 @@ async def _open_doc_lines(open_doc_id: str | None, doc_id: str, user) -> str:
         open_kind = "reference" if is_ref_row(open_doc) else "document"
         detail = f"{open_doc.get('title') or 'Untitled'} (id: {open_doc_id}, kind: {open_kind})"
     lines = (
-        f"- Open on the user's screen right now: {detail}. When the user "
-        "says \"the open document\", this is the one they mean.\n"
+        f"Open on the user's screen when this message was sent: {detail}. "
+        "When the user says \"the open document\", this is the one they mean."
     )
     # Read-first instruction only for a doc the agent can actually reach —
     # steering a weak model to read_document on a deleted/inaccessible id
     # just burns a turn on a guaranteed refusal.
     if accessible:
         lines += (
-            "  Its text is not in this prompt: read_document it before you "
-            "answer about it, and again before you edit it.\n"
+            " Its text is not in this message: read_document it before you "
+            "answer about it, and again before you edit it."
         )
     return lines
 
 
 async def _build_current_document_section(
-    session: dict, project_id: str, user, open_doc_id: str | None = None,
+    session: dict, project_id: str,
 ) -> str | None:
     """Build the '# Current document' prompt section for an agent turn.
 
@@ -154,11 +164,7 @@ async def _build_current_document_section(
     if not doc or doc.get("deleted_at"):
         logger.warning("Agent turn: working doc %s missing/deleted", doc_id)
         return None
-    return (
-        _working_doc_head(doc, doc_id)
-        + await _target_line(session, doc_id, project_id)
-        + await _open_doc_lines(open_doc_id, doc_id, user)
-    )
+    return _working_doc_head(doc, doc_id) + await _target_line(session, doc_id, project_id)
 
 
 def _parse_utc_datetime(value) -> datetime | None:
@@ -402,9 +408,10 @@ class AgentTurnPlan:
     # only the last user turn (`prompt`, multimodal shape). History is canonical
     # in the agent session tree, NOT replayed.
     prompt: str | list = ""
-    # The turn's time-stamp lines (root anchor + send stamp — `_turn_time_stamps`),
-    # never inside `prompt`: the plugin emits them as their own `lore-time`
-    # context message — see ARCH in harness-driver/plugin/src/time-stamps.ts.
+    # The turn's ground lines (root anchor + send stamp — `_turn_time_stamps`;
+    # then the open document — `_open_doc_line`), never inside `prompt`: the
+    # plugin emits them as their own `lore-time` context message — see ARCH in
+    # harness-driver/plugin/src/time-stamps.ts.
     time_stamps: list[str] = field(default_factory=list)
     # The RAW skills wire for the agent payload — threaded from the SAME
     # config-subtree load that built `system_prompt`, so the turn does ONE walk
@@ -454,16 +461,12 @@ class AgentTurnPlan:
 # Measured against the gateway: the served layout is [tools][system][history],
 # so a moved byte here re-tokenizes the rest of the system prompt AND the whole
 # history behind it — the tool schemas ahead of it survive.
-async def _assemble_system_prompt(
-    base: str, *, session: dict, body: CompletionRequest, project_id: str, user: dict,
-) -> str:
+async def _assemble_system_prompt(base: str, *, session: dict, project_id: str) -> str:
     """Append the turn-varying sections (current document) to the cached base
     and log their fingerprints."""
     # ARCH: the working document is session.document_id (the parent/scope doc),
     # NEVER target_doc_id — see _build_current_document_section.
-    current_doc_section = await _build_current_document_section(
-        session, project_id, user, open_doc_id=body.open_doc_id,
-    )
+    current_doc_section = await _build_current_document_section(session, project_id)
     appended = [
         ("current_doc", current_doc_section),
     ]
@@ -502,15 +505,18 @@ async def _build_turn_prompt(*, body: CompletionRequest, vision_ok: bool) -> str
 async def _resolve_turn_time_stamps(
     *, session: dict, body: CompletionRequest, user: dict,
 ) -> list[str]:
-    """The turn's time ground: send stamp every turn, session anchor on root
-    turns (the `_turn_time_stamps` contract — pure, same inputs → same bytes)."""
+    """The turn's ground: send stamp every turn, session anchor on root turns
+    (the `_turn_time_stamps` contract — pure, same inputs → same bytes), then
+    the open-document line when the client sent one (`_open_doc_line`)."""
     user_tz = await _resolve_user_timezone(user)
     # (getattr defends bare SimpleNamespace test stubs without parent_id.)
-    return _turn_time_stamps(
+    stamps = _turn_time_stamps(
         session,
         body_parent_id_is_none=getattr(body, "parent_id", None) is None,
         user_tz=user_tz,
     )
+    open_doc = await _open_doc_line(body.open_doc_id, session.get("document_id"), user)
+    return stamps + [open_doc] if open_doc else stamps
 
 
 async def prepare_agent_turn(
@@ -539,7 +545,7 @@ async def prepare_agent_turn(
     # the overlay, the admin off-switch and the served-toolset gate all run
     # PLUGIN-side — Python parses nothing.
     system_prompt = await _assemble_system_prompt(
-        base_prompt, session=session, body=body, project_id=project_id, user=user,
+        base_prompt, session=session, project_id=project_id,
     )
     apply_mode = resolve_apply_mode(
         ui_preference="auto" if body.auto_apply else "confirm",

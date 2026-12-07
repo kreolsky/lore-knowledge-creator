@@ -23,7 +23,7 @@ import { findNoteAnchorRange } from '../editor/note-highlight';
 import { useArmedAction } from '../hooks/useArmedAction';
 import { useTranslation } from '../i18n';
 import { formatDate } from '../utils/format';
-import { Button, FieldInput, IconButton, ListPill, PanelLoading, PillList } from './ui';
+import { Button, FieldInput, IconButton, ListPill, PanelLoading, PillList, RowActions } from './ui';
 import { ChatComposer } from './chat/ChatComposer';
 import { ListRow } from './chat/ListRow';
 import { MessageBubble, type MessageBubbleActions } from './chat/MessageBubble';
@@ -65,23 +65,30 @@ function NoteCard({ note, onOpen, onDelete }: { note: PublicNote; onOpen: () => 
   const meta = orphan ? `${t('noteFragmentDeleted')} · ${author} · ${date}` : `${author} · ${date}`;
   return (
     <ListPill variant={variant} id={`note-${note.session_id}`} onClick={onOpen}>
-      <ListRow body={first?.content.trim() || t('untitledNote')} bodyLines={2} meta={meta} />
-      {canDelete && (
-        <IconButton
-          size="sm"
-          danger
-          filled={deleteAction.armed}
-          className={`absolute top-2 right-2 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity note-delete-btn${deleteAction.armed ? ' note-delete-armed' : ''}`}
-          title={t('deleteNote')}
-          onClick={(e: React.MouseEvent) => {
-            e.stopPropagation();
-            deleteAction.handleClick(onDelete);
-          }}
-          onMouseLeave={deleteAction.disarm}
-        >
-          <Trash2 size={13} />
-        </IconButton>
-      )}
+      <ListRow
+        body={first?.content.trim() || t('untitledNote')}
+        bodyLines={2}
+        meta={meta}
+        actions={canDelete ? (
+          <RowActions
+            backdrop={variant === 'anchorless' ? undefined : 'note'}
+            primary={(
+              <IconButton
+                danger
+                filled={deleteAction.armed}
+                title={t('deleteNote')}
+                onClick={(e: React.MouseEvent) => {
+                  e.stopPropagation();
+                  deleteAction.handleClick(onDelete);
+                }}
+                onMouseLeave={deleteAction.disarm}
+              >
+                <Trash2 size={14} />
+              </IconButton>
+            )}
+          />
+        ) : undefined}
+      />
     </ListPill>
   );
 }
@@ -132,7 +139,7 @@ function Composer() {
       onRemoveImage={noop}
       textareaRef={textareaRef}
       topControls={(
-        <div className="flex flex-col gap-1 pb-1">
+        <div className="flex flex-col gap-1">
           <FieldInput
             value={authorName}
             onChange={e => setAuthorName(e.target.value)}
@@ -229,20 +236,19 @@ export function PublicNotesPanel() {
     <div className="flex flex-col h-full relative">
       {isThread ? (
         <div className="flex items-center justify-between gap-1 px-3 py-1 border-b border-[var(--warm-sep)] bg-[var(--warm-tint)] min-h-[40px]">
-          <Button variant="ghost-note" onClick={closeThread}>
+          <Button variant="primary" onClick={closeThread}>
             <ArrowLeft size={13} />
             {t('backToAllNotes')}
           </Button>
           {canDeleteNote && (
             <IconButton
               danger
-              theme="note"
               filled={headerDelete.armed}
               title={t('deleteNote')}
               onClick={() => headerDelete.handleClick(() => { void deleteNote(activeNote.session_id); })}
               onMouseLeave={headerDelete.disarm}
             >
-              <Trash2 size={13} />
+              <Trash2 size={14} />
             </IconButton>
           )}
         </div>

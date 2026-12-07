@@ -177,7 +177,13 @@ export function useReferenceEvents() {
   // states it, and evicting an id the cache does not hold is a no-op.
   useEvent('ws:content_flushed', useCallback(({ entity_id: entityId }) => {
     invalidateRefPreview(entityId);
-  }, []));
+    // WHY: the list entry's hydrated body goes stale too. hydrateReference skips the GET for a
+    // ref whose content is already set, so a re-open painted the pre-edit body until collab sync
+    // replaced it. Dropping it makes the next open re-fetch. Only the list entry: the open editor
+    // reads currentReference, a separate object.
+    const ref = useAppStore.getState().references.find(r => r.reference_id === entityId);
+    if (ref?.content !== undefined) updateReference(entityId, { content: undefined });
+  }, [updateReference]));
 
   useEvent('ws:reference_status_changed',useCallback(async ({ reference_id: referenceId, status }) => {
     updateReference(referenceId, { processing_status: status } as Partial<Reference>);

@@ -7,7 +7,7 @@ import { forwardRef } from 'react';
 import { accentFill } from './fills';
 
 interface ButtonProps {
-  variant?: 'primary' | 'ghost' | 'ghost-note' | 'yellow' | 'yellow-strong' | 'dashed' | 'danger' | 'subtle' | 'highlight' | 'composer' | 'panel';
+  variant?: 'primary' | 'ghost' | 'yellow' | 'yellow-strong' | 'dashed' | 'danger' | 'subtle' | 'highlight' | 'composer' | 'panel';
   size?: 'sm' | 'md' | 'md-square';
   danger?: boolean;
   fullWidth?: boolean;
@@ -22,16 +22,14 @@ interface ButtonProps {
 // WHY: a button stretched by its container (grid column, w-full) centres its
 // label; an intrinsic-width one is unaffected. fullWidth keeps justify-between.
 const base =
-  'inline-flex items-center gap-1.5 border-none cursor-pointer font-inherit text-ui-base font-medium transition-all duration-150 whitespace-nowrap disabled:opacity-40 disabled:cursor-default';
+  'inline-flex items-center gap-1.5 rounded-btn border-none cursor-pointer font-inherit text-ui-base font-medium transition-all duration-150 whitespace-nowrap disabled:opacity-40 disabled:cursor-default';
 
 const variants: Record<string, string> = {
   default: 'bg-transparent text-text-muted',
   primary: accentFill,
   ghost: 'bg-transparent text-text-muted hover:bg-surface3 hover:text-text',
-  // see SYSTEM: note-chat — darker-yellow hover for controls inside a note thread.
-  'ghost-note': 'bg-transparent text-text-muted hover:bg-[var(--warm-strong)] hover:text-text',
   // see SYSTEM: note-chat — warm pair (idle tint → hover strong), same
-  // tokens as anchored note pills / note links; theme-aware text like ghost-note.
+  // tokens as anchored note pills / note links; theme-aware text.
   yellow: 'bg-[var(--warm-tint)] text-text-muted hover:bg-[var(--warm-strong)] hover:text-text',
   // see SYSTEM: note-chat — the strong warm fill at rest: a lone note action that must
   // stand out (the public guest's "Add note" bar under the pointer).
@@ -67,7 +65,7 @@ const sizes: Record<string, string> = {
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   function Button({ variant, size = 'md', danger, fullWidth, children, ...rest }, ref) {
     const cls = variant === 'dashed'
-      ? `${variants.dashed} cursor-pointer font-inherit transition-all duration-150`
+      ? `${variants.dashed} rounded-btn cursor-pointer font-inherit transition-all duration-150`
       : `${base} ${variants[variant ?? 'default']} ${sizes[size]}${danger ? ' text-red' : ''}${fullWidth ? ' w-full justify-between' : ' justify-center'}`;
 
     return (

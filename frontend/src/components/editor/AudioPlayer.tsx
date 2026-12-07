@@ -58,8 +58,8 @@ export interface AudioPlayerProps {
   /** Optional original-file download URL (public-aware fileUrl). Omit ⇒ no download button. */
   downloadUrl?: string;
   downloadName?: string;
-  /** Rendered right after the download link (the reference file's delete action —
-   * the download itself stays the player's own link). */
+  /** Rendered right before the download link (the reference file's delete action —
+   * the download itself stays the player's own link), matching the file row's order. */
   trailing?: React.ReactNode;
 }
 
@@ -241,19 +241,20 @@ export function AudioPlayer({ src, title, durationSec, downloadUrl, downloadName
         placement="bottom"
       />
 
-      {downloadUrl && (
-        <a
-          href={downloadUrl}
-          download={downloadName}
-          title={t('download')}
-          aria-label={t('download')}
-          className="flex items-center justify-center w-[30px] h-[30px] text-text-muted hover:text-text hover:bg-surface3"
-        >
-          <Download size={16} />
-        </a>
-      )}
-
-      {trailing}
+      {/* gap-1 between delete and download — same spacing as the file row's actions. */}
+      <div className="flex items-center gap-1 shrink-0">
+        {trailing}
+        {downloadUrl && (
+          <IconButton
+            href={downloadUrl}
+            download={downloadName}
+            title={t('download')}
+            aria-label={t('download')}
+          >
+            <Download size={16} />
+          </IconButton>
+        )}
+      </div>
 
       {/* Hidden media element — drives decoding + events; preserves the
           SplitEditorLayout <audio>-in-DOM contract. No native controls. */}

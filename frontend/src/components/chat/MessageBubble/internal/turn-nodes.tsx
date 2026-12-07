@@ -453,7 +453,7 @@ function TurnNode({ node, nodes, isStreaming, onContinue, onOpenRun, only }: {
   const { t } = useTranslation();
   switch (node.kind) {
     case 'assistant-step': return <AssistantStepNode data={node.data} isStreaming={isStreaming} only={only} />;
-    case 'tool-call': return <ToolCallNode data={node.data} isStreaming={isStreaming} selfOpening={opensItself(node)} onOpenRun={onOpenRun} />;
+    case 'tool-call': return <ToolCallNode data={node.data} isStreaming={isStreaming} selfOpening={chipOpensItself(node)} onOpenRun={onOpenRun} />;
     case 'verdict-ask': return <VerdictAskNode data={node.data} />;
     case 'halt': return <HaltNode data={node.data} nodes={nodes} self={node} onContinue={onContinue} />;
     case 'image-gen': return <ImageGenNode data={node.data} selfOpening={opensItself(node)} />;
@@ -521,15 +521,27 @@ function isFailedToolCall(node: TurnNodeLike): boolean {
  * hide the answer. The ONE source of both: TurnNode hands `opensItself` to the
  * chip's plate, ProcessGroupNode reads it over its members. */
 const SELF_OPENING_TOOLS = new Set(['generate_image', 'view_chat_image']);
+/** Of those, the chips that hold their GROUP open but stay folded themselves:
+ * generate_image's own body is the launch JSON — its images land in the
+ * separate image-gen chip, which opens instead. */
+const GROUP_ONLY_TOOLS = new Set(['generate_image']);
 
-function opensItself(node: TurnNodeLike): boolean {
-  if (node.kind === 'image-gen') return true;
-  if (node.kind !== 'tool-call') return false;
+function chipOpensItself(node: TurnNodeLike): boolean {
+  return opensItself(node) && !GROUP_ONLY_TOOLS.has(toolCallName(node));
+}
+
+function toolCallName(node: TurnNodeLike): string {
   const d = (typeof node.data === 'object' && node.data !== null ? node.data : {}) as Record<string, unknown>;
   // A settled call carries its name on `call`, a pending one on the block.
   const block = d.root as Record<string, unknown> | undefined;
   const call = block?.call as Record<string, unknown> | null | undefined;
-  return SELF_OPENING_TOOLS.has(String(call?.name ?? block?.name ?? ''));
+  return String(call?.name ?? block?.name ?? '');
+}
+
+function opensItself(node: TurnNodeLike): boolean {
+  if (node.kind === 'image-gen') return true;
+  if (node.kind !== 'tool-call') return false;
+  return SELF_OPENING_TOOLS.has(toolCallName(node));
 }
 
 /** One dsh process group as one collapsible plate over its member chips. */

@@ -180,11 +180,11 @@ export function ChatComposer({
         style={compactLayout ? undefined : { minHeight: inputHeight }}
         onKeyDown={handleEscape}
       >
-        <div className={`flex flex-col h-full${chatMode ? ' mx-auto max-w-[var(--content-max-width)]' : ''}`}>
+        <div className={`flex flex-col gap-[5px] h-full${chatMode ? ' mx-auto max-w-[var(--content-max-width)]' : ''}`}>
           {/* Top area: AI controls + shared attachment chips + warnings */}
-          {/* WHY pt-[5px]: with the AI controls row's mb-px and the textarea wrapper's
-              py-1 (4px), the 30px controls get 5px above and below — the same as the
-              tab header bar (30px buttons in min-h-[40px]). */}
+          {/* WHY pt-[5px] + the column's gap-[5px]: the 30px controls get 5px above and
+              below — the same as the tab header bar (30px buttons in min-h-[40px]) — and
+              the textarea sits the SAME single gap from the top and bottom rows. */}
           <div className="px-3 pt-[5px]">
             {topControls}
             <AttachmentChips images={images} onRemove={onRemoveImage} imageMeta={imageMeta} pressing={pressingImages} files={files} onRemoveFile={onRemoveFile} />
@@ -192,7 +192,7 @@ export function ChatComposer({
           </div>
 
           {/* Textarea fills the drag-resized height (no auto-grow). */}
-          <div className={compactLayout ? 'px-3 py-1' : 'px-3 py-1 flex-1 min-h-[60px]'}>
+          <div className={compactLayout ? 'px-3' : 'px-3 flex-1 min-h-[60px]'}>
             <FieldTextarea
               ref={textareaRef}
               value={value}
@@ -204,12 +204,12 @@ export function ChatComposer({
               maxLength={maxLength}
               highlight={highlight}
               rows={compactLayout ? 2 : undefined}
-              className={compactLayout ? 'w-full !resize-none' : 'w-full h-full !resize-none'}
+              className={compactLayout ? 'block w-full !resize-none' : 'block w-full h-full !resize-none'}
             />
           </div>
 
           {/* Bottom row: AI selectors (left), mic + send/stop (right) */}
-          <div className="px-3 pb-3 pt-1 flex-shrink-0">
+          <div className="px-3 pb-3 flex-shrink-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex-1 min-w-0 flex items-center gap-2">
                 {leftControls}

@@ -12,7 +12,7 @@ import { useEffect, useMemo } from 'react';
 import { withOptimistic } from '../utils/optimistic';
 import { useLocation, Link } from 'react-router-dom';
 import { useAppStore } from '../store/app-store';
-import { useDocState, useUIStore } from '../store/ui-store';
+import { useUIStore } from '../store/ui-store';
 import { readRefOpenMode, refIsScope } from '../store/ui-store/documents-slice';
 import { useShallow } from 'zustand/react/shallow';
 import { apiClient } from '../api/client';
@@ -43,8 +43,6 @@ export function Header() {
   const accessLevel = useAppStore(s => s.accessLevel);
   const currentUser = useAppStore(s => s.currentUser);
   const sectionCrumb = useAppStore(s => s.sectionCrumb);
-  const rightPanelOpen = useDocState(currentDocument?.document_id ?? null).rightPanelOpen;
-  // Compact viewport: no floating right tab bar over the header, so nothing to reserve.
   const compactLayout = useUIStore(s => s.compactLayout);
 
   useEffect(() => {
@@ -135,7 +133,7 @@ export function Header() {
         // to the project crumb and the divider below is dropped.
         className={`flex items-center no-underline text-text ${compactLayout ? 'mr-0.5' : 'mr-2'}`}
       >
-        <div className="w-[30px] h-[30px] bg-accent flex items-center justify-center text-sm text-white tracking-[-0.5px] font-bold">L</div>
+        <div className="w-[30px] h-[30px] rounded-btn bg-accent flex items-center justify-center text-sm text-white tracking-[-0.5px] font-bold">L</div>
       </Link>
 
       {/*
@@ -202,7 +200,7 @@ export function Header() {
         </>
       )}
 
-      <div className="ml-auto flex items-center gap-1" style={!rightPanelOpen && !compactLayout ? { marginRight: 'var(--right-tab-bar-w)' } : undefined}>
+      <div className="ml-auto flex items-center gap-1 mr-(--right-tab-bar-reserve)">
         {/* Recording button: hidden on public share (gated by accessLevel + URL check)
             and for a non-voice account (see SYSTEM: capability-tiers — can_voice;
             startRecording keeps the handler-side guard for stale tabs). */}

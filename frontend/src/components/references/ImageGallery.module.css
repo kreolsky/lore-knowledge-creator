@@ -2,7 +2,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
   gap: 2px;
-  /* WHY: room for the active thumb's 2px outline on edge thumbs, so the panel edge does not clip it. */
+  /* WHY: room around edge thumbs, so the panel edge does not clip the active thumb's frame. */
   padding: 2px;
 }
 
@@ -30,14 +30,16 @@
   border-color: var(--border);
 }
 
-/* WHY: :hover would otherwise win on specificity and repaint the inner 1px light,
- * leaving a pale strip between the image and the accent outline. */
+/* The active thumb's frame: 1px accent border + a --select-edge outline = 3px, entirely
+ * OUTSIDE the image (the outline fills the 2px grid gap), so the image is neither covered
+ * nor resized and the grid does not shift while arrow-keying. Outer radius is the
+ * selection frame's --radius-select: the outline's curve sits --select-edge further out.
+ * :hover would otherwise win on specificity and repaint the border light. */
 .thumbActive,
 .thumbActive:hover {
   border-color: var(--accent);
-  /* WHY: 1px border + 2px outline fills the whole grid gap — a 3px frame that reads
-   * at a glance while arrow-keying, without resizing the image or shifting the grid. */
-  outline: 2px solid var(--accent);
+  border-radius: calc(var(--radius-select) - var(--select-edge));
+  outline: var(--select-edge) solid var(--accent);
   z-index: 2;
 }
 

@@ -4,6 +4,7 @@
  * filled — solid background with white text (e.g. armed-delete confirmation).
  * pressed — a toggle in its ON state: held at the hover background, aria-pressed set.
  * pressed + color — the ON state takes that color's tint instead (green = privacy mode; OFF stays plain).
+ * href (+ download) — renders an <a> with the same look, so a download link is a button out of the box.
  */
 
 import { accentFill } from './fills';
@@ -21,11 +22,13 @@ interface IconButtonProps {
   disabled?: boolean;
   title?: string;
   'aria-label'?: string;
+  href?: string;
+  download?: string;
   children: React.ReactNode;
 }
 
 const baseLayout =
-  'border-none cursor-pointer flex items-center justify-center transition-all duration-150';
+  'rounded-btn border-none cursor-pointer flex items-center justify-center transition-all duration-150';
 const baseIdle = 'bg-transparent text-text-muted hover:bg-surface3 hover:text-text';
 // see SYSTEM: note-chat — darker-yellow hover for controls inside a note thread,
 // matching the sticky-note bg instead of the app-wide gray hover.
@@ -55,7 +58,7 @@ const filledColors: Record<string, string> = {
   accent: accentFill,
 };
 
-export function IconButton({ size = 'md', danger, filled, pressed, color, theme, className, children, ...rest }: IconButtonProps) {
+export function IconButton({ size = 'md', danger, filled, pressed, color, theme, className, href, download, children, ...rest }: IconButtonProps) {
   const pressedTint = pressed && color ? pressedColors[color] : undefined;
   const idle = pressedTint ?? (pressed
     ? (theme === 'note' ? pressedIdleNote : pressedIdle)
@@ -63,6 +66,13 @@ export function IconButton({ size = 'md', danger, filled, pressed, color, theme,
   const resolvedColor = pressedTint ? '' : color ?? (danger ? 'red' : '');
   const variant = filled && resolvedColor ? filledColors[resolvedColor] ?? idle : colors[resolvedColor] ? colors[resolvedColor] + ' ' + idle : idle;
   const cls = [baseLayout, sizes[size], variant, className].filter(Boolean).join(' ');
+  if (href !== undefined) {
+    return (
+      <a href={href} download={download} className={cls} title={rest.title} aria-label={rest['aria-label']}>
+        {children}
+      </a>
+    );
+  }
   return (
     <button type="button" className={cls} aria-pressed={pressed} {...rest}>
       {children}

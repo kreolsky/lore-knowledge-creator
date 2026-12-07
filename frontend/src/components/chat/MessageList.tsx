@@ -519,11 +519,13 @@ export function MessageList() {
   // WHY the rail is a sibling of the scroll container: it must not scroll with content.
   return (
     <div className="relative flex-1 flex min-h-0">
-      <div ref={attachContainer} onScroll={handleScroll} className="chat-selection chat-scroll [overflow-anchor:none] flex-1 min-w-0 overflow-y-auto px-3 py-3">
-        {/* WHY chat mode reads --content-max-width: the chat column follows the document's
+      <div ref={attachContainer} onScroll={handleScroll} className="chat-selection chat-scroll [overflow-anchor:none] flex-1 min-w-0 overflow-y-auto px-3">
+        {/* WHY py-3 on the column, not the scroller: a sticky code-block banner sticks
+            at the scroller's padding edge, leaving a see-through gap above it.
+            WHY chat mode reads --content-max-width: the chat column follows the document's
             text width and its Ctrl+Alt+[ / ] presets (useTextWidthHotkey).
             WHY no inner padding on a phone: the messages line up with the composer's px-3. */}
-        <div className={chatMode ? `mx-auto max-w-[var(--content-max-width)]${compactLayout ? '' : ' px-3'}` : undefined}>
+        <div className={chatMode ? `py-3 mx-auto max-w-[var(--content-max-width)]${compactLayout ? '' : ' px-3'}` : 'py-3'}>
         {activePath.map((msg, idx) => (
           <Fragment key={msg.message_id}>
           {/* WHY one wrapper: the chips of one turn are one group, closed by a

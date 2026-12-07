@@ -7,14 +7,16 @@
 
 .actions {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 1px;
   position: absolute;
   right: 0;
   top: 0;
   bottom: 0;
   padding-left: 16px;
-  padding-right: 2px;
+  /* WHY: buttons sit in the top-right corner with the same inset from the top as from the right edge. */
+  padding-top: 4px;
+  padding-right: 4px;
   opacity: 0;
   transition: opacity 0.1s;
   /* Match the pill's plain-hover fill (--surface2) so the plate reads as seamless
@@ -42,6 +44,11 @@
 .backdropTree button:not(:global(.bg-red)):hover {
   background: var(--surface4);
 }
+/* Plate over an anchored note pill (ListPill .anchored/.highlight hover = warm-strong). */
+.actions.backdropNote {
+  background: linear-gradient(to right, transparent 0px, var(--warm-strong) 16px);
+}
+
 /* Blue backdrop for the open/active reference (functional: marks which ref is open). */
 .activeBlue {
   background: linear-gradient(to right, transparent 0px, var(--ref-strong) 16px);
@@ -59,31 +66,24 @@
 .gearZone {
   display: flex;
   align-items: center;
-  align-self: stretch;
   position: relative;
 }
 .gearIcon {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 30px;
+  height: 30px;
   color: var(--text-muted);
   cursor: pointer;
 }
 .gearActions {
   display: none;
   align-items: center;
-  align-self: stretch;
-  gap: 0;
+  gap: 1px;
 }
 .gearOpen .gearIcon { display: none; }
 .gearOpen .gearActions { display: flex; }
-.gearActions button {
-  align-self: stretch;
-  height: auto;
-}
-
 /* Finger-sized hit zones on touch. */
 @media (pointer: coarse) {
   .gearIcon { width: 32px; height: auto; align-self: stretch; }

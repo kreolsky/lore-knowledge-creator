@@ -1,11 +1,12 @@
 /**
- * ARCH: Modal is the only UI component with rounded corners (rounded-[14px]),
+ * ARCH: Modal's 14px corners (rounded-modal) are one of two radius exceptions (buttons: rounded-btn),
  * intentional exception to the project-wide border-radius:0 rule.
  */
-import { useEffect, useId, useRef, type RefObject } from 'react';
+import { useId, useRef, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { IconButton } from './IconButton';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 interface ModalProps {
   open: boolean;
@@ -24,50 +25,13 @@ interface ModalProps {
   focusRef?: RefObject<HTMLElement | null>;
 }
 
-const FOCUSABLE = 'a[href],button:not([disabled]),textarea:not([disabled]),input:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])';
-
 export function Modal({ open, onClose, title, width = 420, children, footer, closeLabel = 'Close', focusRef }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
-  const previousFocusRef = useRef<Element | null>(null);
   const titleId = useId();
 
-  useEffect(() => {
-    if (!open) return;
-    previousFocusRef.current = document.activeElement;
-    const dialog = dialogRef.current;
-    const focusTarget = focusRef?.current
-      ?? dialog?.querySelector<HTMLElement>('textarea:not([disabled]),input:not([disabled])');
-    if (focusTarget) {
-      focusTarget.focus();
-    } else {
-      const first = dialog?.querySelector<HTMLElement>(FOCUSABLE);
-      first?.focus();
-    }
-    return () => {
-      (previousFocusRef.current as HTMLElement)?.focus?.();
-    };
-    // focusRef is intentionally excluded: a stable ref's .current updates without
-    // re-running this effect; the dialog re-mounts via the `open` toggle.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  const handleKeyDown = useDialogFocus(open, dialogRef, onClose, focusRef);
 
   if (!open) return null;
-
-  function handleKeyDown(e: React.KeyboardEvent) {
-    if (e.key === 'Escape') { onClose(); return; }
-    if (e.key !== 'Tab') return;
-    const focusable = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);
-    if (focusable.length === 0) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (e.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  }
 
   return createPortal(
     <div
@@ -84,14 +48,14 @@ export function Modal({ open, onClose, title, width = 420, children, footer, clo
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="bg-surface border border-border rounded-[14px] max-w-[calc(100vw-32px)] shadow-[0_24px_64px_rgba(0,0,0,0.3)] flex flex-col overflow-hidden outline-none"
+        className="bg-surface border border-border rounded-modal max-w-[calc(100vw-32px)] shadow-[0_24px_64px_rgba(0,0,0,0.3)] flex flex-col overflow-hidden outline-none"
         style={{ width }}
       >
-        <div className="flex items-center py-4 px-5 border-b border-border-soft gap-2">
+        <div className="flex items-center py-4 px-5 gap-2">
           <span id={titleId} className="text-sm font-semibold text-text flex-1">{title}</span>
           <IconButton onClick={onClose} aria-label={closeLabel}><X size={15} /></IconButton>
         </div>
-        <div className="p-5 flex flex-col gap-4">
+        <div className="px-5 pb-5 flex flex-col gap-4">
           {children}
         </div>
         {footer && (

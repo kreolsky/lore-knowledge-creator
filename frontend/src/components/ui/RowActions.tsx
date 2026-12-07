@@ -25,9 +25,15 @@ interface RowActionsProps {
   active?: boolean;
   /** Backdrop tint when active: default surface3 gradient, 'blue' for the open reference. */
   activeBackdrop?: 'blue';
-  /** 'tree': the plate matches a row selected with ListPill activeColor="tree" (surface3). */
-  backdrop?: 'tree';
+  /** 'tree': the plate matches a row selected with ListPill activeColor="tree" (surface3);
+   * 'note': matches an anchored note pill's warm hover fill. */
+  backdrop?: 'tree' | 'note';
 }
+
+const backdropClasses: Record<'tree' | 'note', string> = {
+  tree: styles.backdropTree,
+  note: styles.backdropNote,
+};
 
 export function RowActions({ primary, menu, active = false, activeBackdrop, backdrop }: RowActionsProps) {
   const gear = useGearMenu();
@@ -36,7 +42,7 @@ export function RowActions({ primary, menu, active = false, activeBackdrop, back
   // the plate blue (the functional open-reference indicator).
   const activeCls = active ? styles.active : '';
   const backdropCls = active && activeBackdrop === 'blue' ? styles.activeBlue
-    : backdrop === 'tree' ? styles.backdropTree : '';
+    : backdrop ? backdropClasses[backdrop] : '';
 
   return (
     <div

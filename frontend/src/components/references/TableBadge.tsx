@@ -54,18 +54,18 @@ export const TableBadge = memo(function TableBadge({
   // Download CSV is read-only export — available to viewers too (not gated by canEdit).
   const downloadBtn = (
     <IconButton
-      size="sm"
+      size="md"
       title={t('tableBadgeDownload')}
       onClick={e => { e.stopPropagation(); onDownload(entry); }}
     >
-      <Download size={13} />
+      <Download size={14} />
     </IconButton>
   );
 
   const editMenu = canEdit ? (
     <>
       <IconButton
-        size="sm"
+        size="md"
         danger
         filled={deleteAction.armed}
         title={deleteAction.armed ? t('tableBadgeDeleteConfirm') : t('delete')}
@@ -75,25 +75,25 @@ export const TableBadge = memo(function TableBadge({
         }}
         onMouseLeave={deleteAction.disarm}
       >
-        <Trash2 size={13} />
+        <Trash2 size={14} />
       </IconButton>
       {/* Unlinked = no anchor in the text: offer to re-insert the transclusion so the
           table is reachable in the document again. */}
       {entry.unlinked && (
         <IconButton
-          size="sm"
+          size="md"
           title={t('tableBadgeInsert')}
           onClick={e => { e.stopPropagation(); onInsert(entry); }}
         >
-          <FileInput size={13} />
+          <FileInput size={14} />
         </IconButton>
       )}
       <IconButton
-        size="sm"
+        size="md"
         title={t('tableBadgeRename')}
         onClick={e => { e.stopPropagation(); onStartRename(entry); }}
       >
-        <Pencil size={13} />
+        <Pencil size={14} />
       </IconButton>
     </>
   ) : undefined;

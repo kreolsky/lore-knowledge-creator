@@ -145,6 +145,10 @@ export const MessageBubble = memo(function MessageBubble({
     useLazyMessageImages(message);
 
   const isUser = message.role === 'user';
+  // WHY: actions under a user message stay compact (22px); under a model reply
+  // they are the standard 30px, the primary thing a person acts on.
+  const actionSize = isUser ? 'sm' : 'md';
+  const actionIcon = isUser ? 12 : 14;
   // Note-chat own-only ACL (mirrors backend/access.py:can_modify_note_message).
   // AI chat ignores these — its gating is handled by isAgent.
   const isNote = variant === 'note';
@@ -419,26 +423,26 @@ export const MessageBubble = memo(function MessageBubble({
           )}
           <div className="flex gap-0.5">
             {!isUser && actions?.onCreateDocument && (
-              <IconButton size="sm" title={t('createDocumentFromChat')} onClick={handleCreateDocument}>
-                <FileText size={12} />
+              <IconButton size={actionSize} title={t('createDocumentFromChat')} onClick={handleCreateDocument}>
+                <FileText size={actionIcon} />
               </IconButton>
             )}
             {actions?.onCopy && (
-              <IconButton size="sm" theme={variant === 'note' ? 'note' : undefined} title={t('copy')} onClick={handleCopy}>
-                <Copy size={12} />
+              <IconButton size={actionSize} title={t('copy')} onClick={handleCopy}>
+                <Copy size={actionIcon} />
               </IconButton>
             )}
             {isUser && !isAgent && actions?.onDelete && (!isNote || noteCanDelete) && (
               <IconButton
-                size="sm"
+                size={actionSize}
                 danger
                 filled={deleteAction.armed}
-                theme={variant === 'note' ? 'note' : undefined}
+               
                 title={t('deleteBranch')}
                 onClick={() => deleteAction.handleClick(() => actions.onDelete?.(message.message_id))}
                 onMouseLeave={deleteAction.disarm}
               >
-                <Trash2 size={12} />
+                <Trash2 size={actionIcon} />
               </IconButton>
             )}
             {/* Edit: agent chats edit→fork on save, USER messages only (editing an
@@ -449,8 +453,8 @@ export const MessageBubble = memo(function MessageBubble({
             {(isAgent
               ? (isUser && !isFirst && actions?.onForkResend)
               : (actions?.onEdit && (!isNote || noteCanEdit))) && (
-              <IconButton size="sm" theme={variant === 'note' ? 'note' : undefined} title={t('edit')} onClick={handleStartEdit}>
-                <Pencil size={12} />
+              <IconButton size={actionSize} title={t('edit')} onClick={handleStartEdit}>
+                <Pencil size={actionIcon} />
               </IconButton>
             )}
             {/* Rewind (agent user messages only): fork a branch ending right
@@ -462,24 +466,24 @@ export const MessageBubble = memo(function MessageBubble({
              * the first click looked like it did nothing. */}
             {isUser && isAgent && !isFirst && actions?.onRewind && (
               <IconButton
-                size="sm"
+                size={actionSize}
                 danger
                 filled={rewindAction.armed}
                 title={t('rewindHere')}
                 onClick={() => rewindAction.handleClick(() => actions.onRewind?.(message.message_id))}
                 onMouseLeave={rewindAction.disarm}
               >
-                <Trash2 size={12} />
+                <Trash2 size={actionIcon} />
               </IconButton>
             )}
             {isUser && !isAgent && actions?.onForkResend && (
-              <IconButton size="sm" title={t('forkAndResend')} onClick={() => void forkResend(message.content)}>
-                <GitFork size={12} />
+              <IconButton size={actionSize} title={t('forkAndResend')} onClick={() => void forkResend(message.content)}>
+                <GitFork size={actionIcon} />
               </IconButton>
             )}
             {!isUser && !isAgent && actions?.onRegenerate && (
-              <IconButton size="sm" title={t('regenerate')} onClick={handleRegenerate}>
-                <RefreshCw size={12} />
+              <IconButton size={actionSize} title={t('regenerate')} onClick={handleRegenerate}>
+                <RefreshCw size={actionIcon} />
               </IconButton>
             )}
           </div>

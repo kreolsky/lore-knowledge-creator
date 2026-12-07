@@ -155,34 +155,6 @@
   :global(html.dark) .backlink:hover {
     background: rgba(40, 180, 100, 0.16);
   }
-  /* ── Delete-button backdrop on pill hover ── */
-  /* ARCH: the floating note delete IconButton (group-hover:opacity-100) overlaps
-   * list text; give it a solid backdrop matching the variant hover fill so text
-   * never bleeds through. Specificity (.var:hover .class = 0,3,0) beats IconButton's
-   * own hover:bg-surface3 (0,2,0).
-   * INVARIANT: gated on :not(.note-delete-armed) — an armed (red) button's own
-   * bg-red must win over the 0,3,0 backdrop. Why: the confirmation state must read
-   * as red, not the variant fill. */
-  .anchored:hover :global(.note-delete-btn:not(.note-delete-armed)),
-  .highlight:hover :global(.note-delete-btn:not(.note-delete-armed)) {
-    background: var(--warm-strong);
-  }
-  :global(html.dark) .anchored:hover :global(.note-delete-btn:not(.note-delete-armed)),
-  :global(html.dark) .highlight:hover :global(.note-delete-btn:not(.note-delete-armed)) {
-    background: var(--warm-strong);
-  }
-  .anchorless:hover :global(.note-delete-btn:not(.note-delete-armed)) {
-    background: var(--surface2);
-  }
-  :global(html.dark) .anchorless:hover :global(.note-delete-btn:not(.note-delete-armed)) {
-    background: var(--surface2);
-  }
-}
-
-/* WHY: on touch the note delete button is always shown (no hover to reveal it); give it
-   the pill's own fill so list text never bleeds through. */
-@media (hover: none) {
-  .pill > :global(.note-delete-btn:not(.note-delete-armed)) { background: inherit; }
 }
 
 /* Finger-sized rows on touch; horizontal inset unchanged so glyphs stay aligned. */

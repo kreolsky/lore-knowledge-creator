@@ -115,21 +115,21 @@ export const RefCard = memo(function RefCard({
     <>
       {canEdit && onSendToAgent && hasReferenceContent(reference) && (
         <IconButton
-          size="sm"
+          size="md"
           title={agentRunning ? t('agentExtracting') : t('sendToAgent')}
           disabled={agentRunning}
           onClick={e => { e.stopPropagation(); onSendToAgent(reference); }}
         >
-          <Bot size={13} />
+          <Bot size={14} />
         </IconButton>
       )}
       {onChatWithReference && (
         <IconButton
-          size="sm"
+          size="md"
           title={t('chatWithReference')}
           onClick={e => { e.stopPropagation(); onChatWithReference(reference); }}
         >
-          <MessagesSquare size={13} />
+          <MessagesSquare size={14} />
         </IconButton>
       )}
     </>
@@ -140,7 +140,7 @@ export const RefCard = memo(function RefCard({
       {/* see SYSTEM: transclusion — insert embed for ALL references. Image refs embed via
           ImageWidget; non-image refs embed their content as markdown via TransclusionWidget. */}
       <IconButton
-        size="sm"
+        size="md"
         title={t('insertEmbedAtCursor')}
         onClick={e => {
           e.stopPropagation();
@@ -149,11 +149,11 @@ export const RefCard = memo(function RefCard({
           insertRefEmbedAtCursor(view, reference);
         }}
       >
-        <FileInput size={13} />
+        <FileInput size={14} />
       </IconButton>
       {reference.media_type === 'audio' && (['error', 'ready', 'processing', 'queued'] as const).some(s => s === reference.processing_status) && (
         <IconButton
-          size="sm"
+          size="md"
           title={t('retryTranscription')}
           onClick={e => {
             e.stopPropagation();
@@ -161,7 +161,7 @@ export const RefCard = memo(function RefCard({
             else { onRetry(e, reference); }
           }}
         >
-          <RotateCcw size={13} />
+          <RotateCcw size={14} />
         </IconButton>
       )}
       {/* Plan reference-archive-v2: stateful trash. Archived ref → Restore icon (single
@@ -170,15 +170,15 @@ export const RefCard = memo(function RefCard({
           single-click archive (no arming, non-destructive). */}
       {reference.archived === true && (
         <IconButton
-          size="sm"
+          size="md"
           title={t('restoreReference')}
           onClick={e => { e.stopPropagation(); onRestore(reference); }}
         >
-          <ArchiveRestore size={13} />
+          <ArchiveRestore size={14} />
         </IconButton>
       )}
       <IconButton
-        size="sm"
+        size="md"
         danger
         filled={deleteAction.armed}
         title={reference.archived === true ? t('deleteReferencePermanently') : t('archiveReference')}
@@ -194,21 +194,21 @@ export const RefCard = memo(function RefCard({
         }}
         onMouseLeave={deleteAction.disarm}
       >
-        <Trash2 size={13} />
+        <Trash2 size={14} />
       </IconButton>
       <IconButton
-        size="sm"
+        size="md"
         title={t('rename')}
         onClick={e => { e.stopPropagation(); onStartRename(reference); }}
       >
-        <Pencil size={13} />
+        <Pencil size={14} />
       </IconButton>
       <IconButton
-        size="sm"
+        size="md"
         title={t('changeParentDocument')}
         onClick={e => { e.stopPropagation(); onChangeParent(reference, e.currentTarget.getBoundingClientRect()); }}
       >
-        <FolderUp size={13} />
+        <FolderUp size={14} />
       </IconButton>
     </>
   ) : undefined;

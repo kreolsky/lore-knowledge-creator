@@ -1,5 +1,6 @@
 /**
- * The turn's time ground as its own context message — dsh's context-message
+ * The turn's ground — time stamps, then the open-document line — as its own
+ * context message — dsh's context-message
  * pattern (a `user/message` with a plugin-declared source kind, appended by an
  * `agent/pre-step` listener), never a decoration of the user's text.
  *
@@ -8,9 +9,10 @@
  * text blocks; its fallback takes the first words), so a stamp inside a short
  * prompt becomes part of the session title. Under Lore's own `lore-time` kind the titler never sees the bytes
  * while the model still receives them in the same step, right after the
- * user's message. The stamp BYTES are backend-owned (timezone, root anchor,
- * root-fork byte-stability — `_turn_time_stamps` in completions_turn.py);
- * this module only carries what arrived on the payload.
+ * user's message. The BYTES are backend-owned (timezone, root anchor,
+ * root-fork byte-stability — `_turn_time_stamps`; the access-gated open-doc
+ * line — `_open_doc_line`, both in completions_turn.py); this module only
+ * carries what arrived on the payload.
  */
 
 import { createUserMessage } from '@deepseek-ai/dsh-llm'

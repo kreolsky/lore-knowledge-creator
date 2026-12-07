@@ -79,19 +79,33 @@ export function ReferenceMediaBar({ reference, canEdit }: Props) {
     const originalName = reference.file_meta?.original_name || reference.title;
     return (
       <div className="flex justify-center py-2 border-b border-border-soft bg-surface2">
-        <div className="w-full px-[10px] flex justify-center max-w-[clamp(720px,100%,864px)]">
-          <div className="flex items-center gap-3 px-3 py-2 border border-border-soft bg-surface min-w-0 max-w-full">
-            <FileArchive size={20} className="shrink-0 text-text-dim" />
-            <div className="min-w-0">
-              <div className="text-ui-base truncate">{originalName}</div>
-              <div className="text-ui-xs text-text-dim">
+        {/* WHY: one flat 32px row with the AudioPlayer's geometry (h-8 px-1 gap-2,
+            32px leading slot, actions trailing) — a file bar and a player bar
+            read as one component, no card-in-a-plate. */}
+        <div className="w-full px-[10px] max-w-[clamp(720px,100%,864px)]">
+          <div className="flex items-center gap-2 w-full h-8 px-1 min-w-0" role="group" aria-label={originalName}>
+            <span className="w-8 h-8 flex items-center justify-center shrink-0 text-text-dim">
+              <FileArchive size={16} />
+            </span>
+            {/* items-baseline: the small size sits on the name's baseline;
+                -ml-2.5 leaves a 6px gap between the icon glyph and the name. */}
+            <div className="-ml-2.5 flex items-baseline gap-2 min-w-0">
+              <a
+                href={fileUrl}
+                download={originalName}
+                title={t('download')}
+                className="min-w-0 text-base truncate no-underline text-text-muted hover:text-text transition-colors"
+              >
+                {originalName}
+              </a>
+              <span className="shrink-0 text-text-muted text-ui-xs tabular-nums">
                 {reference.file_meta?.file_size !== undefined
                   ? formatBytes(reference.file_meta.file_size)
                   : t('fileReference')}
-              </div>
+              </span>
             </div>
-            <div className="ml-2 flex items-center gap-1 shrink-0">
-              <MediaFileActions reference={reference} canEdit={canEdit} />
+            <div className="ml-auto flex items-center gap-1 shrink-0">
+              <MediaFileActions reference={reference} canEdit={canEdit} size="md" />
             </div>
           </div>
         </div>

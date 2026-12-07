@@ -48,7 +48,8 @@ async def _run_section(
     session, *, docs, descendants=None, parent_access=True,
     open_doc_id=None, open_access=True,
 ):
-    """Invoke _build_current_document_section with patched DB helpers."""
+    """Invoke _build_current_document_section (or, given open_doc_id, the
+    open-doc line of the turn's context message) with patched DB helpers."""
     docs_by_id = {d["id"]: d for d in docs}
     descendants = descendants or []
 
@@ -68,11 +69,13 @@ async def _run_section(
     with patch("routes.chat.completions_turn.fetch_one", side_effect=fake_fetch_one), \
             patch("access.get_document_access", side_effect=fake_access), \
             patch("db.get_descendant_ids", side_effect=fake_descendants):
-        from routes.chat.completions_turn import _build_current_document_section
-        return await _build_current_document_section(
-            session, "proj-1", {"id": "u1"},
-            open_doc_id=open_doc_id,
+        from routes.chat.completions_turn import (
+            _build_current_document_section,
+            _open_doc_line,
         )
+        if open_doc_id is not None:
+            return await _open_doc_line(open_doc_id, session.get("document_id"), {"id": "u1"})
+        return await _build_current_document_section(session, "proj-1")
 
 
 @pytest.mark.asyncio
@@ -147,7 +150,6 @@ async def test_open_doc_differs_with_access_shows_line_and_read_hint():
         ],
         open_doc_id="open-2",
     )
-    assert "Pinned Doc" in _working_bullet(section)
     assert "Open Doc" in section
     assert "open-2" in section
     # read-first instruction present
@@ -165,8 +167,6 @@ async def test_open_doc_equals_document_id_stable_anchor_no_read_hint():
         docs=[_doc("doc-1", title="Pinned Doc")],
         open_doc_id="doc-1",
     )
-    assert "Pinned Doc" in _working_bullet(section)
-    # variant B: anchor present every turn open_doc_id is set
     # The anchor is emitted every turn open_doc_id is set, and it points back at
     # the working document rather than repeating its title.
     anchor = [ln for ln in section.splitlines() if "open-" in ln or "screen" in ln]

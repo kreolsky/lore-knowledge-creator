@@ -367,7 +367,7 @@ export const ProjectShell = forwardRef<ProjectShellHandle, ProjectShellProps>(fu
     },
   }), [compact, floating, rightPanelResizer, sidebarResizer, setRightPanelTab, setSidebarTab, rightPanelDocId]);
 
-  // ── Right-tab-bar width CSS var (Header reads it for layout margin) ─────
+  // ── Right-tab-bar reserve CSS var (Header reads it as its right margin) ─────
   const rightTabBarRef = useRef<HTMLDivElement>(null);
   const rightTabCount = rightTabs.length;
   // WHY the deps: this effect forces a layout and writes to <html>, which invalidates style
@@ -376,9 +376,11 @@ export const ProjectShell = forwardRef<ProjectShellHandle, ProjectShellProps>(fu
   useLayoutEffect(() => {
     const el = rightTabBarRef.current;
     if (!el) return;
-    const w = el.offsetWidth;
-    document.documentElement.style.setProperty('--right-tab-bar-w', `${w}px`);
-    return () => { document.documentElement.style.removeProperty('--right-tab-bar-w'); };
+    // WHY the reserve, not the raw width: only this shell knows which open flag the mode
+    // uses (chat mode has its own), so the header must not re-derive "is the panel open".
+    const w = !rightIsOpen && !compact ? el.offsetWidth : 0;
+    document.documentElement.style.setProperty('--right-tab-bar-reserve', `${w}px`);
+    return () => { document.documentElement.style.removeProperty('--right-tab-bar-reserve'); };
   }, [compact, rightIsOpen, rightTabCount]);
 
   const memberThreadOpen = useNoteStore(s => !!s.activeNoteThreadId);

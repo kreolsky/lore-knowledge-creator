@@ -39,15 +39,20 @@ export function ProjectForm({ initialName, initialDescription, submitLabel, onSu
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-2">
-      <div className="flex gap-2">
-        <FieldInput
-          autoFocus
-          type="text"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder={t('projectPlaceholder')}
-          className="flex-1"
-        />
+      <FieldInput
+        autoFocus
+        type="text"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        placeholder={t('projectPlaceholder')}
+      />
+      <FieldTextarea
+        rows={4}
+        value={description}
+        onChange={(e) => setDescription(e.target.value)}
+        placeholder={t('projectDescriptionPlaceholder')}
+      />
+      <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onCancel}>
           {t('cancel')}
         </Button>
@@ -55,12 +60,6 @@ export function ProjectForm({ initialName, initialDescription, submitLabel, onSu
           {submitLabel}
         </Button>
       </div>
-      <FieldTextarea
-        rows={4}
-        value={description}
-        onChange={(e) => setDescription(e.target.value)}
-        placeholder={t('projectDescriptionPlaceholder')}
-      />
     </form>
   );
 }

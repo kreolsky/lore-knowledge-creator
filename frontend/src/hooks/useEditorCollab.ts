@@ -215,10 +215,10 @@ export function useEditorCollab({
     if (!view || !conn) return;
     const current = view.state.doc.toString();
     const synced = conn.ytext.toString();
+    const changes = view.state.changes(current !== synced ? { from: 0, to: current.length, insert: synced } : []);
+    const scrollSnap = view.scrollSnapshot().map(changes);
     view.dispatch({
-      changes: current !== synced
-        ? { from: 0, to: current.length, insert: synced }
-        : undefined,
+      changes,
       selection: { anchor: Math.min(view.state.selection.main.head, synced.length) },
       effects: [
         yjsExtCompartment.current.reconfigure([
@@ -232,7 +232,10 @@ export function useEditorCollab({
             conn.reportSelection,
           ),
         ]),
-        view.scrollSnapshot(),
+        // WHY: the scroll snapshot is mapped through the swap. Why: it holds a
+        // position in the PRE-swap doc; when the synced text is shorter (a hidden
+        // chat-mode doc panel), an unmapped snapshot past its end throws "Invalid position".
+        ...(scrollSnap ? [scrollSnap] : []),
       ],
     });
   }, [activeItemId, liveForCurrent, snapshotPreview, viewEpoch]);

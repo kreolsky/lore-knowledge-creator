@@ -256,8 +256,9 @@ export function ChildRunView() {
         )}
       </ChatBar>
       {scrollable ? (
-        <div className="chat-selection chat-scroll [overflow-anchor:none] flex-1 min-w-0 overflow-y-auto px-3 py-3">
-          <div className={column}>{body}</div>
+        <div className="chat-selection chat-scroll [overflow-anchor:none] flex-1 min-w-0 overflow-y-auto px-3">
+          {/* WHY py-3 on the column: see MessageList — sticky code banners stick at the scroller's padding edge. */}
+          <div className={`py-3 ${column ?? ''}`}>{body}</div>
         </div>
       ) : body}
       {scrollable && view.todos && view.todos.length > 0 && (

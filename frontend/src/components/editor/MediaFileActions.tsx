@@ -25,10 +25,6 @@ interface Props {
   size?: 'sm' | 'md';
 }
 
-const anchorSizes: Record<'sm' | 'md', string> = {
-  sm: 'w-[22px] h-[22px]',
-  md: 'w-[30px] h-[30px]',
-};
 const iconSizes: Record<'sm' | 'md', number> = { sm: 14, md: 16 };
 
 export function MediaFileActions({ reference, canEdit, showDownload = true, size = 'sm' }: Props) {
@@ -61,15 +57,15 @@ export function MediaFileActions({ reference, canEdit, showDownload = true, size
         </IconButton>
       )}
       {showDownload && (
-        <a
+        <IconButton
+          size={size}
           href={fileUrl}
           download={originalName}
           title={t('download')}
           aria-label={t('download')}
-          className={`flex items-center justify-center ${anchorSizes[size]} text-text-muted hover:text-text hover:bg-surface3`}
         >
           <Download size={iconSizes[size]} />
-        </a>
+        </IconButton>
       )}
     </>
   );

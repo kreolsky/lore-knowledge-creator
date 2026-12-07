@@ -334,8 +334,9 @@ async function buildTurnPrep(ctx: Context, map: SessionMap, body: Record<string,
   // the title provider in buildUserContent, after the catalog declares the
   // model.
   const titleModel = (typeof body.title_model === 'string' ? body.title_model : '').trim()
-  // The turn's time ground (backend-owned bytes: user timezone, `[chat started]`
-  // root anchor, root-fork stability — completions_turn._turn_time_stamps).
+  // The turn's ground (backend-owned bytes: user timezone, `[chat started]`
+  // root anchor, root-fork stability — completions_turn._turn_time_stamps;
+  // then the open-document line — completions_turn._open_doc_line).
   // Kept per send; the setup's pre-step listener emits them — see ARCH in
   // time-stamps.ts.
   const timeStamps = parseTimeStamps(body.time_stamps)

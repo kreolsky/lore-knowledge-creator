@@ -409,7 +409,7 @@ export function ChatInput() {
   // continue, so nothing shifts under the cursor.
   const topControls = (
     <>
-      <div className="flex justify-between items-center gap-3 mb-px flex-wrap">
+      <div className="flex justify-between items-center gap-3 flex-wrap">
         <div className="flex items-center gap-1">
           {/* The selected persona IS the chat's memory binding; a Brain marks a
               persona with memory ON, in the list and on the trigger. */}

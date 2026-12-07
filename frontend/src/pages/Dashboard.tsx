@@ -190,7 +190,7 @@ export function Dashboard() {
       <div
         key={project.project_id}
         onClick={() => handleProjectClick(project)}
-        className="group min-w-0 p-5 bg-surface border border-border-soft cursor-pointer transition-all duration-150 hover:border-accent hover:bg-surface2"
+        className="group min-w-0 p-5 bg-surface border border-border-soft cursor-pointer hover:bg-surface2 project-card"
       >
         <div className="flex items-start justify-between gap-2">
           {/* WHY: a long name truncates with an ellipsis (like the breadcrumb's project
@@ -205,7 +205,6 @@ export function Dashboard() {
           </h3>
           {project.my_access === 'full' && (
             <IconButton
-              size="sm"
               title={t('editProject')}
               className="shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
               onClick={(e) => {

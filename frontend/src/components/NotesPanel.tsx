@@ -27,7 +27,7 @@ import { useImageDropHandlers } from '../hooks/useImageDropHandlers';
 import { useRightPanelHoverPreview } from '../hooks/useRightPanelHoverPreview';
 import { useReferencePreview } from '../hooks/useReferencePreview';
 import { useTranslation } from '../i18n';
-import { Button, IconButton, ListPill, PanelLoading, PillList } from './ui';
+import { Button, IconButton, ListPill, PanelLoading, PillList, RowActions } from './ui';
 import { ListRow } from './chat/ListRow';
 import { HoverPreviewPopup } from './HoverPreviewPopup';
 import { NoteChatView } from './NoteChatView';
@@ -194,38 +194,39 @@ function NoteSessionCard({
         metaIcon={materialIcon != null
           ? <span className="flex items-center gap-1">{materialIcon}{hasDiscussion ? <MessageSquare size={12} /> : null}</span>
           : (hasDiscussion ? <MessageSquare size={12} /> : null)}
+        actions={(anchor === 'orphan' && accessLevel === 'full') || canDelete ? (
+          <RowActions
+            backdrop={variant === 'anchorless' ? undefined : 'note'}
+            primary={(<>
+              {anchor === 'orphan' && accessLevel === 'full' && (
+                <IconButton
+                  title={t('noteAttachToSelection')}
+                  onClick={(e: React.MouseEvent) => {
+                    e.stopPropagation();
+                    attachNoteToSelection(session, t('noteAttachNoSelection'));
+                  }}
+                >
+                  <Link2 size={14} />
+                </IconButton>
+              )}
+              {canDelete && (
+                <IconButton
+                  danger
+                  filled={deleteAction.armed}
+                  title={t('deleteNote')}
+                  onClick={(e: React.MouseEvent) => {
+                    e.stopPropagation();
+                    deleteAction.handleClick(onDelete);
+                  }}
+                  onMouseLeave={deleteAction.disarm}
+                >
+                  <Trash2 size={14} />
+                </IconButton>
+              )}
+            </>)}
+          />
+        ) : undefined}
       />
-      {anchor === 'orphan' && accessLevel === 'full' && (
-        <IconButton
-          size="sm"
-          className="absolute top-2 right-8 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity"
-          title={t('noteAttachToSelection')}
-          onClick={(e: React.MouseEvent) => {
-            e.stopPropagation();
-            attachNoteToSelection(session, t('noteAttachNoSelection'));
-          }}
-        >
-          <Link2 size={13} />
-        </IconButton>
-      )}
-      {canDelete && (
-        <IconButton
-          size="sm"
-          danger
-          filled={deleteAction.armed}
-          // WHY: delete button floats at the top-right of the card, on the same
-          // level as the title, overlapping the text only when revealed on hover.
-          className={`absolute top-2 right-2 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity note-delete-btn${deleteAction.armed ? ' note-delete-armed' : ''}`}
-          title={t('deleteNote')}
-          onClick={(e: React.MouseEvent) => {
-            e.stopPropagation();
-            deleteAction.handleClick(onDelete);
-          }}
-          onMouseLeave={deleteAction.disarm}
-        >
-          <Trash2 size={13} />
-        </IconButton>
-      )}
     </ListPill>
   );
 }
@@ -451,20 +452,19 @@ export function NotesPanel() {
     >
       {isThreadView ? (
         <div className="flex items-center justify-between gap-1 px-3 py-1 border-b border-[var(--warm-sep)] bg-[var(--warm-tint)] min-h-[40px]">
-          <Button variant="ghost-note" onClick={crud.exitThread}>
+          <Button variant="primary" onClick={crud.exitThread}>
             <ArrowLeft size={13} />
             {t('backToAllNotes')}
           </Button>
           {canDelete && (
             <IconButton
               danger
-              theme="note"
               filled={headerDelete.armed}
               title={t('deleteNote')}
               onClick={() => headerDelete.handleClick(() => crud.handleDelete(activeNoteThreadId!))}
               onMouseLeave={headerDelete.disarm}
             >
-              <Trash2 size={13} />
+              <Trash2 size={14} />
             </IconButton>
           )}
         </div>

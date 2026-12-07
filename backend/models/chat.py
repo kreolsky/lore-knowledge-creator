@@ -219,9 +219,10 @@ class CompletionRequest(BaseModel):
     # ARCH: the live document open in the
     # central panel right now, resolved per-turn at send time from
     # currentReference ?? currentDocument. Ephemeral — NEVER mutates the session
-    # pin (document_id) or target_doc_id; surfaced to the agent as a prompt line
-    # only (access-gated title), so "save this to the open document" resolves to
-    # the doc actually on screen instead of the frozen session pin.
+    # pin (document_id) or target_doc_id; surfaced to the agent as a line of the
+    # turn's context message only (access-gated title), so "save this to the
+    # open document" resolves to the doc actually on screen instead of the
+    # frozen session pin.
     open_doc_id: str | None = None
 
 

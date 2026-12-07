@@ -8,6 +8,7 @@
 
 import { EditorView } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
+import { StateEffect, StateField } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
 import type { MarkdownAction } from './hotkey-config';
 import { emit } from '../../events';
@@ -333,6 +334,16 @@ function toggleQuote(view: EditorView): boolean {
   return true;
 }
 
+const setLinkScaffold = StateEffect.define<number>();
+/** Start of the open link picker's `[…]()` scaffold, mapped through every doc change. */
+const linkScaffoldField = StateField.define<number | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setLinkScaffold)) return e.value;
+    return value !== null && tr.docChanged ? tr.changes.mapPos(value) : value;
+  },
+});
+
 /**
  * Wrap selected text as a markdown link and show link suggestions. With no selection,
  * insert an empty `[]()` — the picked target's title becomes the anchor text.
@@ -347,14 +358,28 @@ function createLink(view: EditorView): boolean {
   view.dispatch({
     changes: { from, to, insert: linkText },
     selection: { anchor: cursorPos },
+    effects: view.state.field(linkScaffoldField, false) === undefined
+      ? [StateEffect.appendConfig.of(linkScaffoldField), setLinkScaffold.of(from)]
+      : setLinkScaffold.of(from),
   });
+  // INVARIANT: the picker's positions address the doc at open time; the target shifts
+  // them by how far the scaffold has moved since. Why: a collaborator's edit above the
+  // caret while the picker is open would otherwise land the link in the wrong place,
+  // or past the end of a shorter doc ("Invalid position" crash).
+  const shift = () => (view.state.field(linkScaffoldField, false) ?? from) - from;
 
   const coords = view.coordsAtPos(cursorPos);
   emit('show-link-suggestions', {
     pos: cursorPos, coords: coords ? { top: coords.bottom, lineTop: coords.top, left: coords.left } : null,
     target: {
-      sliceDoc: (a, b) => view.state.sliceDoc(a, b),
-      apply: (changes, selection) => view.dispatch({ changes, selection }),
+      sliceDoc: (a, b) => view.state.sliceDoc(a + shift(), b + shift()),
+      apply: (changes, caret) => {
+        const d = shift();
+        view.dispatch({
+          changes: changes.map(c => ({ from: c.from + d, to: c.to + d, insert: c.insert })),
+          selection: { anchor: caret.anchor + d, head: caret.head === undefined ? undefined : caret.head + d },
+        });
+      },
       focus: () => view.focus(),
     },
     labelPos: empty ? from + 1 : null,
