@@ -3818,6 +3818,42 @@
         "title": "ToolGetProjectStructure",
         "type": "object"
       },
+      "ToolHttpFile": {
+        "description": "A sandbox-workspace file sent as one multipart part.",
+        "properties": {
+          "field": {
+            "default": "file",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Field",
+            "type": "string"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "path": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "ToolHttpFile",
+        "type": "object"
+      },
       "ToolHttpRequest": {
         "description": "`http_request` body — one call to a secret's bound host.",
         "properties": {
@@ -3836,6 +3872,16 @@
               }
             ],
             "title": "Body"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolHttpFile"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "headers": {
             "additionalProperties": {

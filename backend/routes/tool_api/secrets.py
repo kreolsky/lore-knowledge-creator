@@ -29,9 +29,19 @@ scrubbed of both and their common encodings before anything else sees it.
 
 import asyncio
 import base64
+import mimetypes
+import posixpath
 import re
 import uuid
-from urllib.parse import parse_qsl, quote, quote_plus, unquote, urlencode, urlsplit
+from urllib.parse import (
+    SplitResult,
+    parse_qsl,
+    quote,
+    quote_plus,
+    unquote,
+    urlencode,
+    urlsplit,
+)
 
 import egress_guard
 import http_clients
@@ -46,7 +56,7 @@ from routes.tool_api._common import _refuse_unconfirmable
 from routes.tool_api.sandbox.files import (
     _require_console_key as _gate_console_key,
 )
-from routes.tool_api.sandbox.files import write_workspace_file
+from routes.tool_api.sandbox.files import read_workspace_file, write_workspace_file
 from routes.tool_api.sandbox.transport import (
     MAX_OUTPUT_CHARS,
     _require_sandbox_configured,
@@ -57,6 +67,19 @@ from routes.tool_api_telemetry import track_agent_tool
 REQUEST_TIMEOUT_S = 30.0
 #: Agent-supplied request body ceiling (utf-8 bytes).
 MAX_REQUEST_BODY_BYTES = 1024 * 1024
+#: Sandbox file sent as a multipart part — held in memory for one call.
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+#: The port a URL without one dials, per scheme.
+_DEFAULT_PORTS = {"https": 443, "http": 80}
+# WHY: the slim backend image has no /etc/mime.types and Python's built-in
+# table lacks ebook types — an EPUB would go out as application/octet-stream,
+# which a library service may refuse to classify.
+for _ctype, _ext in (
+    ("application/epub+zip", ".epub"), ("application/x-fictionbook+xml", ".fb2"),
+    ("application/x-mobipocket-ebook", ".mobi"), ("application/vnd.amazon.ebook", ".azw3"),
+    ("application/vnd.comicbook+zip", ".cbz"),
+):
+    mimetypes.add_type(_ctype, _ext)
 #: Response download ceiling. Over it is a 413, not a truncated read: a
 #: half-open 20 MB stream is not a result an agent can use.
 MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
@@ -197,23 +220,49 @@ def _require_under_base(path: str) -> None:
             )
 
 
-def _parse_target_url(url: str, base_path: str = "") -> tuple[str, int | None, str]:
-    """(host, port, path+query) of the agent's URL, after the shape gates —
-    with a base path, a path that stays under it is one of them.
+def _target_port(parts: SplitResult, scheme: str) -> int | None:
+    """The URL's port as the binding sees it: None for https without one,
+    80 for http without one."""
+    try:
+        # None when absent; the https default 443 folds in host_key. `.port`
+        # RAISES on an out-of-range port — that is URL shape, so it maps to
+        # the same 422, never an unhandled 500 on an agent-crafted URL.
+        port = parts.port
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail=f"invalid URL port: {exc}",
+        ) from exc
+    if port is None and scheme == "http":
+        port = _DEFAULT_PORTS["http"]
+    if scheme == "http" and port == _DEFAULT_PORTS["https"]:
+        # WHY: host_key folds :443 into the bare (https) binding — http on 443
+        # would send that key in cleartext.
+        raise HTTPException(
+            status_code=422, detail="port 443 is TLS's port; use https://",
+        )
+    return port
 
-    # INVARIANT(security): https only, no userinfo, a real host — the shape
-    # checks run BEFORE the host binding.
-    # Why: `http://` would send the key in cleartext, and userinfo
-    # (`https://k@host/`) is a second credential channel the handler does not
-    # own.
+
+def _parse_target_url(
+    url: str, base_path: str = "",
+) -> tuple[str, str, int | None, str]:
+    """(scheme, host, port, path+query) of the agent's URL, after the shape
+    gates — with a base path, a path that stays under it is one of them.
+
+    # INVARIANT(security): https or http (port always named), no userinfo, a real host — checked BEFORE the binding.
+    # Why: a bare host binding means 443, so a key saved for a host's https
+    # must not leave over its plain http (which `_exchange` lets reach only an
+    # OUTBOUND_ALLOW_CIDRS address); userinfo (`https://k@host/`) is a second
+    # credential channel the handler does not own.
     """
     try:
         parts = urlsplit(url.strip())
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=f"invalid URL: {exc}") from exc
-    if parts.scheme.lower() != "https":
+    scheme = parts.scheme.lower()
+    if scheme not in _DEFAULT_PORTS:
         raise HTTPException(
-            status_code=422, detail="only https:// URLs are supported",
+            status_code=422, detail="only https:// (or LAN http://) URLs are supported",
         )
     host = (parts.hostname or "").lower().rstrip(".")
     if not host:
@@ -224,21 +273,13 @@ def _parse_target_url(url: str, base_path: str = "") -> tuple[str, int | None, s
             detail="userinfo in the URL is not supported (the credential "
                    "header is injected server-side)",
         )
-    try:
-        # None when absent; the https default 443 folds in host_key. `.port`
-        # RAISES on an out-of-range port — that is URL shape, so it maps to
-        # the same 422, never an unhandled 500 on an agent-crafted URL.
-        port = parts.port
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=422, detail=f"invalid URL port: {exc}",
-        ) from exc
+    port = _target_port(parts, scheme)
     path = parts.path or "/"
     if parts.query:
         path += "?" + parts.query
     if base_path:
         _require_under_base(path)
-    return host, port, path
+    return scheme, host, port, path
 
 
 def _outbound_headers(
@@ -289,19 +330,23 @@ def _join_base_path(base_path: str, path: str) -> str:
 
 def _outbound_request(
     body: ToolHttpRequest, row: dict, value: str, base_path: str,
-    host: str, port: int | None, path: str,
+    scheme: str, host: str, port: int | None, path: str,
 ) -> tuple[dict[str, str], str]:
     """(headers, path) as dialled: the hidden base path in front of the
     model's path (the path was gated by `_require_under_base`), the
     credential in its header or — query mode — appended to the path; an empty
-    value sends neither; Host pinned to the bound name."""
+    value sends neither; Host pinned to the bound name. With a file the
+    agent's Content-Type goes: httpx writes the multipart boundary."""
     headers = _outbound_headers(body.headers or {}, row, value)
+    if body.file is not None:
+        headers = {k: v for k, v in headers.items() if k.strip().lower() != "content-type"}
     if base_path:
         path = _join_base_path(base_path, path)
     query_param = row.get("query_param") or ""
     if query_param and value:
         path = _inject_query_key(path, query_param, value)
-    headers["Host"] = host if port is None or port == 443 else f"{host}:{port}"
+    default = port is None or port == _DEFAULT_PORTS[scheme]
+    headers["Host"] = host if default else f"{host}:{port}"
     return headers, path
 
 
@@ -337,8 +382,8 @@ async def _resolve_secret(db, ctx: dict, name: str) -> tuple[dict, str, str]:
 
 
 async def _exchange(
-    *, method: str, host: str, port: int | None, path: str,
-    headers: dict[str, str], body_bytes: bytes | None,
+    *, method: str, scheme: str, host: str, port: int | None, path: str,
+    headers: dict[str, str], body_bytes: bytes | None, files: dict | None,
 ) -> tuple[httpx.Response, bytes]:
     """One request + its whole body, at an address the egress guard approved.
 
@@ -351,14 +396,23 @@ async def _exchange(
     # bound the key to).
     """
     ips = await egress_guard.resolve_outbound_host(host)
+    # INVARIANT(security): plain http only when EVERY dialled address is in OUTBOUND_ALLOW_CIDRS.
+    # Why: the key crosses in cleartext — acceptable on the operator's own
+    # LAN, never on a public route; checking the dialled ips (not the name)
+    # keeps rebinding from routing around it.
+    if scheme == "http" and not egress_guard.all_allowlisted(ips):
+        raise egress_guard.EgressRefused(
+            f"plain http is allowed only to the operator's LAN addresses; "
+            f"{host} is not one of them — use https://",
+        )
     ip = ips[0]
     netloc = f"[{ip}]" if ":" in ip else ip
     if port is not None:
         netloc += f":{port}"
     async with http_clients.isolated_client(timeout=REQUEST_TIMEOUT_S) as client:
         request = client.build_request(
-            method, f"https://{netloc}{path}", headers=headers,
-            content=body_bytes, extensions={"sni_hostname": host},
+            method, f"{scheme}://{netloc}{path}", headers=headers,
+            content=body_bytes, files=files, extensions={"sni_hostname": host},
         )
         # stream=True: the body is read by _read_capped chunk-by-chunk, so the
         # download cap can abort mid-transfer — a non-stream send buffers the
@@ -388,8 +442,8 @@ async def _read_capped(resp: httpx.Response) -> bytes:
 
 
 async def _dial(
-    body: ToolHttpRequest, host: str, port: int | None, path: str,
-    headers: dict[str, str], forms: list[str],
+    body: ToolHttpRequest, target: tuple[str, str, int | None, str],
+    headers: dict[str, str], forms: list[str], files: dict | None,
 ) -> tuple[httpx.Response, bytes]:
     """The guarded exchange + error mapping: every error text is scrubbed before
     it becomes an HTTPException detail (the driver proxies detail strings into
@@ -399,6 +453,7 @@ async def _dial(
     # Why: the HTTP layer quotes the illegal header in it, credential included,
     # and a repr() of the value is not a form the scrub can match.
     """
+    scheme, host, port, path = target
     body_bytes = body.body.encode("utf-8") if body.body is not None else None
     if body_bytes and len(body_bytes) > MAX_REQUEST_BODY_BYTES:
         raise HTTPException(
@@ -408,8 +463,8 @@ async def _dial(
     try:
         async with asyncio.timeout(REQUEST_TIMEOUT_S):
             return await _exchange(
-                method=body.method, host=host, port=port, path=path,
-                headers=headers, body_bytes=body_bytes,
+                method=body.method, scheme=scheme, host=host, port=port,
+                path=path, headers=headers, body_bytes=body_bytes, files=files,
             )
     except (httpx.TimeoutException, TimeoutError) as exc:
         raise HTTPException(
@@ -441,6 +496,31 @@ def _require_bound_host(row: dict, name: str, host: str, port: int | None) -> No
                    + (f":{port}" if port else "")
                    + "; it can only be used with its saved hosts",
         )
+
+
+def _require_payload_shape(body: ToolHttpRequest) -> None:
+    """A silent method carries no body or file: a read that sends data is a
+    write, and a write gets the ask. `body` and `file` are one payload slot."""
+    if body.method in _SILENT_METHODS and (body.body is not None or body.file is not None):
+        raise HTTPException(
+            status_code=422, detail=f"{body.method} carries no body; use POST",
+        )
+    if body.body is not None and body.file is not None:
+        raise HTTPException(
+            status_code=422, detail="send either `body` or `file`, not both",
+        )
+
+
+async def _upload_part(ctx: dict, body: ToolHttpRequest) -> dict | None:
+    """httpx `files=` for the agent's workspace file, or None without one.
+    The read carries the sandbox's own console gate, leaf validation and
+    symlink check (`read_workspace_file`)."""
+    if body.file is None:
+        return None
+    data = await read_workspace_file(ctx, body.file.path, max_bytes=MAX_UPLOAD_BYTES)
+    filename = body.file.filename or posixpath.basename(body.file.path.rstrip("/"))
+    ctype = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    return {body.file.field: (filename, data, ctype)}
 
 
 async def _response_result(
@@ -498,15 +578,9 @@ async def tool_http_request(
     db = await get_db()
     row, value, base_path = await _resolve_secret(db, ctx, body.secret)
 
-    host, port, path = _parse_target_url(body.url, base_path)
+    scheme, host, port, path = _parse_target_url(body.url, base_path)
     _require_bound_host(row, body.secret, host, port)
-
-    # A silent method carries no body: a read that sends data is a write, and
-    # a write gets the ask.
-    if body.method in _SILENT_METHODS and body.body is not None:
-        raise HTTPException(
-            status_code=422, detail=f"{body.method} carries no body; use POST",
-        )
+    _require_payload_shape(body)
 
     # The per-call verdict gate — deliberately NOT _resolve_apply_or_force:
     # the user's auto preference and the MCP force flag must not widen a
@@ -514,12 +588,16 @@ async def tool_http_request(
     if body.method not in _SILENT_METHODS and ctx.get("verdict") != "allowed-once":
         _refuse_unconfirmable("http_request")
 
-    if body.save:
+    if body.save or body.file is not None:
         # Fail fast, before the dial: a save that cannot land anywhere must
-        # not spend the key against the host first.
+        # not spend the key against the host first. The file is read only
+        # after the verdict gate above — an unapproved call never touches it.
         await _require_sandbox_configured()
+    files = await _upload_part(ctx, body)
 
-    headers, path = _outbound_request(body, row, value, base_path, host, port, path)
+    headers, path = _outbound_request(
+        body, row, value, base_path, scheme, host, port, path,
+    )
     forms = _scrub_forms(value, base_path)
-    resp, data = await _dial(body, host, port, path, headers, forms)
+    resp, data = await _dial(body, (scheme, host, port, path), headers, forms, files)
     return await _response_result(resp, data, body, forms, ctx)

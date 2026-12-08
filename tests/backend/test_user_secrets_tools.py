@@ -296,14 +296,8 @@ async def test_http_request_binding_and_verdict_gates(client, test_db, project_w
     assert "not bound" in resp.text
     assert echo.log == [], "a refused host was dialed anyway"
 
-    # Plain http never carries the key; an out-of-range port is URL shape too
-    # (urlsplit's .port raises on access — 422, not an unhandled 500).
-    resp = await client.post(
-        "/api/tool/http_request",
-        json={"secret": name, "url": f"http://127.0.0.1:{echo.port}/echo"},
-        headers=_hdr(token),
-    )
-    assert resp.status_code == 422, resp.text
+    # An out-of-range port is URL shape (urlsplit's .port raises on access —
+    # 422, not an unhandled 500). Plain http: test_http_request_lan_http_upload.
     resp = await client.post(
         "/api/tool/http_request",
         json={"secret": name, "url": "https://host.example.com:99999/x"},
@@ -1032,3 +1026,72 @@ async def test_hidden_base_path_shows_only_as_flags(
         resp = await client.post("/api/cabinet/secrets", json=body, cookies=cookie)
         assert resp.status_code == 422, resp.text
         assert "has%2Fsecret12345" not in resp.text
+
+
+# TEST-WHY: refused-principal — plain http sends the key in cleartext, so it must leave only for an OUTBOUND_ALLOW_CIDRS address and only for an explicitly bound host:port; the upload must arrive as the real multipart part over a real socket (nothing in the dial patched, only the SFTP read).
+@pytest.mark.asyncio
+async def test_http_request_lan_http_upload(client, test_db, project_with_doc, monkeypatch):
+    from helpers import pin_tool_gates
+    from routes.tool_api import sandbox
+    from routes.tool_api.sandbox import (
+        files,  # noqa: F401 — the submodule owns the seam
+    )
+
+    epub = b"PK\x03\x04 not-really-an-epub \x00\xff"
+
+    async def _fake_read_checked(ws_path: str, max_bytes: int):
+        return ws_path, epub
+
+    monkeypatch.setattr(sandbox.files, "_sftp_read_checked", _fake_read_checked)
+    log: list[dict] = []
+    server = await asyncio.start_server(
+        lambda r, w: _echo_connection(r, w, log), "127.0.0.1", 0,
+    )
+    port = server.sockets[0].getsockname()[1]
+    pin_tool_gates(
+        monkeypatch, sandbox=True, outbound_cidrs="127.0.0.0/8", driver_secret="drv-s3cret",
+    )
+    pid, _idx, uid = project_with_doc
+    token = await _make_key(uid, pid, internal=True)
+    approved = {**_hdr(token), "X-Agent-Verdict": "allowed-once", "X-Driver-Secret": "drv-s3cret"}
+    name = f"lan-{_secrets.token_hex(3)}"
+    await _store_secret(test_db, uid, name, [f"127.0.0.1:{port}", "127.0.0.1", "93.184.215.14:8080"])
+    upload = {
+        "secret": name, "url": f"http://127.0.0.1:{port}/api/v1/book-dock/upload",
+        "method": "POST", "file": {"path": "out/book.epub"},
+        "headers": {"Content-Type": "application/json"},
+    }
+    try:
+        # Allowlisted + bound host:port: the multipart part and the key arrive.
+        resp = await client.post("/api/tool/http_request", json=upload, headers=approved)
+        assert resp.status_code == 200, resp.text
+        got = log[-1]
+        assert got["method"] == "POST" and got["target"] == "/api/v1/book-dock/upload"
+        assert got["headers"]["authorization"] == f"Bearer {SECRET_VALUE}"
+        assert got["headers"]["content-type"].startswith("multipart/form-data; boundary=")
+        assert b'name="file"; filename="book.epub"' in got["body"]
+        assert b"Content-Type: application/epub+zip" in got["body"]
+        assert epub in got["body"]
+        assert SECRET_VALUE not in resp.text
+        dials = len(log)
+
+        # Refused before any byte leaves: a portless http URL binds as :80, not
+        # the bare (https) entry; a public address over http; the allowlist
+        # emptied; GET with a file; body and file together.
+        refused = [
+            ({**upload, "url": "http://127.0.0.1/x"}, 403, "not bound"),
+            ({**upload, "url": "http://127.0.0.1:443/x"}, 422, "use https://"),
+            ({**upload, "url": "http://93.184.215.14:8080/x"}, 403, "plain http"),
+            ({**upload, "method": "GET", "file": {"path": "out/book.epub"}}, 422, "carries no body"),
+            ({**upload, "body": "{}"}, 422, "not both"),
+        ]
+        for req, code, text in refused:
+            resp = await client.post("/api/tool/http_request", json=req, headers=approved)
+            assert resp.status_code == code and text in resp.text, (req["url"], resp.text)
+        pin_tool_gates(monkeypatch, outbound_cidrs="")
+        resp = await client.post("/api/tool/http_request", json=upload, headers=approved)
+        assert resp.status_code == 403, resp.text
+        assert len(log) == dials, "a refused plain-http call reached the host"
+    finally:
+        server.close()
+        await server.wait_closed()

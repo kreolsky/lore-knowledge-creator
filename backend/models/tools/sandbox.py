@@ -37,6 +37,14 @@ class ToolListSecrets(BaseModel):
     (the agent key resolves to its owning user), so nothing to address."""
 
 
+class ToolHttpFile(BaseModel):
+    """A sandbox-workspace file sent as one multipart part."""
+
+    path: str = Field(min_length=1, max_length=1024)
+    field: str = Field(default="file", min_length=1, max_length=128)
+    filename: str | None = Field(default=None, min_length=1, max_length=255)
+
+
 class ToolHttpRequest(BaseModel):
     """`http_request` body — one call to a secret's bound host.
 
@@ -61,6 +69,8 @@ class ToolHttpRequest(BaseModel):
     headers: dict[str, str] = Field(default_factory=dict, max_length=64)
     # Text request body; the byte cap (1 MB of utf-8) is enforced at the handler.
     body: str | None = Field(default=None, max_length=2_000_000)
+    # Multipart upload of a workspace file; exclusive with `body` (handler).
+    file: ToolHttpFile | None = None
     save: bool = False
     apply: ToolApply = ToolApply.confirm
 

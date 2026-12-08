@@ -51,6 +51,15 @@ def _refused(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     )
 
 
+def all_allowlisted(ips: list[str]) -> bool:
+    """Does every address lie inside OUTBOUND_ALLOW_CIDRS — the operator's own
+    LAN, the only place a caller may dial without TLS?"""
+    allowed = _allowed_networks()
+    return bool(ips) and all(
+        any(ipaddress.ip_address(ip) in net for net in allowed) for ip in ips
+    )
+
+
 async def resolve_outbound_host(host: str) -> list[str]:
     """Resolve `host`; return its IP literals, or raise EgressRefused.
 

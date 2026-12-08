@@ -35,7 +35,7 @@ HTTP_REQUEST_TOOL: dict = {
     "function": {
         "name": "http_request",
         "description": (
-            "Call an external HTTPS API with one of the user's personal keys "
+            "Call an external API with one of the user's personal keys "
             "(`secret`, by name from list_secrets). The key's VALUE never "
             "reaches you: the server injects it into the header the row "
             "names (usually `Authorization: Bearer …`) and scrubs it from "
@@ -48,12 +48,17 @@ HTTP_REQUEST_TOOL: dict = {
             "`api.example.com` cannot be sent anywhere else; a bound host "
             "`*.example.com` covers its subdomains. Some rows carry the key "
             "in a URL query parameter instead — the server adds it; never "
-            "put a key in the URL yourself. Plain http is not supported. "
+            "put a key in the URL yourself. Use https://; plain http:// "
+            "works only for services on the operator's own network (a bound "
+            "`host:port` there) and is refused everywhere else. "
             "Redirects are never followed (a 3xx is returned as "
             "the result). GET and HEAD run silently; every other method "
             "needs the user's approval on THIS call even in auto mode — a "
             "foreign write under the user's name has no history to roll "
-            "back. The text body returns inline (truncated when long); "
+            "back. To upload a file from your sandbox workspace (e.g. a "
+            "built EPUB) send `file` instead of `body`: it goes as a "
+            "multipart/form-data part, up to 50 MB. "
+            "The text body returns inline (truncated when long); "
             "`save: true` writes the response to your sandbox workspace "
             "instead and returns the path. Response download is capped at "
             "20 MB."
@@ -71,8 +76,10 @@ HTTP_REQUEST_TOOL: dict = {
                 "url": {
                     "type": "string",
                     "description": (
-                        "Full `https://` URL. Its host (and port, when not "
-                        "443) must match one of this secret's bound hosts "
+                        "Full `https://` URL (`http://host:port` only for a "
+                        "service on the operator's network). Its host (and "
+                        "port, when not 443) must match one of this secret's "
+                        "bound hosts "
                         "(a `*.domain` entry matches its subdomains). With "
                         "`hidden_base_path: true`, host plus the service's "
                         "own path — the server inserts the hidden part."
@@ -101,8 +108,36 @@ HTTP_REQUEST_TOOL: dict = {
                     "type": ["string", "null"],
                     "description": (
                         "Request body as text (JSON, form, XML — up to 1 "
-                        "MB). Not accepted on GET and HEAD."
+                        "MB). Not accepted on GET and HEAD, nor together "
+                        "with `file`."
                     ),
+                },
+                "file": {
+                    "type": ["object", "null"],
+                    "description": (
+                        "Upload a file from your sandbox workspace as a "
+                        "multipart/form-data request (up to 50 MB). Not "
+                        "accepted on GET and HEAD, nor together with `body`."
+                    ),
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": (
+                                "Path relative to your workspace, e.g. "
+                                "`out/book.epub`."
+                            ),
+                        },
+                        "field": {
+                            "type": "string",
+                            "default": "file",
+                            "description": "The form field name the service expects.",
+                        },
+                        "filename": {
+                            "type": "string",
+                            "description": "Filename sent to the service; defaults to the path's last part.",
+                        },
+                    },
+                    "required": ["path"],
                 },
                 "save": {
                     "type": "boolean",
