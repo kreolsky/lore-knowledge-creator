@@ -1348,6 +1348,7 @@ export const en = {
   accessMoveTitle: 'Move to another project',
   accessMoveDesc: 'Move this document with its whole subtree to a project you can edit',
   accessMoveTargetProject: 'Target project',
+  accessMoveFilterPlaceholder: 'Filter projects…',
   accessMoveTargetParent: 'Parent in target',
   accessMoveNoWritableProjects: 'No other project where you have write access',
   accessMoveLoadFailed: 'Failed to load the project list',

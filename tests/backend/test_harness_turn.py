@@ -154,9 +154,9 @@ async def harness_env(monkeypatch, driver_line_pinned):
         return _LINE()
 
     monkeypatch.setattr(
-        driver.channel, "resolve_driver_line", _fake_line)
-    monkeypatch.setattr(driver.channel, "_ws_connect", connector)
-    monkeypatch.setattr(driver.channel, "fetch_session_entries", replay)
+        driver.connection, "resolve_driver_line", _fake_line)
+    monkeypatch.setattr(driver.connection, "_ws_connect", connector)
+    monkeypatch.setattr(driver.connection, "fetch_session_entries", replay)
     # GET messages reads the timeline from driver.timeline's OWN namespace
     # (deferred import in routes/chat/timeline_attach.py), not the channel's — left
     # unpatched it called the LIVE harness container on gray.
@@ -172,9 +172,9 @@ async def harness_env(monkeypatch, driver_line_pinned):
         return {"available": True, "vision": False}
 
     monkeypatch.setattr(driver.client, "agent_capability", _cap)
-    monkeypatch.setattr(driver.channel, "_RECONNECT_MIN_S", 0.01)
-    monkeypatch.setattr(driver.channel, "_WATCHDOG_TICK_S", 0.01)
-    monkeypatch.setattr(driver.channel, "_SUBSCRIBE_ACK_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(driver.connection, "_RECONNECT_MIN_S", 0.01)
+    monkeypatch.setattr(driver.connection, "_WATCHDOG_TICK_S", 0.01)
+    monkeypatch.setattr(driver.connection, "_SUBSCRIBE_ACK_TIMEOUT_S", 0.2)
     monkeypatch.setattr(driver.timeline, "post_followup", followups)
     # The lazy branch seed's RPC (plan chat-branch-sessions): a stamped
     # session's first turn must never reach the LIVE harness from a test.

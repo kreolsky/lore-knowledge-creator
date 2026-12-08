@@ -125,7 +125,7 @@ async def test_build_prompt_and_skill_docs_wires_all_three_layers(
         "memory", "web-search", "image-generation", "sandbox",
         "deep-research", "skill-authoring", "extractor-config", "chat-recall",
         "digest-config", "secrets", "history", "md-folder", "tables", "structure",
-        "pipelines", "tasks",
+        "pipelines", "tasks", "persona-authoring",
         # The document tools: the default skills.
         "main-read", "main-edit", "main-files", "main-config",
     }

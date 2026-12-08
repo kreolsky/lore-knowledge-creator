@@ -39,6 +39,7 @@ function flashPassage(node: HTMLElement): void {
 
 const LANDING_WINDOW_MS = 3000;
 const LANDING_STOPPERS = ['wheel', 'touchstart', 'pointerdown'] as const;
+const SETTLE_STOPPERS = [...LANDING_STOPPERS, 'keydown'] as const;
 
 /** Land a search hit on the passage holding `snippet` inside `target`, and
  * keep it there while the message settles. Returns the stop function.
@@ -302,6 +303,12 @@ export function MessageList() {
   // Path length at the previous layout pass — a change is a message boundary
   // (new message / user turn) owned by the smooth glide effect below.
   const prevPathLenRef = useRef<number | null>(null);
+  // True from a load / session switch until the person touches the scroller or a
+  // new message arrives: while it holds, content growth keeps a stuck view at the bottom.
+  // WHY: the lazily loaded markdown renderer and images grow the rendered history
+  // after the one-shot load snap, without a React commit or a scroll event, so a
+  // long chat reopened mid-way (~70-80%) with no scroll-to-bottom button.
+  const settlingRef = useRef(false);
 
   // Last "scrolled away" value broadcast to the composer's scroll-to-bottom button.
   // WHY: a ref + event, not state — a scroll must not re-render the message list.
@@ -369,6 +376,7 @@ export function MessageList() {
     if (!el) return;
     el.scrollTop = el.scrollHeight;
     stickToBottomRef.current = true;
+    settlingRef.current = true;
   }, [activeSessionId, messagesLoading, setAway]);
 
   // ARCH: one layout effect owns scroll position, replacing the old smooth
@@ -384,6 +392,8 @@ export function MessageList() {
       prevPathLenRef.current = activePath.length;
       anchorElRef.current = null;
       anchorTopRef.current = null;
+      // The boundary glide owns the scroll from here — a settle snap would cut it.
+      settlingRef.current = false;
       return;
     }
     prevPathLenRef.current = activePath.length;
@@ -473,11 +483,18 @@ export function MessageList() {
     resizeObserverRef.current?.disconnect();
     resizeObserverRef.current = null;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => {
-      if (stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+    const column = el.firstElementChild;
+    const ro = new ResizeObserver(entries => {
+      if (!stickToBottomRef.current) return;
+      const containerResized = entries.some(entry => entry.target === el);
+      if (!containerResized && !settlingRef.current) return;
+      el.scrollTop = el.scrollHeight;
     });
     ro.observe(el);
+    if (column) ro.observe(column);
     resizeObserverRef.current = ro;
+    const stopSettling = () => { settlingRef.current = false; };
+    SETTLE_STOPPERS.forEach(type => el.addEventListener(type, stopSettling, { passive: true }));
   }, []);
 
   // INVARIANT: one continuous spinner across scope-change → messages-loaded. Gate

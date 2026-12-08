@@ -6,17 +6,20 @@ from settings_registry import _section, setting
 # All retrieval_* constants control the search quality/quantity tradeoff.
 # The score floor and the query instruction live in Embedding calibration.
 _section("search", "Retrieval")
-# WHY: RETRIEVAL_SCORE_DROP_OFF uses relative ratio, not absolute — a hit scoring 65% of the
+# WHY: RETRIEVAL_SCORE_DROP_OFF uses relative ratio, not absolute — a hit scoring half of the
 # previous one indicates a relevance cliff, catching topic transitions absolute thresholds miss.
+# WHY 0.5, not 0.65: an updated fact scores just under 65% of its superseded twin often enough
+# that 0.65 dropped it on one seed of retrieval-bench and kept it on the next; at 0.5 every
+# updated_fact question is found on both seeds, no_answer questions get no extra hits, and
+# the fused list grows by 0.1 documents (retrieval-bench variants drop_065 / drop_035).
 RETRIEVAL_SCORE_DROP_OFF = setting(
-    "RETRIEVAL_SCORE_DROP_OFF", float, default=0.65, min=0.0, max=1.0,
+    "RETRIEVAL_SCORE_DROP_OFF", float, default=0.5, min=0.0, max=1.0,
     label="Retrieval drop-off ratio",
     help="Relative cut: hits are sorted by score and the list ends at the "
-         "first hit that scores below this share of the one before it (0.65 "
-         "= a drop of more than 35% is a relevance cliff). Applied separately "
+         "first hit that scores below this share of the one before it (0.5 "
+         "= a drop of more than half is a relevance cliff). Applied separately "
          "to documents, references and memory facts. A ratio does not depend "
-         "on the model's score scale, so 0.65 was kept unchanged through the "
-         "move to embeddings/giga/480m. Lower = more lenient (0 turns the cut "
+         "on the model's score scale. Lower = more lenient (0 turns the cut "
          "off); higher = shorter lists (1.0 keeps only the top hit and its "
          "ties).",
 )  # Ratio threshold: hits[i].score < hits[i-1].score * this → cutoff

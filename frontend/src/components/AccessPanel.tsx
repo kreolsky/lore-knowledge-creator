@@ -462,6 +462,8 @@ function MoveDocumentSection({ projectId, docId, docTitle }: {
                 value={targetId}
                 options={projects.map(p => ({ value: p.project_id, label: p.name }))}
                 onSelect={selectTarget}
+                placement="auto"
+                filterPlaceholder={t('accessMoveFilterPlaceholder')}
               />
             </div>
             <div className="flex items-center gap-2">

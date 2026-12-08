@@ -161,7 +161,11 @@ def test_300k_rewrite_is_fast(make_new, keeps_anchor: bool) -> None:
     elapsed = time.perf_counter() - t0
     assert str(text) == new
     assert _anchor_alive(doc, pair) is keeps_anchor
-    assert elapsed < 0.3, f"{elapsed:.3f}s"
+    # WHY: the budget guards against an order-of-magnitude regression, not runner load:
+    # scattered-edits takes 0.08s on an idle gray and up to 0.35s inside a full `-n 4`
+    # run, while an uncapped char-wise diff (_CHAR_DIFF_CAP / _MAX_CHANGED_RUNS lifted)
+    # does not finish in 120s.
+    assert elapsed < 1.0, f"{elapsed:.3f}s"
 
 
 # TEST-WHY: data-loss — a byte-offset slip in the span-relative diff deletes the wrong text

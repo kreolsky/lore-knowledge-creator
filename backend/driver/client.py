@@ -43,8 +43,8 @@ payload builder.
 # attach in reload_mints.py; the timeline fetchers + turn RPCs
 # (/session-entries, /followup, /stop) in timeline.py; and the STANDING event
 # channel (the backend→driver /ws/events subscription + resync) in
-# channel.py, its per-session frame state machine in subscription.py and the
-# whole-turn deadline in deadline.py — every consumer imports the owning
+# channel.py, its connection worker in connection.py, its per-session frame
+# state machine in subscription.py and the whole-turn deadline in deadline.py — every consumer imports the owning
 # module.
 #
 # This module keeps the single `# SYSTEM: driver-client` marker; the sibling

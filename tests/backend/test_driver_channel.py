@@ -6,7 +6,7 @@ lore session id, frames arriving ENVELOPED (`{type:'session_frame',
 session_id:<dsh id>, frame}` — the envelope is step 4's amendment to the step-2
 channel: map.ts frames carry no session attribution, so a shared socket could
 not route). Everything here runs against FAKES at the modules' own seams
-(`driver.channel`: `_ws_connect`, `fetch_session_entries`, the cadence;
+(`driver.connection`: `_ws_connect`, `fetch_session_entries`, the cadence;
 `driver.subscription`: `post_stop`, `_LISTENER_QUEUE_BOUND`, the rebindable
 persist globals) — no driver container, no real WS.
 
@@ -31,6 +31,7 @@ import asyncio
 import json
 
 import driver.channel
+import driver.connection
 import driver.subscription
 import pytest
 from driver.channel import DriverChannel
@@ -147,7 +148,7 @@ class FakeSocket:
 
 
 class FakeConnector:
-    """`driver.channel._ws_connect` stand-in: hands out sockets in order."""
+    """`driver.connection._ws_connect` stand-in: hands out sockets in order."""
 
     def __init__(self, ack_map: dict[str, str] | None = None):
         self.sockets: list[FakeSocket] = []
@@ -280,11 +281,11 @@ async def channel(monkeypatch):
     async def _line():
         return DriverLine("harness", "http://harness:8090", "s3cr3t")
 
-    monkeypatch.setattr(driver.channel, "resolve_driver_line", _line)
-    monkeypatch.setattr(driver.channel, "_ws_connect", connector)
-    monkeypatch.setattr(driver.channel, "fetch_session_entries", replay)
-    monkeypatch.setattr(driver.channel, "_RECONNECT_MIN_S", 0.01)
-    monkeypatch.setattr(driver.channel, "_WATCHDOG_TICK_S", 0.01)
+    monkeypatch.setattr(driver.connection, "resolve_driver_line", _line)
+    monkeypatch.setattr(driver.connection, "_ws_connect", connector)
+    monkeypatch.setattr(driver.connection, "fetch_session_entries", replay)
+    monkeypatch.setattr(driver.connection, "_RECONNECT_MIN_S", 0.01)
+    monkeypatch.setattr(driver.connection, "_WATCHDOG_TICK_S", 0.01)
     ch = DriverChannel()
     yield ch, connector, replay, persists
     await ch.aclose()
@@ -1186,7 +1187,7 @@ async def test_real_transport_receives_a_frame_over_one_mebibyte():
 
     async with websockets.serve(serve, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
-        sock = await driver.channel._ws_connect(f"ws://127.0.0.1:{port}", {})
+        sock = await driver.connection._ws_connect(f"ws://127.0.0.1:{port}", {})
         try:
             got = await asyncio.wait_for(sock.recv(), 5)
         finally:

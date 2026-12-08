@@ -1344,6 +1344,7 @@ export const ru: Record<TranslationKey, string> = {
   accessMoveTitle: 'Перенести в другой проект',
   accessMoveDesc: 'Перенести этот документ со всем поддеревом в проект, где вы можете редактировать',
   accessMoveTargetProject: 'Проект назначения',
+  accessMoveFilterPlaceholder: 'Фильтр проектов…',
   accessMoveTargetParent: 'Родитель в проекте',
   accessMoveNoWritableProjects: 'Нет другого проекта, где у вас есть право записи',
   accessMoveLoadFailed: 'Не удалось загрузить список проектов',

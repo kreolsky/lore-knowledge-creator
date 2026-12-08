@@ -42,12 +42,16 @@ export interface DropdownProps {
   highlight?: boolean;
   variant?: 'composer' | 'highlight' | 'ghost' | 'panel';
   align?: 'left' | 'right';
-  placement?: 'top' | 'bottom';
+  /** 'auto' ⇒ opens toward the side of the viewport with more room, measured
+   * at open time. */
+  placement?: 'top' | 'bottom' | 'auto';
   /** Controlled open state, passed through to Popover; omit for uncontrolled. */
   open?: boolean;
   onOpenChange?: (v: boolean) => void;
   /** Set ⇒ the open panel starts with a filter field (this placeholder) that
-   * narrows the options by label or note; the query resets on close. */
+   * narrows the options by label or note; the query resets on close. The field
+   * sits on the edge nearest the trigger and the options scroll beneath it in a
+   * height-capped list. */
   filterPlaceholder?: string;
   /** Trigger fills the row's free width (flex-1) instead of sizing to its label. */
   fullWidth?: boolean;
@@ -74,12 +78,17 @@ export function Dropdown({
   const [query, setQuery] = useState('');
   const isOpen = open ?? innerOpen;
   const filterRef = useRef<HTMLInputElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [autoSide, setAutoSide] = useState<'top' | 'bottom'>('bottom');
+  const side = placement === 'auto' ? autoSide : placement;
   useEffect(() => { if (isOpen) filterRef.current?.focus(); }, [isOpen]);
   const setOpen = useCallback((v: boolean) => {
     if (!v) setQuery('');
+    const rect = v && placement === 'auto' ? triggerRef.current?.getBoundingClientRect() : undefined;
+    if (rect) setAutoSide(window.innerHeight - rect.bottom >= rect.top ? 'bottom' : 'top');
     if (open === undefined) setInnerOpen(v);
     onOpenChange?.(v);
-  }, [open, onOpenChange]);
+  }, [open, onOpenChange, placement]);
 
   // The panel lists `shown`; keyboard nav, Enter and the cursor seed all index
   // into it, so a filtered list navigates exactly like an unfiltered one.
@@ -114,6 +123,7 @@ export function Dropdown({
     <Popover
       trigger={
         <Button
+          ref={triggerRef}
           // WHY: a button inside a <form> defaults to type=submit — opening a
           // selector must never submit the form around it (admin add-user form).
           type="button"
@@ -133,7 +143,7 @@ export function Dropdown({
         </Button>
       }
       align={align}
-      placement={placement}
+      placement={side}
       open={isOpen}
       onOpenChange={setOpen}
       rootClassName={fullWidth ? 'flex-1 min-w-0' : ''}
@@ -145,18 +155,25 @@ export function Dropdown({
       disabled={disabled}
       panelClassName="list-scroll w-max min-w-full"
     >
-      {({ activeIndex, close }) => (
-        <div role="listbox">
-          {filterPlaceholder !== undefined && (
-            <div className="p-1.5">
-              <FieldInput
-                ref={filterRef}
-                value={query}
-                placeholder={filterPlaceholder}
-                onChange={e => setQuery(e.target.value)}
-              />
-            </div>
-          )}
+      {({ activeIndex, close }) => {
+        const filterable = filterPlaceholder !== undefined;
+        const filterField = filterable && (
+          <div className="p-1.5">
+            <FieldInput
+              ref={filterRef}
+              value={query}
+              placeholder={filterPlaceholder}
+              onChange={e => setQuery(e.target.value)}
+            />
+          </div>
+        );
+        // WHY: the filter is the panel edge nearest the trigger (top when it
+        // opens downward, bottom when upward), so it stays put while the rows
+        // scroll in their own capped box.
+        return (
+        <div role="listbox" className={filterable ? 'flex flex-col' : undefined}>
+          {side === 'bottom' && filterField}
+          <div className={filterable ? 'list-scroll max-h-64 overflow-y-auto' : undefined}>
           {shown.map((opt, i) => {
             const isActive = opt.value === value;
             const isCursor = i === activeIndex;
@@ -164,7 +181,9 @@ export function Dropdown({
             // label + badge in an inline-flex span (min-w-0 lets the label ellipsize
             // while the shrink-0 badge stays full-size). The row stays `block` so the
             // `note` block keeps stacking below — widening `label` would break that.
-            const base = 'block w-full text-left px-3 py-1.5 text-ui-xs';
+            // WHY: a filterable list is a search list — same type size and padding
+            // as the document search rows (.link-suggest-item).
+            const base = `block w-full text-left py-1.5 ${filterable ? 'px-2.5 text-ui-base' : 'px-3 text-ui-xs'}`;
             let cls: string;
             if (isActive) {
               cls = `${base} bg-surface2 ${opt.disabled ? 'text-text-dim cursor-not-allowed' : 'text-text cursor-pointer'}`;
@@ -176,6 +195,7 @@ export function Dropdown({
             return (
               <div
                 key={opt.value}
+                ref={isCursor ? el => el?.scrollIntoView({ block: 'nearest' }) : undefined}
                 role="option"
                 aria-selected={isActive}
                 aria-disabled={opt.disabled}
@@ -200,8 +220,11 @@ export function Dropdown({
               </div>
             );
           })}
+          </div>
+          {side === 'top' && filterField}
         </div>
-      )}
+        );
+      }}
     </Popover>
   );
 }

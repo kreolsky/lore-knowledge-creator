@@ -104,9 +104,16 @@ export function DocumentPickerPopup({ documents, excludedIds, leadLabel, current
   // Sized to fit ~9 document rows (no tab header). Keep in sync with the inline maxHeight below.
   const POPUP_ESTIMATED_HEIGHT = 330;
   const openAbove = above ?? (spaceBelow < POPUP_ESTIMATED_HEIGHT && spaceAbove > spaceBelow);
+  const maxHeight = Math.min(POPUP_ESTIMATED_HEIGHT, Math.max(120, openAbove ? spaceAbove : spaceBelow));
+  // WHY: an upward popup is pinned by its BOTTOM edge to the trigger, so a
+  // short list still sits right on the trigger instead of floating off it.
+  // popupTop stays the estimate the preview panel is placed beside.
   const popupTop = openAbove
-    ? Math.max(4, anchorRect.top - POPUP_ESTIMATED_HEIGHT)
+    ? Math.max(4, anchorRect.top - maxHeight)
     : anchorRect.bottom + 4;
+  const verticalStyle = openAbove
+    ? { bottom: window.innerHeight - anchorRect.top + 4 }
+    : { top: popupTop };
 
   // Preview panel on whichever side has more space
   const currentItem = items[clampedIndex];
@@ -123,10 +130,12 @@ export function DocumentPickerPopup({ documents, excludedIds, leadLabel, current
         ref={popupRef}
         data-sidebar-hold
         className="link-suggest-popup"
-        style={{ top: popupTop, left: popupLeft, maxHeight: POPUP_ESTIMATED_HEIGHT }}
+        style={{ ...verticalStyle, left: popupLeft, maxHeight }}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="mb-1.5">
+        {/* WHY: the search field is the edge nearest the trigger — the top when
+            the popup opens downward, the bottom when upward (`order-last`). */}
+        <div className={openAbove ? 'order-last mt-1.5' : 'mb-1.5'}>
           <FieldInput
             autoFocus
             type="text"

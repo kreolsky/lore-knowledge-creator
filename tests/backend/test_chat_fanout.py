@@ -29,6 +29,7 @@ import json
 import pathlib
 
 import driver.channel
+import driver.connection
 import driver.subscription
 import pytest
 from driver.client import DriverLine
@@ -64,12 +65,12 @@ async def wired_channel(monkeypatch):
         return DriverLine("harness", "http://harness:8090", "s3cr3t")
 
     monkeypatch.setattr(
-        driver.channel, "resolve_driver_line", _fake_line,
+        driver.connection, "resolve_driver_line", _fake_line,
     )
-    monkeypatch.setattr(driver.channel, "_ws_connect", connector)
-    monkeypatch.setattr(driver.channel, "fetch_session_entries", replay)
-    monkeypatch.setattr(driver.channel, "_RECONNECT_MIN_S", 0.01)
-    monkeypatch.setattr(driver.channel, "_WATCHDOG_TICK_S", 0.01)
+    monkeypatch.setattr(driver.connection, "_ws_connect", connector)
+    monkeypatch.setattr(driver.connection, "fetch_session_entries", replay)
+    monkeypatch.setattr(driver.connection, "_RECONNECT_MIN_S", 0.01)
+    monkeypatch.setattr(driver.connection, "_WATCHDOG_TICK_S", 0.01)
     driver.channel._channel = None
     yield driver.channel.get_driver_channel(), connector
     await driver.channel.get_driver_channel().aclose()
