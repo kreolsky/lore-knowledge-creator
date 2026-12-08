@@ -272,10 +272,10 @@ async def test_secrets_pack_refuses_foreign_principals(client, test_db, project_
     assert "internal agent key" in resp.text or "subtree-scoped" in resp.text
 
 
-# ─── INVARIANT(security): host binding + the per-call verdict gate ────────────
+# ─── INVARIANT(security): host binding + the write-approval gate ─────────────
 
 
-# TEST-WHY: refused-principal — a key leaves only for a host it is bound to, and a non-GET call only on the user's approval of THAT call (auto must not widen it).
+# TEST-WHY: refused-principal — a key leaves only for a host it is bound to, and a non-GET call only when our driver attests the user waived the card (verdict, auto, or the key's flag).
 @pytest.mark.asyncio
 async def test_http_request_binding_and_verdict_gates(client, test_db, project_with_doc, echo, monkeypatch):
     from helpers import pin_tool_gates
@@ -316,38 +316,45 @@ async def test_http_request_binding_and_verdict_gates(client, test_db, project_w
     assert SECRET_VALUE not in resp.text
     dials = len(echo.log)
 
-    # POST needs the user's approval of THIS call — the user's `auto`
-    # preference does not substitute for it.
-    resp = await client.post(
-        "/api/tool/http_request",
-        json={"secret": name, "url": url, "method": "POST", "apply": "auto"},
-        headers=_hdr(token),
-    )
-    assert resp.status_code == 409, resp.text
-    assert resp.json()["detail"]["code"] == "confirmation_required"
-    # A bare X-Agent-Verdict is any key's claim about itself — still refused.
-    resp = await client.post(
-        "/api/tool/http_request",
-        json={"secret": name, "url": url, "method": "POST", "apply": "auto"},
-        headers={**_hdr(token), "X-Agent-Verdict": "allowed-once"},
-    )
-    assert resp.status_code == 409, resp.text
+    # Unattested, a write asks — `apply: auto` and a bare verdict are any
+    # key's claim about itself; the ask is scoped to this secret.
+    post = {"secret": name, "url": url, "method": "POST", "apply": "auto"}
+    for headers in (_hdr(token), {**_hdr(token), "X-Agent-Verdict": "allowed-once"}):
+        resp = await client.post("/api/tool/http_request", json=post, headers=headers)
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == "confirmation_required"
+        assert resp.json()["detail"]["grant_scope"] == name
     assert len(echo.log) == dials, "an unapproved POST dialed the host"
 
-    # The driver's retry shape — attested marker — is the one that proceeds.
+    # Attested: the chat's auto mode applies; confirm mode on a plain key asks.
     pin_tool_gates(monkeypatch, driver_secret="drv-s3cret")
-    resp = await client.post(
-        "/api/tool/http_request",
-        json={"secret": name, "url": url, "method": "POST", "apply": "auto"},
-        headers={
-            **_hdr(token),
-            "X-Agent-Verdict": "allowed-once",
-            "X-Driver-Secret": "drv-s3cret",
-        },
-    )
+    attested = {**_hdr(token), "X-Driver-Secret": "drv-s3cret"}
+    resp = await client.post("/api/tool/http_request", json=post, headers=attested)
     assert resp.status_code == 200, resp.text
     assert echo.log[-1]["method"] == "POST"
     assert echo.log[-1]["headers"]["authorization"] == f"Bearer {SECRET_VALUE}"
+    confirm = {**post, "apply": "confirm"}
+    resp = await client.post("/api/tool/http_request", json=confirm, headers=attested)
+    assert resp.status_code == 409, resp.text
+
+    # The key's skip_approval waives the card in confirm mode — attested only.
+    await test_db.query(
+        "UPDATE user_secrets SET skip_approval = true WHERE name = $n", {"n": name},
+    )
+    resp = await client.post("/api/tool/http_request", json=confirm, headers=_hdr(token))
+    assert resp.status_code == 409, resp.text
+    resp = await client.post("/api/tool/http_request", json=confirm, headers=attested)
+    assert resp.status_code == 200, resp.text
+
+    # The driver's retry shape — attested verdict — proceeds on any key.
+    await test_db.query(
+        "UPDATE user_secrets SET skip_approval = false WHERE name = $n", {"n": name},
+    )
+    resp = await client.post(
+        "/api/tool/http_request", json=confirm,
+        headers={**attested, "X-Agent-Verdict": "allowed-once"},
+    )
+    assert resp.status_code == 200, resp.text
 
 
 # ─── INVARIANT(security): the value never rides a result ──────────────────────
@@ -625,7 +632,8 @@ async def test_cabinet_refuses_what_would_defeat_the_binding(client, test_db, pr
     for body, missing in (
         ({"value": "sk-other"}, "enter the base path again"),
         ({"base_path": "/0f8b6d4c2a1e3f5d"}, "enter the key again"),
-        ({"hosts": ["other.example.com"]}, "enter the key and the base path again"),
+        # A move drops a blank path, but never the key.
+        ({"hosts": ["other.example.com"]}, "enter the key again"),
         # A blank part is a missing part: whitespace must not erase what is stored.
         ({"value": SECRET_VALUE, "base_path": "   "}, "enter the base path again"),
         ({"value": "   ", "base_path": BASE_PATH}, "enter the key again"),
@@ -635,6 +643,19 @@ async def test_cabinet_refuses_what_would_defeat_the_binding(client, test_db, pr
         assert resp.status_code == 422 and missing in resp.text, resp.text
         assert await stored_ciphertext() == before
     assert (await vault.get_row(test_db, uid, pathed))["hosts"] == ["api.example.com"]
+
+    # Moving the key with the path left blank drops the stored path.
+    resp = await client.patch(
+        pathed_url, json={"hosts": ["other.example.com"], "value": SECRET_VALUE}, cookies=cookie,
+    )
+    assert resp.status_code == 200 and resp.json()["has_base_path"] is False, resp.text
+    resp = await client.patch(
+        pathed_url,
+        json={"hosts": ["api.example.com"], "value": SECRET_VALUE, "base_path": BASE_PATH},
+        cookies=cookie,
+    )
+    assert resp.status_code == 200 and resp.json()["has_base_path"] is True, resp.text
+    before = await stored_ciphertext()
 
     # Description, header fields and the switch need no secret.
     resp = await client.patch(
@@ -948,8 +969,14 @@ async def test_hidden_base_path_shows_only_as_flags(
     assert resp.json()["is_set"] is True and resp.json()["has_base_path"] is True
     assert set(resp.json()) == {
         "name", "description", "hosts", "header_name", "header_template",
-        "query_param", "enabled", "is_set", "has_base_path", "updated_at",
+        "query_param", "enabled", "skip_approval", "is_set", "has_base_path", "updated_at",
     }
+    assert resp.json()["skip_approval"] is False
+    # The flag needs no secret part: a PATCH of it alone keeps the path.
+    resp = await client.patch(
+        f"/api/cabinet/secrets/{name}", json={"skip_approval": True}, cookies=cookie,
+    )
+    assert resp.json()["skip_approval"] is True and resp.json()["has_base_path"] is True
 
     async def call(model_path: str, **extra):
         return await client.post(

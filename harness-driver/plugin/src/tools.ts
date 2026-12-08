@@ -409,6 +409,7 @@ export async function callToolApiWithApproval(
     exec, tctx, tool,
     `Lore mutating call ${tool} needs the user's approval before it applies`,
     envelope.ask_every_time === true,
+    typeof envelope.grant_scope === 'string' ? envelope.grant_scope : undefined,
   )
   if (ask.outcome !== 'allowed-once') {
     return JSON.stringify({ status: 'rejected', reason: ask.reason || '' })
@@ -436,7 +437,9 @@ function parseEnvelope(raw: string): Record<string, any> | null {
  * # INVARIANT(security): the marker rides WITH the driver secret. Why: the
  * backend honors it only on a driver-attested request — the Tool-API is
  * reachable by any agent-capable key, and an unattested marker would let its
- * holder self-approve every write the confirm cell exists to stop. */
+ * holder self-approve every write the confirm cell exists to stop.
+ * The secret rides on EVERY call: http_request honors the chat's auto mode
+ * and a key's skip_approval only on an attested request. */
 export async function callToolApi(
   tctx: TurnToolCtx, tool: string, body: Record<string, unknown>,
   exec: any, dshId: string, approved = false,
@@ -461,9 +464,8 @@ export async function callToolApi(
         'X-Agent-Call-Id': String(exec?.callId ?? ''),
         'X-Agent-Session-Id': tctx.loreSessionId,
         'X-Agent-Message-Id': tctx.messageId,
-        ...(approved
-          ? { 'X-Agent-Verdict': 'allowed-once', 'X-Driver-Secret': DRIVER_SECRET }
-          : {}),
+        'X-Driver-Secret': DRIVER_SECRET,
+        ...(approved ? { 'X-Agent-Verdict': 'allowed-once' } : {}),
       },
     }, res => {
       let buf = ''
@@ -488,6 +490,8 @@ export async function callToolApi(
           if (refusal.code) envelope.code = refusal.code
           // The system-doc confirm: asked on every call (approvals.ts).
           if (refusal.askEveryTime) envelope.ask_every_time = true
+          // The chat grant's scope the backend named (http_request: the secret).
+          if (refusal.grantScope) envelope.grant_scope = refusal.grantScope
           resolve(JSON.stringify(envelope))
           return
         }
@@ -505,23 +509,33 @@ export async function callToolApi(
   })
 }
 
-/** The refusal code (+ the `ask_every_time` flag) out of a FastAPI error
- * body — the confirm cell raises HTTPException(detail={"code": ...,
- * "ask_every_time"?: true, "detail": ...}), so the machine-readable fields sit
- * NESTED under `detail` (a plain-string detail carries none). */
-function envelopeRefusal(buf: string): { code: string | null; askEveryTime: boolean } {
+/** The refusal code (+ the `ask_every_time` flag and `grant_scope`) out of a
+ * FastAPI error body — the confirm cell raises HTTPException(detail={"code":
+ * ..., "ask_every_time"?: true, "grant_scope"?: str, "detail": ...}), so the
+ * machine-readable fields sit NESTED under `detail` (a plain-string detail
+ * carries none). */
+function envelopeRefusal(
+  buf: string,
+): { code: string | null; askEveryTime: boolean; grantScope: string | null } {
   try {
     const parsed = JSON.parse(buf)
     if (parsed && typeof parsed === 'object') {
-      if (typeof parsed.code === 'string') return { code: parsed.code, askEveryTime: false }
+      if (typeof parsed.code === 'string') {
+        return { code: parsed.code, askEveryTime: false, grantScope: null }
+      }
       const nested = parsed.detail
       if (nested && typeof nested === 'object' && typeof nested.code === 'string') {
-        return { code: nested.code, askEveryTime: nested.ask_every_time === true }
+        return {
+          code: nested.code,
+          askEveryTime: nested.ask_every_time === true,
+          grantScope: typeof nested.grant_scope === 'string' && nested.grant_scope
+            ? nested.grant_scope : null,
+        }
       }
     }
   } catch {
     // A plain-string detail — not machine-readable.
   }
-  return { code: null, askEveryTime: false }
+  return { code: null, askEveryTime: false, grantScope: null }
 }
 

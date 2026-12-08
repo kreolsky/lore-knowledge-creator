@@ -94,7 +94,9 @@ async def _resolve_apply_or_force(
     return resolve_apply_mode(is_system=is_system, ui_preference=ui_preference)
 
 
-def _refuse_unconfirmable(tool_name: str, reason: str | None = None):
+def _refuse_unconfirmable(
+    tool_name: str, reason: str | None = None, grant_scope: str | None = None,
+):
     """The ONE confirm-cell refusal: a mutating call resolved to `confirm`
     cannot apply without the user's approval, and the mid-turn ask lives in
     the DRIVER (dsh's user-approval service) — not on this surface.
@@ -102,6 +104,9 @@ def _refuse_unconfirmable(tool_name: str, reason: str | None = None):
     `reason` is the ApplyDecision's reason; `system_doc` adds
     `ask_every_time: true`, so the driver asks on this call even when the user
     allowed the tool for the chat, and refuses a chat grant for it.
+    `grant_scope` narrows the driver's "allow in this chat" grant to calls
+    carrying the same scope (http_request: the secret name) — a per-call tool
+    gets a chat grant only through it.
 
     The Lore driver treats this 409 + code as the ASK signal: it parks the
     call on dsh's approval service and retries with the X-Agent-Verdict marker
@@ -125,6 +130,8 @@ def _refuse_unconfirmable(tool_name: str, reason: str | None = None):
     }
     if reason == "system_doc":
         detail["ask_every_time"] = True
+    if grant_scope:
+        detail["grant_scope"] = grant_scope
     raise HTTPException(status_code=409, detail=detail)
 
 

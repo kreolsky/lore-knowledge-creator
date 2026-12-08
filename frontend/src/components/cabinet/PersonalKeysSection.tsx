@@ -29,6 +29,7 @@ interface SecretRow {
   header_template: string;
   query_param: string;
   enabled: boolean;
+  skip_approval: boolean;
   is_set: boolean;
   has_base_path: boolean;
   updated_at: string | null;
@@ -88,6 +89,7 @@ function SecretForm({ initial, disabled, error, onSave, onCancel }: {
   const [hostsInput, setHostsInput] = useState(initial?.hosts.join(', ') ?? '');
   const [value, setValue] = useState('');
   const [basePath, setBasePath] = useState('');
+  const [skipApproval, setSkipApproval] = useState(initial?.skip_approval ?? false);
   const [preset, setPreset] = useState<Preset>(initialPreset);
   const [queryParam, setQueryParam] = useState(initial?.query_param || 'key');
   const [headerName, setHeaderName] = useState(initialPreset === 'custom' ? initial?.header_name ?? '' : '');
@@ -125,6 +127,7 @@ function SecretForm({ initial, disabled, error, onSave, onCancel }: {
       ...(initial ? {} : { name: name.trim() }),
       description: description.trim(),
       hosts,
+      skip_approval: skipApproval,
       ...authFields(),
       ...(value ? { value } : {}),
       ...(pathValue ? { base_path: pathValue } : {}),
@@ -189,6 +192,13 @@ function SecretForm({ initial, disabled, error, onSave, onCancel }: {
           {t('secretGoesTo', { hosts: hosts.join(' · ') })}
         </p>
       )}
+      <FieldCheckbox
+        checked={skipApproval}
+        onChange={setSkipApproval}
+        label={t('secretSkipApproval')}
+        title={t('secretSkipApprovalHint')}
+        disabled={disabled}
+      />
       <div>
         <Button onClick={() => setAdvancedOpen(open => !open)} disabled={disabled}>
           {advancedOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -254,7 +264,11 @@ function SecretForm({ initial, disabled, error, onSave, onCancel }: {
             type="password"
             value={basePath}
             onChange={e => setBasePath(e.target.value)}
-            placeholder={initial?.has_base_path ? t('secretKeepValue') : t('secretBasePathPlaceholder')}
+            placeholder={[
+              initial?.has_base_path && hostsChanged && t('secretBasePathDropOnMove'),
+              initial?.has_base_path && t('secretKeepValue'),
+              t('secretBasePathPlaceholder'),
+            ].find(Boolean) as string}
             autoComplete="new-password"
             maxLength={1024}
             disabled={disabled}

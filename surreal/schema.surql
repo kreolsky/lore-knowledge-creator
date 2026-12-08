@@ -1514,6 +1514,10 @@ DEFINE FIELD IF NOT EXISTS header_template ON user_secrets TYPE string;
 -- (backend/routes/tool_api/secrets.py). Pre-existing rows read NONE → ''.
 DEFINE FIELD IF NOT EXISTS query_param     ON user_secrets TYPE string DEFAULT '';
 DEFINE FIELD IF NOT EXISTS enabled         ON user_secrets TYPE bool DEFAULT true;
+-- true = http_request writes with this key apply without the approval card
+-- (the gate in backend/routes/tool_api/secrets.py). Pre-existing rows migrate to false.
+DEFINE FIELD IF NOT EXISTS skip_approval   ON user_secrets TYPE bool DEFAULT false
+  MIGRATE EXISTING ROWS AS user_secrets_skip_approval USING $value ?? false FALLBACK false;
 DEFINE FIELD IF NOT EXISTS updated_at      ON user_secrets TYPE datetime DEFAULT time::now();
 DEFINE INDEX IF NOT EXISTS idx_user_secrets_user_name ON user_secrets FIELDS user_id, name UNIQUE;
 -- MCP server variables (SYSTEM: mcp-servers): a row with server_id+var_name

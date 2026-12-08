@@ -53,9 +53,10 @@ HTTP_REQUEST_TOOL: dict = {
             "`host:port` there) and is refused everywhere else. "
             "Redirects are never followed (a 3xx is returned as "
             "the result). GET and HEAD run silently; every other method "
-            "needs the user's approval on THIS call even in auto mode — a "
-            "foreign write under the user's name has no history to roll "
-            "back. To upload a file from your sandbox workspace (e.g. a "
+            "asks the user on an approval card unless they waived it — auto "
+            "mode, «allow in this chat» for this key, or the key's own "
+            "«don't ask» setting; a write they reject comes back as rejected "
+            "with their words. To upload a file from your sandbox workspace (e.g. a "
             "built EPUB) send `file` instead of `body`: it goes as a "
             "multipart/form-data part, up to 50 MB. "
             "The text body returns inline (truncated when long); "
@@ -91,7 +92,7 @@ HTTP_REQUEST_TOOL: dict = {
                     "default": "GET",
                     "description": (
                         "GET and HEAD run without an ask; every other method "
-                        "is held for the user's approval on each call."
+                        "may ask the user first (see the tool description)."
                     ),
                 },
                 "headers": {
@@ -154,10 +155,8 @@ HTTP_REQUEST_TOOL: dict = {
                     "enum": ["confirm", "auto"],
                     "default": "confirm",
                     "description": (
-                        "The mid-turn approval axis. NOTE: unlike document "
-                        "tools, `auto` does NOT skip the ask — every "
-                        "non-GET/HEAD http_request is held for the user's "
-                        "approval regardless."
+                        "The mid-turn approval axis — set by Lore from the "
+                        "user's auto mode, whatever you pass."
                     ),
                 },
             },

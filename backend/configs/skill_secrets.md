@@ -23,8 +23,9 @@ value at all (a webhook): then the call carries the address alone.
 1. `list_secrets` — the enabled keys.
 2. `http_request` with `secret` (the name) and a `url` on one of that row's hosts.
 
-GET and HEAD run without an ask. Every other method is held for approval on EACH call,
-even in auto mode — plan writes as discrete, named calls and expect the ask. Data goes
+GET and HEAD run without an ask. Every other method asks the user on an approval card
+unless they waived it (auto mode, «allow in this chat» for this key, or the key's own
+«don't ask» setting) — just make the call; plan writes as discrete, named calls. Data goes
 in a body, so a call that sends data is a POST.
 
 A 3xx is returned, not followed: read its `Location` and decide; never assume it was

@@ -43,6 +43,9 @@ interface PendingAsk {
   toolName: string
   /** The tool is asked on every call: this ask can never mint a session grant. */
   perCall: boolean
+  /** The backend-named grant scope (http_request: the secret name); a chat
+   * grant minted from this ask covers only calls with the same scope. */
+  grantScope?: string | undefined
   resolve: (outcome: ApprovalOutcome) => void
   expiresAt: number
   timer: ReturnType<typeof setTimeout>
@@ -69,8 +72,12 @@ const rejectReasons = new Map<string, string>()
  * `approval/asked` append fires before the answerer parks). */
 const perCallCalls = new Set<string>()
 
-/** Session-scoped allow grants: `${loreSessionId} ${toolName}` — swept when
- * the session closes (resolveSessionAsks). */
+/** callId → the backend's grant scope for that call (set by the asker around
+ * its request, read by the answerer when it parks). */
+const askScopes = new Map<string, string>()
+
+/** Session-scoped allow grants: `${loreSessionId} ${toolName}[ ${scope}]` —
+ * swept when the session closes (resolveSessionAsks). */
 const grants = new Set<string>()
 
 /** The bridge's own ctx (set at registration; the asker reads ctx.approval). */
@@ -82,9 +89,9 @@ let turnCtxFor: ((dshId: string) => TurnToolCtx | undefined) | null = null
 
 // ─── Pure decisions (unit-testable without a harness boot) ───────────────────
 
-/** The grant key for one (lore session, tool) pair. */
-export function grantKey(loreSessionId: string, toolName: string): string {
-  return `${loreSessionId} ${toolName}`
+/** The grant key for one (lore session, tool[, scope]) triple. */
+export function grantKey(loreSessionId: string, toolName: string, scope?: string): string {
+  return scope ? `${loreSessionId} ${toolName} ${scope}` : `${loreSessionId} ${toolName}`
 }
 
 /** Map OUR verdict vocabulary onto dsh's outcomes ('allowed-once' is the only
@@ -121,10 +128,13 @@ export function postVerdictAnswer(
     // a body claiming a different tool mints nothing.
     if (!toolName) return { status: 422 }
     if (toolName !== ask.toolName) return { status: 404 }
-    // INVARIANT(security): a per-call ask never gets a session grant.
+    // INVARIANT(security): a per-call ask never gets a session grant; a
+    // scoped ask (the backend's grant_scope) is not per-call, and its grant
+    // covers that scope only.
     // Why: a per-call tool's writes land outside Lore with no history to roll
     // back, and an ask_every_time call writes the agent's own instructions —
-    // either way one click must not silently approve the next ones.
+    // either way one click must not silently approve the next ones; the user
+    // may waive the card for ONE key in ONE chat, which the scope pins.
     if (ask.perCall) return { status: 403 }
   }
   return {
@@ -155,10 +165,11 @@ export function isPerCallAsk(callId: string): boolean {
 
 // ─── The asker (called by the Tool-API proxies / the report filing) ──────────
 
-/** True when the session already granted this tool (the asker skips asking —
- * no audit pair, matching the deleted store's grant short-circuit). */
-export function hasLoreGrant(loreSessionId: string, toolName: string): boolean {
-  return grants.has(grantKey(loreSessionId, toolName))
+/** True when the session already granted this tool (for this scope) — the
+ * asker skips asking: no audit pair, matching the deleted store's grant
+ * short-circuit. */
+export function hasLoreGrant(loreSessionId: string, toolName: string, scope?: string): boolean {
+  return grants.has(grantKey(loreSessionId, toolName, scope))
 }
 
 /**
@@ -173,23 +184,29 @@ export function hasLoreGrant(loreSessionId: string, toolName: string): boolean {
  */
 export async function askLoreApproval(
   exec: any, tctx: TurnToolCtx, toolName: string, reason: string,
-  askEveryTime = false,
+  askEveryTime = false, grantScope?: string,
 ): Promise<{ outcome: ApprovalOutcome; reason?: string }> {
   // INVARIANT(security): an `ask_every_time` refusal is asked on THIS call —
   // no session grant short-circuits it, and its ask is perCall (no grant mints).
   // Why: the backend marks a write to the agent's own instructions this way
   // (see INVARIANT(security) in backend/agent/apply_policy.py); one "allow for
   // this chat" on an ordinary page must not silently approve the next Rules edit.
-  if (!askEveryTime && hasLoreGrant(tctx.loreSessionId, toolName)) {
+  const callId = String(exec?.callId ?? '')
+  if (!askEveryTime && hasLoreGrant(tctx.loreSessionId, toolName, grantScope)) {
+    console.error(`[lore-approvals] ${toolName} call=${callId} granted for this chat` +
+      (grantScope ? ` scope=${grantScope}` : ''))
     return { outcome: 'allowed-once' }
   }
   const approval = (bridgeCtx as any)?.approval
-  const callId = String(exec?.callId ?? '')
   if (!approval || !callId) {
     // Fail closed with a diagnostic the model can act on.
+    console.error(`[lore-approvals] ${toolName} call=${callId} rejected: approval service unavailable`)
     return { outcome: 'rejected', reason: 'approval service unavailable' }
   }
-  if (askEveryTime || tctx.perCallApproval.has(toolName)) perCallCalls.add(callId)
+  if (askEveryTime || (tctx.perCallApproval.has(toolName) && !grantScope)) {
+    perCallCalls.add(callId)
+  }
+  if (grantScope && !askEveryTime) askScopes.set(callId, grantScope)
   let outcome: ApprovalOutcome
   try {
     outcome = await approval.request({
@@ -201,6 +218,7 @@ export async function askLoreApproval(
     })
   } finally {
     perCallCalls.delete(callId)
+    askScopes.delete(callId)
   }
   const words = rejectReasons.get(callId)
   rejectReasons.delete(callId)
@@ -233,8 +251,9 @@ export function registerLoreApprovalBridge(
       const entry: PendingAsk = {
         loreSessionId: tctx.loreSessionId,
         toolName: String(req.toolName ?? ''),
-        perCall: tctx.perCallApproval.has(String(req.toolName ?? ''))
-          || perCallCalls.has(callId),
+        perCall: perCallCalls.has(callId)
+          || (tctx.perCallApproval.has(String(req.toolName ?? '')) && !askScopes.has(callId)),
+        grantScope: askScopes.get(callId),
         resolve,
         expiresAt: Date.now() + LORE_APPROVAL_MAX_S * 1000,
         timer: setTimeout(() => {
@@ -266,7 +285,7 @@ export function resolveVerdict(
   if (answer.status !== 200) return answer.status
   const ask = pending.get(bareAskKey(callId))
   if (!ask) return 404
-  if (answer.grant) grants.add(grantKey(sessionId, ask.toolName))
+  if (answer.grant) grants.add(grantKey(sessionId, ask.toolName, ask.grantScope))
   if (action === 'reject') rejectReasons.set(bareAskKey(callId), reason ?? '')
   clearTimeout(ask.timer)
   pending.delete(bareAskKey(callId))
@@ -310,6 +329,7 @@ export function resetLoreApprovalBridgeForTest(): void {
   expired.clear()
   rejectReasons.clear()
   perCallCalls.clear()
+  askScopes.clear()
   grants.clear()
   bridgeCtx = null
   turnCtxFor = null

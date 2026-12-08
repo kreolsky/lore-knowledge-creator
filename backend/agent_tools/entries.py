@@ -517,7 +517,8 @@ register(ToolEntry(
 ))
 # Personal-secrets pack: agent-only + always served.
 # list_secrets is read-only; http_request is mutating WITH `apply` (holdable —
-# the mid-turn gate holds every non-GET/HEAD call; see specs/secrets.py ARCH).
+# a non-GET/HEAD call passes routes/tool_api/secrets._write_approval). Per-call:
+# its chat grant exists only through the 409's grant_scope (the secret name).
 register(ToolEntry(
     spec=LIST_SECRETS_TOOL, request_model=ToolListSecrets,
     handler_path="routes.tool_api.secrets:tool_list_secrets",

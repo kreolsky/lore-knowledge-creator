@@ -47,7 +47,7 @@ async def _decode_correlation(
     x_call: str | None, x_session: str | None,
     x_message: str | None, x_verdict: str | None,
     driver_secret: str | None = None,
-) -> dict[str, str | None]:
+) -> dict[str, str | bool | None]:
     """Normalize the four driver correlation headers onto plain ctx values.
 
     WHY the optional headers ride at all: X-Agent-Call-Id / X-Agent-Session-Id
@@ -64,17 +64,18 @@ async def _decode_correlation(
     The marker only ever converts a confirm cell to auto (see
     _resolve_apply_or_force); every RBAC / pin gate still applies. Absent headers stay None — purely additive, no behavior
     change for tools that never read them.
+
+    `driver_attested` says the request came from OUR driver at all — the
+    http_request write gate reads it before honoring the chat's auto mode or
+    a key's skip_approval flag (routes/tool_api/secrets.py).
     """
+    attested = await driver_attested(driver_secret)
     return {
         "call_id": x_call if isinstance(x_call, str) else None,
         "session_id": x_session if isinstance(x_session, str) else None,
         "message_id": x_message if isinstance(x_message, str) else None,
-        "verdict": (
-            x_verdict
-            if isinstance(x_verdict, str)
-            and await driver_attested(driver_secret)
-            else None
-        ),
+        "verdict": x_verdict if isinstance(x_verdict, str) and attested else None,
+        "driver_attested": attested,
     }
 
 

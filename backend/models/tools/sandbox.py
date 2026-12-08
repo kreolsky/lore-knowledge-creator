@@ -54,11 +54,9 @@ class ToolHttpRequest(BaseModel):
     # context (SYSTEM: user-secrets). Pydantic drops unknown keys, so a
     # hallucinated `value`/`api_key` arg is ignored, not honored.
 
-    # INVARIANT(security): `apply` exists ONLY so the mid-turn gate holds the
-    # tool (holdable_names reads it); the handler IGNORES its value.
-    # Why: every non-GET/HEAD call needs the driver-attested verdict
-    # regardless, and `auto` must never widen a foreign write under the user's
-    # name.
+    `apply` is the chat's auto mode, injected by the driver over the model's
+    arg; the handler honors `auto` only on a driver-attested request (see
+    INVARIANT(security) in routes/tool_api/secrets._write_approval).
     """
 
     secret: str = Field(min_length=1, max_length=64)

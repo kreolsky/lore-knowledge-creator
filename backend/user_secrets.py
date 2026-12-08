@@ -339,6 +339,7 @@ def public_view(row: dict) -> dict:
         "header_template": row.get("header_template") or DEFAULT_HEADER_TEMPLATE,
         "query_param": row.get("query_param") or "",
         "enabled": bool(row.get("enabled")),
+        "skip_approval": bool(row.get("skip_approval")),
         "is_set": parts is not None,
         "has_base_path": bool(parts and parts[1]),
         "updated_at": row.get("updated_at"),
@@ -356,9 +357,11 @@ async def create_row(
     header_template: str = DEFAULT_HEADER_TEMPLATE,
     query_param: str = "",
     base_path: str = "",
+    skip_approval: bool = False,
 ) -> dict | None:
     """Insert one row; None when the (user_id, name) UNIQUE index rejects it.
-    `base_path` is LAST and passed by name — tests call the rest positionally."""
+    `base_path` and `skip_approval` come LAST, passed by name — tests call the
+    rest positionally."""
     data = {
         "user_id": user_id,
         "name": name,
@@ -369,6 +372,7 @@ async def create_row(
         "header_template": header_template,
         "query_param": query_param,
         "enabled": True,
+        "skip_approval": skip_approval,
     }
     try:
         rows = await db.query(

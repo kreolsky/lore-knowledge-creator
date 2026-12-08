@@ -279,10 +279,11 @@ async def unlock_document(
 # and nothing else) write a row; no tool ever can.
 
 
-def _resealed_plaintext(row: dict, body: UpdateSecretRequest) -> str:
+def _resealed_plaintext(row: dict, body: UpdateSecretRequest, moved: bool) -> str:
     """The packed plaintext of a PATCH that brings a secret part: every part
     the row holds is re-entered (the INVARIANT in _secret_update_sets), and a
-    blank one counts as absent. An undecryptable row holds nothing readable,
+    blank one counts as absent — except a blank base path on a move, which
+    drops the stored path. An undecryptable row holds nothing readable,
     so any part may be entered — and seal_parts refuses a row left with none."""
     held_value, held_path = user_secrets.open_parts(row.get("ciphertext") or "") or ("", "")
     value = user_secrets.normalize_value(body.value or "")
@@ -290,7 +291,7 @@ def _resealed_plaintext(row: dict, body: UpdateSecretRequest) -> str:
     missing = [
         label for held, brought, label in (
             (held_value, value, "key"),
-            (held_path, base_path, "base path"),
+            (held_path, base_path or moved, "base path"),
         ) if held and not brought
     ]
     if missing:
@@ -304,21 +305,19 @@ def _secret_update_sets(row: dict, body: UpdateSecretRequest) -> dict:
     """The validated column updates of one PATCH.
 
     # INVARIANT(security): a PATCH that brings a value, a base path or other
-    # hosts carries EVERY secret part the row holds — otherwise 422, nothing changes.
+    # hosts carries EVERY secret part the row holds — otherwise 422, nothing changes; a move may blank the path, dropping it.
     # Why: a stolen session must not be able to rebind a stored key to its own
     server and spend it through the agent without ever knowing the value, nor
     dial a part it does not know at a host of its choosing; and a forgotten
     field would save a key without its other part — the key would go to the
-    host's root. Description, header fields and `enabled` need no secret.
+    host's root. Description, header fields, `enabled` and `skip_approval`
+    need no secret.
     """
     sets: dict = {}
     hosts = user_secrets.validate_hosts(body.hosts) if body.hosts is not None else None
-    if (
-        body.value is not None
-        or body.base_path is not None
-        or (hosts is not None and user_secrets.hosts_changed(row, hosts))
-    ):
-        sets["ciphertext"] = user_secrets.encrypt_value(_resealed_plaintext(row, body))
+    moved = hosts is not None and user_secrets.hosts_changed(row, hosts)
+    if body.value is not None or body.base_path is not None or moved:
+        sets["ciphertext"] = user_secrets.encrypt_value(_resealed_plaintext(row, body, moved))
     if hosts is not None:
         sets["hosts"] = hosts
     if body.description is not None:
@@ -331,6 +330,8 @@ def _secret_update_sets(row: dict, body: UpdateSecretRequest) -> dict:
         sets["query_param"] = user_secrets.normalize_query_param(body.query_param)
     if body.enabled is not None:
         sets["enabled"] = body.enabled
+    if body.skip_approval is not None:
+        sets["skip_approval"] = body.skip_approval
     return sets
 
 
@@ -389,6 +390,7 @@ async def create_secret(
         )
         row = await user_secrets.create_row(
             db, user["user_id"], *fields, base_path=base_path,
+            skip_approval=body.skip_approval,
         )
     except user_secrets.SecretValidationError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e

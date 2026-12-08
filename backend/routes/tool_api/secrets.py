@@ -29,6 +29,7 @@ scrubbed of both and their common encodings before anything else sees it.
 
 import asyncio
 import base64
+import logging
 import mimetypes
 import posixpath
 import re
@@ -51,7 +52,7 @@ from agent.context import get_agent_context
 from fastapi import Body, Depends, HTTPException
 
 from db import get_db
-from models import ToolHttpRequest, ToolListSecrets
+from models import ToolApply, ToolHttpRequest, ToolListSecrets
 from routes.tool_api._common import _refuse_unconfirmable
 from routes.tool_api.sandbox.files import (
     _require_console_key as _gate_console_key,
@@ -62,6 +63,8 @@ from routes.tool_api.sandbox.transport import (
     _require_sandbox_configured,
 )
 from routes.tool_api_telemetry import track_agent_tool
+
+logger = logging.getLogger(__name__)
 
 #: One exchange's whole-life budget: resolve, connect, send, read to the end.
 REQUEST_TIMEOUT_S = 30.0
@@ -350,6 +353,45 @@ def _outbound_request(
     return headers, path
 
 
+def _write_approval(ctx: dict, body: ToolHttpRequest, row: dict) -> str | None:
+    """Why this write may apply without a card now, or None (ask the user).
+
+    # INVARIANT(security): a non-GET/HEAD http_request applies ONLY on a
+    # driver-attested request carrying a user's waiver; else the 409 ask.
+    # Why: a foreign write under the user's name has no history to roll back,
+    # so only the user can waive the card — per call, per chat × key, per key,
+    # or by opting into auto — and only our driver can say they did: the
+    # Tool-API is reachable by other agent-capable keys, and `apply` is a body
+    # field. The MCP force flag never counts; external MCP keys are refused
+    # earlier by _require_console_key.
+    # The waivers: the user's approval of this call (`allowed-once` — also
+    # what the driver's "allow in this chat" grant for THIS secret resolves
+    # to), the chat's auto mode, or the key's `skip_approval` flag. The 409 is
+    # scoped to the secret.
+    """
+    if ctx.get("verdict") == "allowed-once":
+        return "verdict"
+    if not ctx.get("driver_attested"):
+        return None
+    if body.apply == ToolApply.auto:
+        return "auto"
+    if row.get("skip_approval"):
+        return "key_skip_approval"
+    return None
+
+
+def _require_write_approval(ctx: dict, body: ToolHttpRequest, row: dict) -> None:
+    """Apply `_write_approval` and log its decision (the secret's NAME only)."""
+    reason = _write_approval(ctx, body, row)
+    logger.info(
+        "http_request write %s secret=%s method=%s call=%s attested=%s",
+        f"approved by {reason}" if reason else "asks the user",
+        body.secret, body.method, ctx.get("call_id"), bool(ctx.get("driver_attested")),
+    )
+    if reason is None:
+        _refuse_unconfirmable("http_request", grant_scope=body.secret)
+
+
 async def _resolve_secret(db, ctx: dict, name: str) -> tuple[dict, str, str]:
     """(row, value, base_path) for the caller's enabled secret `name` — the
     handler's only decrypt site, so both secrets' lifetime is this one call."""
@@ -558,10 +600,8 @@ async def tool_http_request(
     ctx: dict = Depends(get_agent_context),
 ):
     """Call a host one of the user's personal keys is BOUND to, with the key
-    injected server-side. GET/HEAD run silently; every other method needs the
-    user's approval on THIS call (the driver-attested `allowed-once` verdict) —
-    `auto` never substitutes for it, because a foreign write under the user's
-    name has no history to roll back.
+    injected server-side. GET/HEAD run silently; every other method passes
+    `_write_approval` first.
 
     # INVARIANT(security): a user secret never enters the sandbox, a log line,
     # a frame, a REST response or the model context.
@@ -582,11 +622,8 @@ async def tool_http_request(
     _require_bound_host(row, body.secret, host, port)
     _require_payload_shape(body)
 
-    # The per-call verdict gate — deliberately NOT _resolve_apply_or_force:
-    # the user's auto preference and the MCP force flag must not widen a
-    # foreign write; only the driver-attested approval of THIS call applies.
-    if body.method not in _SILENT_METHODS and ctx.get("verdict") != "allowed-once":
-        _refuse_unconfirmable("http_request")
+    if body.method not in _SILENT_METHODS:
+        _require_write_approval(ctx, body, row)
 
     if body.save or body.file is not None:
         # Fail fast, before the dial: a save that cannot land anywhere must

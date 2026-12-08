@@ -125,6 +125,30 @@ test('allow_session is refused on a per-call tool', async () => {
   assert.equal(hasLoreGrant('lore-1', 'http_request'), false)
 })
 
+// TEST-WHY: refused-principal — «allow in this chat» on an http_request card waives the card for ONE key in ONE chat: another key or another chat must still ask.
+test('a scoped per-call ask grants the chat for that scope only', async () => {
+  const ctx = tctx('lore-1')
+  fakeBridge((dshId) => (dshId === 'dsh-1' ? ctx : undefined))
+  const exec = (callId: string) => ({ callId, agent: { session: { id: 'dsh-1' } }, signal: undefined })
+  const first = askLoreApproval(exec('c-s1'), ctx, 'http_request', 'r', false, 'bookorbit')
+  // Not per-call: the card offers the chat grant.
+  assert.equal(isPerCallAsk('c-s1'), false)
+  assert.equal(resolveVerdict('c-s1', 'lore-1', 'allow_session', 'http_request', null), 200)
+  assert.deepEqual(await first, { outcome: 'allowed-once' })
+  assert.ok(hasLoreGrant('lore-1', 'http_request', 'bookorbit'))
+  assert.equal(hasLoreGrant('lore-1', 'http_request'), false)
+  // Same key, same chat: no ask.
+  assert.deepEqual(
+    await askLoreApproval(exec('c-s2'), ctx, 'http_request', 'r', false, 'bookorbit'),
+    { outcome: 'allowed-once' },
+  )
+  // Another key parks again; another chat holds no grant.
+  const other = askLoreApproval(exec('c-s3'), ctx, 'http_request', 'r', false, 'health')
+  assert.equal(resolveVerdict('c-s3', 'lore-1', 'reject', null, 'no'), 200)
+  assert.deepEqual(await other, { outcome: 'rejected', reason: 'no' })
+  assert.equal(hasLoreGrant('lore-2', 'http_request', 'bookorbit'), false)
+})
+
 // TEST-WHY: refused-principal — a chat grant on an ordinary page must not approve a write to the agent's own instructions: an ask_every_time call parks despite the grant and its allow_session is refused (403).
 test('an ask_every_time call bypasses the session grant and refuses a new one', async () => {
   const ctx = tctx('lore-1')

@@ -1010,6 +1010,11 @@
             "title": "Query Param",
             "type": "string"
           },
+          "skip_approval": {
+            "default": false,
+            "title": "Skip Approval",
+            "type": "boolean"
+          },
           "value": {
             "default": "",
             "maxLength": 8192,
@@ -3855,7 +3860,7 @@
         "type": "object"
       },
       "ToolHttpRequest": {
-        "description": "`http_request` body — one call to a secret's bound host.",
+        "description": "`http_request` body — one call to a secret's bound host.\n\n`apply` is the chat's auto mode, injected by the driver over the model's\narg; the handler honors `auto` only on a driver-attested request (see\nINVARIANT(security) in routes/tool_api/secrets._write_approval).",
         "properties": {
           "apply": {
             "$ref": "#/components/schemas/ToolApply",
@@ -5233,7 +5238,7 @@
         "type": "object"
       },
       "UpdateSecretRequest": {
-        "description": "PATCH /api/cabinet/secrets/{name} body — every field optional; `value`\nre-enters the key and `base_path` the hidden path (a PATCH without them\nkeeps the stored ciphertext; one that brings either must carry every\nsecret part the row holds — see INVARIANT(security) in\nroutes/cabinet._secret_update_sets).",
+        "description": "PATCH /api/cabinet/secrets/{name} body — every field optional; `value`\nre-enters the key and `base_path` the hidden path (a PATCH without them\nkeeps the stored ciphertext; one that brings either must carry every\nsecret part the row holds, though a host change may leave the path blank,\nwhich drops it — see INVARIANT(security) in\nroutes/cabinet._secret_update_sets).",
         "properties": {
           "base_path": {
             "anyOf": [
@@ -5321,6 +5326,17 @@
               }
             ],
             "title": "Query Param"
+          },
+          "skip_approval": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skip Approval"
           },
           "value": {
             "anyOf": [
@@ -19457,7 +19473,7 @@
     },
     "/api/tool/http_request": {
       "post": {
-        "description": "Call a host one of the user's personal keys is BOUND to, with the key\ninjected server-side. GET/HEAD run silently; every other method needs the\nuser's approval on THIS call (the driver-attested `allowed-once` verdict) —\n`auto` never substitutes for it, because a foreign write under the user's\nname has no history to roll back.",
+        "description": "Call a host one of the user's personal keys is BOUND to, with the key\ninjected server-side. GET/HEAD run silently; every other method passes\n`_write_approval` first.",
         "operationId": "tool_http_request_api_tool_http_request_post",
         "parameters": [
           {

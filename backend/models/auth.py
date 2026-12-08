@@ -206,13 +206,16 @@ class CreateSecretRequest(BaseModel):
     header_name: str = "Authorization"
     header_template: str = Field(default="Bearer {{value}}", max_length=1024)
     query_param: str = Field(default="", max_length=64)
+    # http_request writes with this key skip the approval card.
+    skip_approval: bool = False
 
 
 class UpdateSecretRequest(BaseModel):
     """PATCH /api/cabinet/secrets/{name} body — every field optional; `value`
     re-enters the key and `base_path` the hidden path (a PATCH without them
     keeps the stored ciphertext; one that brings either must carry every
-    secret part the row holds — see INVARIANT(security) in
+    secret part the row holds, though a host change may leave the path blank,
+    which drops it — see INVARIANT(security) in
     routes/cabinet._secret_update_sets)."""
     value: str | None = Field(default=None, min_length=1, max_length=8192)
     description: str | None = Field(default=None, max_length=2000)
@@ -221,9 +224,10 @@ class UpdateSecretRequest(BaseModel):
     header_template: str | None = Field(default=None, max_length=1024)
     # None = keep, '' = clear (back to header mode).
     query_param: str | None = Field(default=None, max_length=64)
-    # None = keep; a value re-enters the path. Removing a path is delete + create.
+    # None = keep (a host change drops it); a value re-enters the path.
     base_path: str | None = Field(default=None, min_length=1, max_length=1024)
     enabled: bool | None = None
+    skip_approval: bool | None = None
 
 
 class McpServerKeyValue(BaseModel):
