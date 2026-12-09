@@ -15,7 +15,12 @@ from __future__ import annotations
 
 import settings
 from agent_config_seed import _REQUIRED_ROLES, help_doc_id
-from persona_settings import AGENT_KEYS
+from persona_settings import (
+    AGENT_KEYS,
+    PersonaSettings,
+    parse_persona,
+    resolve_agent_settings,
+)
 
 from db import get_db, record_refs
 
@@ -330,3 +335,36 @@ async def load_agent_layers(user_id: str | None) -> tuple[dict, dict]:
     ) or []
     profile = (rows[0].get("agent_defaults") if rows else None) or {}
     return admin, {k: v for k, v in profile.items() if k in AGENT_KEYS}
+
+
+async def memory_personas(db, user_id: str, project_id: str) -> set[str]:
+    """Ids of the project's personas with chat memory ON for `user_id`, and ""
+    (Default) when the admin and profile layers alone turn it on.
+
+    WHY one owner: this is THE answer to "is memory on for (user, persona)" off
+    the turn path — the brain mark, the labeller, the sweep, the toc reason and
+    the picker all read it, through the same resolve_agent_settings the turn
+    uses; a second reader would leave a chat with memory but no topics, no mark,
+    and a toc saying memory is off.
+    """
+    admin, profile = await load_agent_layers(user_id)
+
+    def remembers(settings: PersonaSettings) -> bool:
+        # Unreadable frontmatter that mentions memory turns it off in the turn too.
+        resolved = resolve_agent_settings(admin, profile, settings)
+        return resolved.chat_memory_budget > 0 and resolved.memory_error is None
+
+    on = {""} if remembers(PersonaSettings(body="")) else set()
+    folders = await db.query(
+        "SELECT meta::id(id) AS id FROM documents WHERE project_id = $pid "
+        "AND is_system = true AND system_role = 'system_prompt' AND deleted_at IS NONE",
+        {"pid": project_id},
+    ) or []
+    if not folders:
+        return on
+    personas = await db.query(
+        "SELECT meta::id(id) AS id, content FROM documents WHERE project_id = $pid "
+        "AND parent_id IN $ids AND deleted_at IS NONE",
+        {"pid": project_id, "ids": [f["id"] for f in folders]},
+    ) or []
+    return on | {p["id"] for p in personas if remembers(parse_persona(p.get("content") or ""))}

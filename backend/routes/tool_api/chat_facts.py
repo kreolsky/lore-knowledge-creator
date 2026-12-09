@@ -1,5 +1,6 @@
 """Tool-API — saving facts from THIS chat to project memory, and their placements (save_chat_facts / set_fact_anchor)."""
 from agent.context import get_agent_context, owned_session_row
+from agent_tools.presentation import card, doc_refs, ref_block, text_block
 from doc_edit_lock import edit_lock
 from fastapi import Body, Depends, HTTPException
 from surrealdb import AsyncSurreal
@@ -51,8 +52,12 @@ async def tool_save_chat_facts(
     hijack a session's active consolidation run. The chat source is STAMPED
     from the session id server-side (memory.apply.apply_chat_verdicts); the
     model never supplies it.
+
+    The response carries a `presentation` card — each written fact's title as
+    a link, its full text as the body — when at least one fact was written
+    (see SYSTEM: tool-presentation).
     """
-    await _admit_pack_write(ctx)
+    db = await _admit_pack_write(ctx)
     user = ctx["user"]
     await _admit_save_caller(ctx)
     if (await _resolve_apply_or_force(
@@ -71,7 +76,26 @@ async def tool_save_chat_facts(
         verdicts=[v.model_dump() for v in body.verdicts],
         session_id=ctx["session_id"], user=user,
     )
-    return {"status": "applied", **result}
+    response = {"status": "applied", **result}
+    presentation = await _saved_facts_card(db, ctx["project_id"], result)
+    if presentation:
+        response["presentation"] = presentation
+    return response
+
+
+async def _saved_facts_card(db, project_id: str, result: dict) -> dict | None:
+    """The save chip's card: one paragraph per written fact — its title as the
+    link, its full text as the body. None when nothing was written (every
+    verdict skipped): the generic chip then shows the raw result."""
+    ids = [f["id"] for f in result["facts"]]
+    refs = await doc_refs(db, project_id, ids, with_content=True)
+    blocks = [
+        text_block(refs[doc_id]["content"], refs[doc_id])
+        for doc_id in ids if doc_id in refs
+    ]
+    if not blocks:
+        return None
+    return card("; ".join(b["ref"]["title"] for b in blocks), blocks)
 
 
 async def _admit_save_caller(ctx: dict) -> None:
@@ -108,6 +132,9 @@ async def tool_set_fact_anchor(
     placement that could never apply) and the write runs under the project's
     memory lock — the same lock an apply holds, so an anchor write and a merge
     on the same fact cannot interleave.
+
+    The response's `presentation` card holds the fact and one row per anchor
+    document (see SYSTEM: tool-presentation).
     """
     db = await _admit_pack_write(ctx)
     user = ctx["user"]
@@ -122,7 +149,26 @@ async def tool_set_fact_anchor(
     )).mode != "auto":
         _refuse_unconfirmable("set_fact_anchor")
     await _write_fact_anchors(db, project_id, body.fact_id, anchors)
-    return {"status": "applied", "fact_id": body.fact_id, "anchors": anchors}
+    response = {"status": "applied", "fact_id": body.fact_id, "anchors": anchors}
+    presentation = await _anchors_card(db, project_id, body.fact_id, anchors)
+    if presentation:
+        response["presentation"] = presentation
+    return response
+
+
+async def _anchors_card(
+    db, project_id: str, fact_id: str, anchors: list[str],
+) -> dict | None:
+    """The anchor chip's card: the fact, then one row per anchor document. A
+    cleared placement is one anchor row with no ref (it renders as a dash).
+    None when the fact no longer resolves — `_require_anchorable_fact` already
+    refused that, so this is only a race with a concurrent retirement."""
+    refs = await doc_refs(db, project_id, [fact_id, *anchors])
+    fact = refs.get(fact_id)
+    if fact is None:
+        return None
+    rows = [ref_block("anchor", refs.get(a)) for a in anchors]
+    return card(fact["title"], [ref_block("fact", fact), *(rows or [ref_block("anchor", None)])])
 
 
 async def _write_fact_anchors(

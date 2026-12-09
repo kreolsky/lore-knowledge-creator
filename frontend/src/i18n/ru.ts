@@ -462,7 +462,6 @@ export const ru: Record<TranslationKey, string> = {
   continueInNewChat: 'Продолжить в новом чате',
   continueChatPrompt: 'Продолжаем чат «{title}» (chat_id: {id}). Прочитай его и в двух-трёх строках скажи, на чём мы остановились.',
   continueChatHiddenHint: 'Чат вне поиска — сначала выключите скрытие, чтобы ассистент мог его прочитать',
-  thinking: 'Думаю...',
   reasoningLabel: 'размышления',
   // dsh process-group titles (ProcessActivity); lowercase like every chip label.
   processGroupRunning_read: 'читаю файлы',
@@ -633,6 +632,11 @@ export const ru: Record<TranslationKey, string> = {
   // failed/noop chip outcome labels.
   agentStepFailed: 'Не применено',
   agentStepNoop: 'Без изменений',
+  toolViewFact: 'Факт',
+  toolViewAnchor: 'Якорь',
+  toolViewNoAnchor: 'без якоря',
+  toolViewRawResult: 'Исходный ответ',
+  toolViewDocDeleted: 'Документ удалён',
   // Live "preparing <tool>" chip verb shown
   // while the model builds the tool-call args (before the real tool card).
   agentConfigSaveFailed: 'Не удалось сохранить пайплайн',
@@ -697,6 +701,12 @@ export const ru: Record<TranslationKey, string> = {
   chatUnindexedMark: 'Вне поиска — не находится из других чатов',
   chatPersonaMemoryMark: 'Персона с памятью разговоров',
   chatRunningMark: 'Агент работает',
+  turnPhaseThinking: 'Думает…',
+  turnPhaseWriting: 'Пишет ответ…',
+  turnPhaseTool: 'Выполняет {name}…',
+  turnPhaseSubagents: 'Ждёт субагента:',
+  turnPhaseApproval: 'Ждёт вашего решения',
+  turnPhaseWaiting: 'Ждёт агента…',
   chatUnindexedFailed: 'Не удалось изменить видимость чата для поиска',
   // The persona whose conversation memory holds this chat (whole conversation).
   chatMemoryRow_one: 'Память персоны: {count} прошлый разговор',

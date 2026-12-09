@@ -17,13 +17,13 @@ import type { Set, Get } from './types';
  * (SYSTEM: dsh-conversation), then the ADOPTION — an open_turn row re-seats
  * the streaming slot at the boundary the window just published and registers
  * the sink, so a reload mid-turn CONTINUES streaming — then the queue
- * snapshot the same response carried. */
+ * snapshot and busy state the same response carried. */
 export function seatSessionRows(
   get: Get, set: Set, sessionId: string, rows: ChatMessage[], inbox: InboxSnapshotWire,
 ): void {
   replaceWindowFromRows(rows, sessionId, set);
   adoptOpenTurn(get, set, sessionId, rows);
-  seedInbox(set, inbox.queue, inbox.queue_seq);
+  seedInbox(set, inbox.queue, inbox.queue_seq, inbox.running);
 }
 
 /** After the rows are the active session's messages: the history-size

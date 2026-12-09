@@ -15,6 +15,7 @@
 import { Fragment, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, Brain, FileText, ShieldAlert } from 'lucide-react';
 import { ToolPlate } from '../../ToolPlate';
+import { ToolPresentation, asLorePresentation } from '../../ToolPresentation';
 import { MarkdownContent } from '../../MarkdownContent';
 import { VerdictCard } from '../../VerdictCard';
 import { HaltCard } from './halt-card';
@@ -123,6 +124,11 @@ function ToolCallNode({ data, isStreaming, selfOpening, onOpenRun }: {
   // The ONE tool whose text block is a JSON contract, not prose: the meta the
   // plugin's render published — it draws its own image plate.
   if (settled && name === 'view_chat_image') return <ViewChatImagePlate text={body} isError={isError} defaultExpanded={selfOpening} />;
+  // WHY: the chip reads the tool's OWN presentation (its handler's card in
+  // tool/result.meta), branching on the meta's shape, never on the tool name;
+  // the raw result stays reachable inside it.
+  const presentation = settled && !isError ? asLorePresentation(block.meta) : null;
+  if (presentation) gist = presentation.summary;
   return (
     <ToolPlate
       icon={<AgentStepIcon outcome={isError ? 'failed' : undefined} />}
@@ -148,7 +154,9 @@ function ToolCallNode({ data, isStreaming, selfOpening, onOpenRun }: {
         </IconButton>
       ) : undefined}
     >
-      {body
+      {presentation
+        ? <ToolPresentation presentation={presentation} raw={body} />
+        : body
         ? <pre className="text-xs font-mono whitespace-pre-wrap break-words m-0">{body}</pre>
         // "No change" claims a RESULT that is empty — true only for a settled
         // call. An unsettled call has no result yet (e.g. parked on a verdict),
@@ -530,7 +538,7 @@ function chipOpensItself(node: TurnNodeLike): boolean {
   return opensItself(node) && !GROUP_ONLY_TOOLS.has(toolCallName(node));
 }
 
-function toolCallName(node: TurnNodeLike): string {
+export function toolCallName(node: TurnNodeLike): string {
   const d = (typeof node.data === 'object' && node.data !== null ? node.data : {}) as Record<string, unknown>;
   // A settled call carries its name on `call`, a pending one on the block.
   const block = d.root as Record<string, unknown> | undefined;

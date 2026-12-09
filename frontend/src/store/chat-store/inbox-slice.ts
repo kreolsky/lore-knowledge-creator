@@ -32,10 +32,15 @@ import type { ChatSession } from '../../types';
 let fold: InboxFold = EMPTY_FOLD;
 registerChatResetHandler(() => { fold = EMPTY_FOLD; });
 
-/** Seat the messages GET's snapshot (both load paths, session-rows.ts). */
-export function seedInbox(set: Set, queue: unknown, seq: unknown): void {
+/** Seat the messages GET's snapshot (both load paths, session-rows.ts).
+ * `running` seeds `dshRunning`: status frames report transitions only, so
+ * after a reload mid-turn nothing else says the agent is working.
+ * WHY no ordering guard: status frames carry no seq, so an `idle` landing
+ * between the backend's status read and this seed is overwritten — the same
+ * accepted window as seedRunningSessions; the next transition corrects it. */
+export function seedInbox(set: Set, queue: unknown, seq: unknown, running: unknown = false): void {
   fold = withSnapshot(fold, snapshotFrom(queue, seq));
-  set({ inboxQueue: foldQueue(fold) });
+  set({ inboxQueue: foldQueue(fold), dshRunning: running === true });
 }
 
 /** Fold one relayed frame of the ACTIVE chat: a next-turn splice moves the

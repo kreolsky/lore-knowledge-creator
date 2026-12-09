@@ -32,8 +32,7 @@ from pathlib import Path
 from string import Template
 
 import settings
-from agent_config import parse_persona
-from agent_config_load import instance_skill_disabled, load_agent_layers
+from agent_config_load import instance_skill_disabled, memory_personas
 from chat_sessions.conversation import (
     last_activity_at,
     last_message_at,
@@ -51,7 +50,6 @@ from chat_sessions.recall import (
 from content_hash import hash_content
 from fastapi import HTTPException
 from model_access import require_model_access
-from persona_settings import PersonaSettings, resolve_agent_settings
 from pipeline.extractor.utils import LLMHTTPError, call_llm_text
 from token_usage import UsageActor, usage_actor
 
@@ -150,39 +148,6 @@ def clip_ends(text: str, head: int, tail: int) -> str:
 
 
 # ─── who and what is labelled ────────────────────────────────────────────────
-
-
-async def memory_personas(db, user_id: str, project_id: str) -> set[str]:
-    """Ids of the project's personas with chat memory ON for `user_id`, and ""
-    (Default) when the admin and profile layers alone turn it on.
-
-    WHY one owner: this is THE answer to "is memory on for (user, persona)" off
-    the turn path — the brain mark, the labeller, the sweep, the toc reason and
-    the picker all read it, through the same resolve_agent_settings the turn
-    uses; a second reader would leave a chat with memory but no topics, no mark,
-    and a toc saying memory is off.
-    """
-    admin, profile = await load_agent_layers(user_id)
-
-    def remembers(settings: PersonaSettings) -> bool:
-        # Unreadable frontmatter that mentions memory turns it off in the turn too.
-        resolved = resolve_agent_settings(admin, profile, settings)
-        return resolved.chat_memory_budget > 0 and resolved.memory_error is None
-
-    on = {""} if remembers(PersonaSettings(body="")) else set()
-    folders = await db.query(
-        "SELECT meta::id(id) AS id FROM documents WHERE project_id = $pid "
-        "AND is_system = true AND system_role = 'system_prompt' AND deleted_at IS NONE",
-        {"pid": project_id},
-    ) or []
-    if not folders:
-        return on
-    personas = await db.query(
-        "SELECT meta::id(id) AS id, content FROM documents WHERE project_id = $pid "
-        "AND parent_id IN $ids AND deleted_at IS NONE",
-        {"pid": project_id, "ids": [f["id"] for f in folders]},
-    ) or []
-    return on | {p["id"] for p in personas if remembers(parse_persona(p.get("content") or ""))}
 
 
 # WHY `verified` is wider than `labelled`: every filter of `labelled` is a READ-time

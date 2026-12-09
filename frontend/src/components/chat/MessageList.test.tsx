@@ -28,6 +28,8 @@ const chatState: Record<string, unknown> = {
   conversation: [],
   turnRanges: {},
   turnStartSeq: null,
+  dshRunning: false,
+  subagentCatalog: [],
   messagesLoading: false,
   messagesError: null,
   chatScopeLoading: false,

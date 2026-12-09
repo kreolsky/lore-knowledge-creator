@@ -5,7 +5,7 @@ text this reader already receives from list_messages under the same guard, and
 the memory titles come from `visible_sessions` as seen from this chat — the
 same wall the agent's block was built behind (see ARCH in chat_memory.py).
 """
-from agent_config_load import instance_skill_disabled
+from agent_config_load import instance_skill_disabled, memory_personas
 from chat_memory import visible_for_chat
 from chat_sessions.recall import CHAT_RECALL_SKILL
 from fastapi import Depends
@@ -14,7 +14,6 @@ from surrealdb import AsyncSurreal
 from access import require_project_read
 from auth import get_current_user
 from db import get_db
-from jobs.tasks.chat_topics import memory_personas
 from routes.chat._router import router
 from routes.chat.sessions import _require_session_access
 

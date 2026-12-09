@@ -41,11 +41,9 @@ export function appendDraft(get: Get, text: string): void {
   get().setDraft(draft ? `${draft}\n\n${text}` : text);
 }
 
-// The `projectId|key` of the latest memory-personas read; `memoryPersonasInFlight`
-// while it runs. WHY in-flight only: readers mounted together share one request,
-// a later mount re-reads (a profile memory setting can change in the Cabinet).
-let memoryPersonasLoadKey: string | null = null;
-let memoryPersonasInFlight = false;
+// Token of the latest memory-personas read: only its response is applied, so an
+// older response landing late (or after reset) never overwrites a newer set.
+let memoryPersonasToken = 0;
 
 type MiscSlice = Pick<
   ChatState,
@@ -116,15 +114,13 @@ export function createMiscSlice(set: Set, get: Get): MiscSlice {
     /**
      * Ids of the project's personas for which conversation memory is ON for the
      * current user (GET /chat/memory-personas) — `''` for Default.
-     * WHY `key` (each persona's updated_at): a persona's frontmatter can override
-     * the cascade, so an edit of a persona must re-read it.
+     * WHY re-read on every call: the answer depends on the admin and profile layers
+     * and on persona bodies edited elsewhere, none of which this client hears about —
+     * callers read when the person is about to look (mount, picker open).
      * A failed read toasts and leaves the set empty — the marks are absent, not stale.
      */
-    async loadMemoryPersonas(projectId: string, key: string) {
-      const loadKey = `${projectId}|${key}`;
-      if (memoryPersonasInFlight && memoryPersonasLoadKey === loadKey) return;
-      memoryPersonasLoadKey = loadKey;
-      memoryPersonasInFlight = true;
+    async loadMemoryPersonas(projectId: string) {
+      const token = ++memoryPersonasToken;
       // WHY clear on a project switch: no Brain mark is carried across projects.
       if (get().memoryPersonasProject !== projectId) {
         set({ memoryPersonaIds: new Set(), memoryPersonasProject: projectId });
@@ -133,19 +129,16 @@ export function createMiscSlice(set: Set, get: Get): MiscSlice {
         const res: { persona_ids: string[] } = await apiClient.get(
           `/chat/memory-personas?project_id=${encodeURIComponent(projectId)}`,
         );
-        if (memoryPersonasLoadKey === loadKey) set({ memoryPersonaIds: new Set(res.persona_ids) });
+        if (token === memoryPersonasToken) set({ memoryPersonaIds: new Set(res.persona_ids) });
       } catch {
-        if (memoryPersonasLoadKey !== loadKey) return;
+        if (token !== memoryPersonasToken) return;
         set({ memoryPersonaIds: new Set() });
         useAppStore.getState().showToast(t('chatMemoryPersonasFailed'), 'error');
-      } finally {
-        if (memoryPersonasLoadKey === loadKey) memoryPersonasInFlight = false;
       }
     },
 
     reset() {
-      memoryPersonasLoadKey = null;
-      memoryPersonasInFlight = false;
+      memoryPersonasToken++;
       const controller = get().streaming?.controller ?? null;
       if (controller) controller.abort();
       // Clear every self-registered module-level cache (children-map + active-

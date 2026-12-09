@@ -35,7 +35,7 @@ const variants: Record<string, string> = {
   // stand out (the public guest's "Add note" bar under the pointer).
   'yellow-strong': 'bg-[var(--warm-strong)] text-[var(--warm-ink)] hover:brightness-95',
   danger:
-    'bg-red text-white hover:brightness-108',
+    'bg-[var(--red-fill)] text-white hover:brightness-108',
   subtle: 'bg-surface2 text-text-muted hover:bg-[var(--subtle-hover-bg)] hover:text-text',
   // SYSTEM: ui-primitives — composer selectors (model / mode / system-prompt).
   // ARCH: darker-than-field in BOTH themes via --composer-control-bg (index.css):

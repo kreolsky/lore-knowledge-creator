@@ -121,6 +121,9 @@
   --green: #1aab4f;
   --amber: #d97706;
   --red: #ef4444;
+  /* WHY: solid fills under white text (Stop, rec, mic) — separate from the text tints. */
+  --red-fill: var(--red);
+  --green-fill: #22c55e;
   /* Info/widget accent. Also the .toast--info border (its var(--blue, #3b82f6)
      fallback was silently active before this was defined). */
   --blue: #3b82f6;
@@ -243,6 +246,9 @@ html.dark {
   --green: #4ade80;
   --amber: #f59e0b;
   --red: #f87171;
+  /* WHY: the light tints above are text colours; under white text they wash out. */
+  --red-fill: #b91c1c;
+  --green-fill: #15803d;
   /* Info/widget accent (see the light-theme note). */
   --blue: #60a5fa;
   /* Public-share accent (orange doc-tree icon, plan "orange-tree-icon"). */
@@ -423,7 +429,7 @@ html.dark body {
   gap: 6px;
   height: 48px;
   padding: 0 10px;
-  background: var(--red);
+  background: var(--red-fill);
   color: white;
   border: none;
   cursor: pointer;
@@ -435,7 +441,7 @@ html.dark body {
   outline: none;
 }
 .header-recording-btn:hover {
-  background: var(--red);
+  background: var(--red-fill);
   color: white;
 }
 .header-recording-btn--idle {
@@ -444,7 +450,7 @@ html.dark body {
   border: none;
 }
 .header-recording-btn--idle:hover {
-  background: var(--accent-green, #22c55e);
+  background: var(--green-fill);
   color: white;
 }
 .recording-icon-slot { position: relative; display: inline-flex; }
@@ -1188,11 +1194,11 @@ html.dark .right-tab.refs-tab-unread.inactive:hover {
  * collapsed tab. red = agent read-write, yellow = active share / public,
  * blue = widget-only. Human members do NOT tint (decided). Tint is cosmetic. */
 .right-tab.access-tab--red.inactive {
-  background: var(--red);
+  background: var(--red-fill);
   color: #fff;
 }
 .right-tab.access-tab--red.active {
-  background: var(--red);
+  background: var(--red-fill);
   color: #fff;
 }
 .right-tab.access-tab--yellow.inactive {
@@ -2184,12 +2190,12 @@ body.ref-drag-none, body.ref-drag-none * { cursor: no-drop !important; }
 /* Dark: match the composer selectors' hover fill (Button variant 'composer'). */
 html.dark .mic-btn-wrap > button.mic-filled { background: var(--surface3); }
 .mic-btn-wrap > button:hover:not(:disabled):not(.mic-recording):not(.mic-transcribing) {
-  background: var(--accent-green, #22c55e);
+  background: var(--green-fill);
   color: white;
 }
 .mic-btn-wrap > button.mic-recording,
 .mic-btn-wrap > button.mic-recording:hover {
-  background: var(--red) !important;
+  background: var(--red-fill) !important;
   color: white !important;
 }
 .mic-btn-wrap > button.mic-transcribing,
@@ -2238,6 +2244,26 @@ html.dark .mic-btn-wrap > button.mic-transcribing:hover {
 
 @media (prefers-reduced-motion: reduce) {
   .chat-running-mark rect { animation: none; }
+}
+
+/* The open turn's status label (TurnStatusLine): a soft light band sweeps
+ * across the text so a long wait reads as alive. An animation, hence a CSS
+ * class (allowed use of index.css). */
+.turn-status-shimmer {
+  background: linear-gradient(90deg, var(--text-dim) 40%, var(--text) 50%, var(--text-dim) 60%) 0 0 / 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: turn-status-shimmer 2s linear infinite;
+}
+
+@keyframes turn-status-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-status-shimmer { animation: none; background: none; color: inherit; }
 }
 
 /* Chat mode: the side columns (chat list, document) share --surface and the center column

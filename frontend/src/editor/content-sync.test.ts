@@ -49,6 +49,7 @@ function mockEditorViewRef(text: string | null) {
         doc: {
           toString: () => text,
         },
+        facet: () => undefined, // never-bound view: no ySyncFacet
       },
     },
   };

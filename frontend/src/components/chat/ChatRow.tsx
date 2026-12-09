@@ -14,6 +14,7 @@ import { InlineRenameInput, IconButton, ListPill, RowActions, type ListPillActiv
 import { useArmedAction } from '../../hooks/useArmedAction';
 import { ListRow } from './ListRow';
 import { personaTitle } from './chat-input-hooks';
+import { RunningMark } from './shared/RunningMark';
 
 interface ChatRowProps {
   session: ChatSession;
@@ -185,19 +186,7 @@ export const ChatRow = memo(function ChatRow({ session, isActive, activeColor = 
         onBodyDoubleClick={onRename ? startRename : undefined}
         metaIcon={(running || session.unindexed) ? (
           <>
-            {running && (
-              <svg
-                className="chat-running-mark"
-                width="11"
-                height="11"
-                viewBox="0 0 11 11"
-                role="img"
-                aria-label={t('chatRunningMark')}
-              >
-                <title>{t('chatRunningMark')}</title>
-                <rect x="1.5" y="1.5" width="8" height="8" />
-              </svg>
-            )}
+            {running && <RunningMark />}
             {session.unindexed && (
               <span className="shrink-0 text-text-dim" title={t('chatUnindexedMark')}><EyeOff size={14} aria-label={t('chatUnindexedMark')} /></span>
             )}

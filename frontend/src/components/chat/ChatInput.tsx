@@ -159,7 +159,7 @@ export function ChatInput() {
   // see ARCH in chat-input-hooks.ts useSystemPrompts
   const { systemPrompts } = useSystemPrompts(documents);
   const activeSystemPromptTitle = personaTitle(documents, effectiveSystemPromptId);
-  const memoryPersonas = useMemoryPersonas(projectId, systemPrompts);
+  const { ids: memoryPersonas, refresh: refreshMemoryPersonas } = useMemoryPersonas(projectId);
   // The trigger shows Brain for a memory-ON persona, ScrollText otherwise — only the icon differs.
   // Default (no persona) is the id '' — memory can be on for it through the admin/profile layers.
   const memoryOn = memoryPersonas.has(effectiveSystemPromptId ?? '');
@@ -426,6 +426,8 @@ export function ChatInput() {
               })),
             ]}
             onSelect={handlePromptSelect}
+            // WHY re-read on open: a persona edited on another client sends no event here.
+            onOpenChange={v => { if (v) refreshMemoryPersonas(); }}
             icon={<PersonaIcon size={14} className={memoryError ? 'text-red' : undefined} />}
             triggerLabel={activeSystemPromptTitle ?? t('chatSystemPromptNone')}
             title={memoryError ? t('chatMemoryOffNotice', { error: memoryError }) : undefined}

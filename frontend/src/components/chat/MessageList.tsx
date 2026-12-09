@@ -15,6 +15,7 @@ import { PanelLoading, Button } from '../ui';
 import { emit, on, off } from '../../events';
 import { copyReply, createDocumentFromReply } from './shared/reply-actions';
 import { locateSnippet } from './locate-snippet';
+import { TurnStatusLine } from './TurnStatusLine';
 import { PromptRail, type PromptRailItem } from './PromptRail';
 import { anchorContentTop, userLanding, userRows } from './scroll-geometry';
 
@@ -567,6 +568,7 @@ export function MessageList() {
           />
           </Fragment>
         ))}
+        <TurnStatusLine onOpenRun={openChildView} />
         </div>
       </div>
       <PromptRail items={railItems} containerRef={containerRef} sessionId={activeSessionId} onJump={jumpToUser} />

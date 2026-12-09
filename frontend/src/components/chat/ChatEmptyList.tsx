@@ -16,7 +16,6 @@ import { useHoverPreview } from '../../hooks/useHoverPreview';
 import { getLeftPanelPopupLeft, getRightPanelPopupLeft, RIGHT_PANEL_PREVIEW_SHIFT } from '../../utils/popup-position';
 import { useUIStore, selectChatMode } from '../../store/ui-store';
 import { useChatUnavailable } from './ChatUnavailableNotice';
-import { useSystemPrompts } from './chat-input-hooks';
 import { useMemoryPersonas } from './useMemoryPersonas';
 
 interface ChatEmptyListProps {
@@ -39,10 +38,8 @@ export function ChatEmptyList({ activeColor, titleQuery = '', footer }: ChatEmpt
   const updateSession = useChatStore(s => s.updateSession);
   const documentId = useAppStore(s => s.currentDocument?.document_id);
   const chatUnavailable = useChatUnavailable();
-  const documents = useAppStore(s => s.documents);
   const projectId = useAppStore(s => s.currentProject?.project_id);
-  const { systemPrompts } = useSystemPrompts(documents);
-  const memoryPersonas = useMemoryPersonas(projectId, systemPrompts);
+  const { ids: memoryPersonas } = useMemoryPersonas(projectId);
 
   const containerRef = useRef<HTMLDivElement>(null);
 

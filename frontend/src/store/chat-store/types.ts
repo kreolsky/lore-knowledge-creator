@@ -434,7 +434,7 @@ export interface ChatState {
   // Actions — models
   loadModels: () => Promise<void>;
   setModelPickerOpen: (v: boolean) => void;
-  loadMemoryPersonas: (projectId: string, key: string) => Promise<void>;
+  loadMemoryPersonas: (projectId: string) => Promise<void>;
 
   // Actions — agent mode
   // (proposal apply actions were deleted with the proposal cluster —

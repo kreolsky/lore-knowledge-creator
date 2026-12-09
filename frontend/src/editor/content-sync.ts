@@ -7,6 +7,7 @@
 
 import type React from 'react';
 import type { EditorView } from '@codemirror/view';
+import { ySyncFacet } from 'y-codemirror.next';
 import type { WsStatus } from '../collab/ws-status';
 import type { YjsProjectProvider } from '../collab/yjs-provider';
 import type { Document, Reference } from '../types';
@@ -115,6 +116,14 @@ export function checkpointContent(
   // empty-wipe guard (backend/documents/update.py::_reject_empty_wipe, 409)
   // applies.
   if (!content.trim()) {
+    // INVARIANT(no-silent-degradation): a BOUND view's empty read is the synced truth and
+    // still reaches the store; only the persist is skipped (the ydoc already streamed it).
+    // Why: skipping the store write too left the pre-clear body in the store, and the next
+    // open of the entity seeded the editor with it — the old text flashed until sync.
+    if (editorViewRef.current?.state.facet(ySyncFacet)) {
+      syncToStore(item, content);
+      return Promise.resolve();
+    }
     console.warn(
       '[content-sync] checkpoint skipped: empty editor read (never-bound view?)',
       'reference_id' in item ? item.reference_id : item.document_id,

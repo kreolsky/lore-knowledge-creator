@@ -460,7 +460,6 @@ export const en = {
   continueInNewChat: 'Continue in a new chat',
   continueChatPrompt: 'Let\'s continue the chat "{title}" (chat_id: {id}). Read it and sum up in two or three lines where we left off.',
   continueChatHiddenHint: 'Unindexed chat — turn off hiding first so the assistant can read it',
-  thinking: 'Thinking...',
   reasoningLabel: 'reasoning',
   // dsh process-group titles (ProcessActivity); lowercase like every chip label.
   processGroupRunning_read: 'reading files',
@@ -634,6 +633,11 @@ export const en = {
   // failed/noop chip outcome labels.
   agentStepFailed: 'Not applied',
   agentStepNoop: 'No change',
+  toolViewFact: 'Fact',
+  toolViewAnchor: 'Anchor',
+  toolViewNoAnchor: 'no anchor',
+  toolViewRawResult: 'Raw result',
+  toolViewDocDeleted: 'Document deleted',
   // Live "preparing <tool>" chip verb shown
   // while the model builds the tool-call args (before the real tool card).
   agentConfigSaveFailed: 'Failed to save the pipeline',
@@ -698,6 +702,12 @@ export const en = {
   chatUnindexedMark: 'Unindexed — not found from your other chats',
   chatPersonaMemoryMark: 'Persona with conversation memory',
   chatRunningMark: 'Agent is working',
+  turnPhaseThinking: 'Thinking…',
+  turnPhaseWriting: 'Writing the answer…',
+  turnPhaseTool: 'Running {name}…',
+  turnPhaseSubagents: 'Waiting for subagent:',
+  turnPhaseApproval: 'Waiting for your decision',
+  turnPhaseWaiting: 'Waiting for the agent…',
   chatUnindexedFailed: 'Failed to change the chat\'s search visibility',
   // The persona whose conversation memory holds this chat (whole conversation).
   chatMemoryRow_one: 'Persona memory: {count} past conversation',

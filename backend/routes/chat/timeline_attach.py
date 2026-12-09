@@ -274,13 +274,20 @@ def _cut_at_seed(replay: dict, seed_seq: int) -> dict:
     return {**replay, "turns": turns, "tail_seq": tail}
 
 
+def _inbox_snapshot(status: dict) -> dict:
+    """The status read as the client's inbox snapshot. WHY `running`: status
+    frames report transitions only, so a reload mid-turn would read idle."""
+    return {"queue": status["queue"], "queue_seq": status["seq"],
+            "running": status["status"] == "running"}
+
+
 async def _attach_timeline(
     session: dict, session_id: str, out: list[dict], *, offset: int,
 ) -> dict:
     """Stamp each assistant row with the driver's frames for its turn, then
     mint the reload-side lore events onto the rows. Returns the chat's queue
-    — `{queue, queue_seq}` from the live dsh agent, read also for a chat with
-    no rows yet (a first message may be queued).
+    — `{queue, queue_seq, running}` from the live dsh agent (`_inbox_snapshot`),
+    read also for a chat with no rows yet (a first message may be queued).
 
     A note thread never runs a turn — no driver read. A thread with no
     assistant row reads only the status (its first message may be queued).
@@ -292,7 +299,7 @@ async def _attach_timeline(
     to the assembler, so the mints ride the same input as the replay.
     """
     if session.get("is_note") is True:
-        return {"queue": [], "queue_seq": None}
+        return {"queue": [], "queue_seq": None, "running": False}
     assistants = [m for m in out if m.get("role") == "assistant"]
     if assistants and offset:
         # The page starts mid-thread, so the page's rows alone cannot anchor
@@ -305,7 +312,7 @@ async def _attach_timeline(
         )
     if not assistants:
         status = await _read_session_status(session, session_id)
-        return {"queue": status["queue"], "queue_seq": status["seq"]}
+        return _inbox_snapshot(status)
     replay = await _fetch_session_turns(session, session_id)
     turns = replay.get("turns") or []
     tail_seq = replay.get("tail_seq")
@@ -322,4 +329,4 @@ async def _attach_timeline(
             assistants, tail_seq=tail_seq,
             session_id=replay.get("lineage") or session_id,
         )
-    return {"queue": status["queue"], "queue_seq": status["seq"]}
+    return _inbox_snapshot(status)

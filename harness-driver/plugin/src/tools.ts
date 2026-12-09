@@ -40,6 +40,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
 import { askLoreApproval } from './approvals.ts'
 import { childSessions, rootOf } from './ws-events.ts'
@@ -211,6 +212,44 @@ async function materializeImageResult(
   }
 }
 
+/**
+ * The result-time presentation split — ONE generic path for every string
+ * proxy, no tool name read. A Lore tool's response MAY carry a top-level
+ * `presentation` object: the tool's own card for the chat chip, built by the
+ * tool's handler in the backend. `render` publishes the response WITHOUT the
+ * key (the model never reads a display artifact), `presentationMeta` publishes
+ * the key itself, and dsh persists it as the tool result's `meta` while the
+ * browser keeps the rendered text as the chip's raw-result disclosure. Any
+ * other string — no key, a non-object key, not JSON at all — renders
+ * byte-identical to the raw response and has no presentation.
+ */
+function splitPresentation(value: unknown): { text: string; presentation: JsonValue } {
+  if (typeof value !== 'string') return { text: JSON.stringify(value), presentation: null }
+  try {
+    const parsed: unknown = JSON.parse(value)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { text: value, presentation: null }
+    }
+    const { presentation, ...rest } = parsed as { presentation?: JsonValue }
+    if (presentation === undefined || presentation === null
+        || typeof presentation !== 'object' || Array.isArray(presentation)) {
+      return { text: value, presentation: null }
+    }
+    return { text: JSON.stringify(rest), presentation }
+  } catch {
+    // Not JSON — the raw string IS the result (an error text, a prose answer).
+    return { text: value, presentation: null }
+  }
+}
+
+function renderStringResult(_args: unknown, value: unknown): ContentBlock[] {
+  return [{ type: 'text', text: splitPresentation(value).text }]
+}
+
+function stringPresentationMeta(_args: unknown, value: unknown): JsonValue {
+  return splitPresentation(value).presentation
+}
+
 /** The registry, split: the
  * standing half per dsh session id, the per-request half per TURN. The
  * merged lookup answers only when BOTH halves exist — a tool call with no
@@ -293,22 +332,23 @@ export function registerLoreTools(
     if (!name || registered.has(name)) continue
     if (!includeMutating && mutating.has(name)) continue
     // Image-result proxies are chosen by the payload set (see the module
-    // block above); every other tool's result stays a string, byte-identical.
+    // block above); every other tool's result stays a string, byte-identical
+    // apart from the presentation split (splitPresentation).
     const isImageResult = imageResult.has(name)
     const dispose = ctx.tools.register({
       name,
       description: String(fn?.description ?? ''),
       parameters: (fn?.parameters ?? { type: 'object', properties: {} }) as Record<string, unknown>,
-      output: {
-        schema: isImageResult
-          ? IMAGE_RESULT_OUTPUT_SCHEMA
-          : { type: 'string' },
-        render: isImageResult
-          ? (_args: unknown, value: unknown) => renderImageResult(value)
-          : (_args: unknown, value: unknown) => [
-              { type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) },
-            ],
-      },
+      output: isImageResult
+        ? {
+            schema: IMAGE_RESULT_OUTPUT_SCHEMA,
+            render: (_args: unknown, value: unknown) => renderImageResult(value),
+          }
+        : {
+            schema: { type: 'string' },
+            render: renderStringResult,
+            presentationMeta: stringPresentationMeta,
+          },
       // No timeoutMs on MUTATING proxies — see the module INVARIANT (an
       // approval ask must outlive 600 s). Read-only proxies declare the hang
       // bound timeout-policy arms.

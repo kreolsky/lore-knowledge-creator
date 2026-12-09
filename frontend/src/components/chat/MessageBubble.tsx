@@ -102,21 +102,6 @@ interface Props {
 }
 
 // WHY memo: message list re-renders on every streaming delta; bubble props are stable unless message is edited
-/**
- * Whether the streaming turn is waiting on the model with nothing to show:
- * before the first output, or after a tool settled and the next step has not
- * produced anything yet.
- *
- * INVARIANT: while a turn streams, SOMETHING on the bubble says the model is
- * working — the thinking line when no chip or text is arriving.
- * Why: the relay hides dsh's lifecycle and bookkeeping kinds, so the gap
- * between a settled tool and the next output carries no frame at all, and
- * without this the bubble reads as a finished answer mid-turn.
- */
-function isAwaitingModel(message: ChatMessage): boolean {
-  // Streaming text speaks for itself.
-  return !message.content;
-}
 
 export const MessageBubble = memo(function MessageBubble({
   message,
@@ -384,9 +369,6 @@ export const MessageBubble = memo(function MessageBubble({
                   />
                 )}
               </>
-            )}
-            {isStreaming && isAwaitingModel(message) && (
-              <div className="text-text-dim text-xs animate-pulse">{t('thinking')}</div>
             )}
             {message.unsaved && !isStreaming && (
               <div className="flex items-center gap-1 text-yellow-500 text-xs mt-1" title={t('chatSaveError')}>

@@ -181,8 +181,22 @@ export function useReferenceEvents() {
     // ref whose content is already set, so a re-open painted the pre-edit body until collab sync
     // replaced it. Dropping it makes the next open re-fetch. Only the list entry: the open editor
     // reads currentReference, a separate object.
-    const ref = useAppStore.getState().references.find(r => r.reference_id === entityId);
+    const { references, documents, currentDocument, setDocuments } = useAppStore.getState();
+    const ref = references.find(r => r.reference_id === entityId);
     if (ref?.content !== undefined) updateReference(entityId, { content: undefined });
+    // WHY: same for a document's list entry — DocumentPage prefers a cached body over the
+    // server's, so a doc edited by someone else while this tab was elsewhere re-opened with
+    // its old text until collab sync. Dropping it makes the open take the server body. Never
+    // the current document: its live editor (or the split's left pane) is authoritative.
+    if (entityId === currentDocument?.document_id) return;
+    if (documents.some(d => d.document_id === entityId && d.content !== undefined)) {
+      // The list already carries body-less rows (Sidebar's optimistic create), hence the cast.
+      setDocuments(documents.map((d) => {
+        if (d.document_id !== entityId) return d;
+        const { content: _stale, ...bodyless } = d;
+        return bodyless as typeof d;
+      }));
+    }
   }, [updateReference]));
 
   useEvent('ws:reference_status_changed',useCallback(async ({ reference_id: referenceId, status }) => {

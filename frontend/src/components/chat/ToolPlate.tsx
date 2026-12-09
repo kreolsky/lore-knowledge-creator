@@ -131,11 +131,11 @@ export function ToolPlate({
   // Click anywhere in the EXPANDED body collapses it. Only the collapse
   // direction lives here — expanding stays on the title button so a collapsed
   // chip does not open from stray clicks. Guards: interactive descendants
-  // (links, code-copy buttons, proposal Apply buttons, inputs) keep their own
-  // action; an active text selection (drag-select fires click on mouseup) must
+  // (links, code-copy buttons, proposal Apply buttons, role="button" spans,
+  // inputs) keep their own action; an active text selection (drag-select fires click on mouseup) must
   // not collapse. Footer is OUTSIDE the body, so its buttons are never targets.
   const handleBodyClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('a, button, input, textarea, select, [contenteditable="true"]')) return;
+    if ((e.target as HTMLElement).closest('a, button, [role="button"], input, textarea, select, [contenteditable="true"]')) return;
     if (window.getSelection()?.toString()) return;
     manualRef.current = true;
     setExpanded(false);

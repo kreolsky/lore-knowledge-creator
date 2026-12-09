@@ -29,11 +29,13 @@ import { useAppStore } from './app-store';
 import { t } from '../i18n';
 import type { ChatMessage } from '../types';
 
-/** The messages GET's queue snapshot (the live dsh agent's next-turn inbox
- * and the log seq it includes) — also carried by the sessions piggyback. */
+/** The messages GET's queue snapshot (the live dsh agent's next-turn inbox,
+ * the log seq it includes, and whether the agent is running) — also carried
+ * by the sessions piggyback. */
 export interface InboxSnapshotWire {
   queue?: unknown;
   queue_seq?: unknown;
+  running?: unknown;
 }
 
 /**
@@ -76,7 +78,7 @@ export async function loadMessagesFor(
   if (query.offset != null) params.set('offset', String(query.offset));
   const suffix = params.toString() ? `?${params.toString()}` : '';
   try {
-    const { messages: raw, queue, queue_seq }: { messages: ChatMessage[] } & InboxSnapshotWire =
+    const { messages: raw, queue, queue_seq, running }: { messages: ChatMessage[] } & InboxSnapshotWire =
       await apiClient.get(`/chat/sessions/${sessionId}/messages${suffix}`);
     // The reload half of the ONE timeline: the raw rows go to the assembler
     // (replaceWindow over the frames the backend replayed + minted), and the
@@ -86,7 +88,7 @@ export async function loadMessagesFor(
     // It covers the raw rows too — onRows seats the assembler window and the
     // streaming slot, which belong to the shown session only.
     if (scope.activeSessionId() !== sessionId) return;
-    scope.onRows?.(raw, { queue, queue_seq });
+    scope.onRows?.(raw, { queue, queue_seq, running });
     const messages = raw.map(stripFrames);
     scope.onLoaded(messages);
   } catch {
