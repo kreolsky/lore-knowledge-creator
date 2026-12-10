@@ -558,6 +558,12 @@ async def save_upload(
     file already streamed to a temp file (audio) — the latter is moved into place
     without re-buffering. Exactly one of the two must be provided.
     """
+    # "project level" upload (no host selected) → host on the project index doc, so
+    # the reference is visible from every panel and survives the reference-host invariant
+    # event. INVARIANT: paired with the documents_reference_parent_check schema event.
+    # Why: resolved before the file is written, so a refused host leaves nothing on disk.
+    host_id = await resolve_reference_host(document_id, project_id)
+
     ref_id = str(uuid4())
     safe_name = re.sub(r'[^\w.\-]', '_', original_name)
 
@@ -608,15 +614,10 @@ async def save_upload(
         if dur is not None:
             file_meta["duration_sec"] = dur
 
-    # "project level" upload (no host selected) → host on the project index doc, so
-    # the reference is visible from every panel and survives the reference-host invariant
-    # event. INVARIANT: paired with the documents_reference_parent_check schema event.
     # WHY: ref_id is generated up top (BEFORE the service call) and passed in.
     # Why: the storage dir + relative_path are already derived from it, so the service
     # must accept a caller-owned id and never re-derive one (a fresh id would orphan the
     # file just written under ref_id on disk).
-    host_id = await resolve_reference_host(document_id, project_id)
-
     record = await create_reference_row(
         ref_id=ref_id, project_id=project_id, host_id=host_id,
         title=title, media_type=media_type,

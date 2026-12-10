@@ -110,7 +110,9 @@ def _artifact_response_headers() -> dict[str, str]:
 
     Why `sandbox` in the header (not only the iframe attribute): the
     attribute does not apply when /a/<id> is opened top-level from a copied
-    URL — the header sandboxes the page everywhere. `connect-src 'none'`
+    URL — the header sandboxes the page everywhere. Both sandboxes apply to a
+    framed page, so a flag works only when it is in both: `allow-downloads`
+    lets the page's own export buttons save a file. `connect-src 'none'`
     shuts the v1 page off the network entirely; libraries load from this
     same origin's /lib/ only. frame-ancestors comes from the ONE list
     main.py resolved at boot (artifacts.configure_artifact_host).
@@ -118,7 +120,7 @@ def _artifact_response_headers() -> dict[str, str]:
     origins = frame_ancestors()
     lib = f"{artifacts.artifact_origin()}/lib/"
     csp = (
-        "sandbox allow-scripts; "
+        "sandbox allow-scripts allow-downloads; "
         "default-src 'none'; "
         f"script-src 'unsafe-inline' {lib}; "
         f"style-src 'unsafe-inline' {lib}; "

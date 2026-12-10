@@ -6,7 +6,7 @@
 // ARCH: Thin shell — SectionShell owns the chrome with NO top tabs: the gear
 // button in UserControls is the section's tab, the aside lists the sections
 // (Users / Projects / Embeddings + the admin-only settings tabs, Skills,
-// Model access, Groups and Token usage — plus MCP servers, which moderators get too)
+// Model access and Groups — plus Token usage and MCP servers, which moderators get too)
 // as rows, the center carries the active section's FULL list. All domain
 // handlers live here; the list renderers (ProjectsTab, UsersTab) render only.
 // The settings/skills sections fetch from inside their own components (an
@@ -70,7 +70,7 @@ const ADMIN_ONLY_SECTIONS: readonly {
   scope?: 'admin' | 'manager';
 }[] = [
   { tab: 'info', icon: <Gauge size={14} />, labelKey: 'adminInfo', slot: 'top' },
-  { tab: 'token-usage', icon: <Coins size={14} />, labelKey: 'adminTokenUsage', slot: 'top' },
+  { tab: 'token-usage', icon: <Coins size={14} />, labelKey: 'adminTokenUsage', slot: 'top', scope: 'manager' },
   { tab: 'settings:models', icon: <Cpu size={14} />, labelKey: 'settingsModels', settingsTab: 'models', slot: 'top' },
   { tab: 'model-access', icon: <KeyRound size={14} />, labelKey: 'adminModelAccess', slot: 'top' },
   { tab: 'groups', icon: <UsersRound size={14} />, labelKey: 'adminGroups', slot: 'users' },
@@ -197,8 +197,8 @@ export function AdminPage() {
 
   // Initial section: the user's last one, validated against the sections THIS
   // user is offered (a moderator has no Embeddings/settings/skills rows — a
-  // stale saved admin-only tab must not open an admin-only surface; the MCP
-  // servers row is scope 'manager', so a moderator keeps it). Derived, not
+  // stale saved admin-only tab must not open an admin-only surface; the Token
+  // usage and MCP servers rows are scope 'manager', so a moderator keeps them). Derived, not
   // mutated: the store keeps the raw value, the page falls back to Users.
   // Mount-time snapshot by design — later store changes don't yank the open
   // section.
@@ -456,7 +456,7 @@ export function AdminPage() {
   // admin-only (capability flag, not a role comparison). Flat rows beside the
   // others — a section is a heading in the center, never a second navigation
   // level. Each admin row's `slot` picks its place around Users / Projects;
-  // scope 'manager' rows (MCP servers) show for moderators too — the page's
+  // scope 'manager' rows (Token usage, MCP servers) show for moderators too — the page's
   // mount guard is can_manage_users, so every non-admin here is a moderator.
   const adminRows = (slot: 'top' | 'users' | undefined) => ADMIN_ONLY_SECTIONS
     .filter(s => s.slot === slot && (isAdmin || s.scope === 'manager'))

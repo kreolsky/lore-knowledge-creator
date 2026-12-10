@@ -71,7 +71,7 @@ async def test_upload_docx_creates_queued_markdown_ref_and_enqueues(client, admi
 
 # ---- arq task ----
 
-async def _create_docx_ref(ref_id: str, pid: str, doc_id: str = "owner-doc") -> None:
+async def _create_docx_ref(ref_id: str, pid: str) -> None:
     from config import STORAGE_PATH
     from db import create_record
 
@@ -80,9 +80,13 @@ async def _create_docx_ref(ref_id: str, pid: str, doc_id: str = "owner-doc") -> 
     abs_path.parent.mkdir(parents=True, exist_ok=True)
     abs_path.write_bytes(DOCX_MAGIC)
 
+    host_id = f"{ref_id}-host"
+    await create_record("documents", host_id, {
+        "project_id": pid, "title": "Host", "content": "", "path": f"{host_id}.md",
+    })
     await create_record("documents", ref_id, {
         "project_id": pid,
-        "parent_id": doc_id,
+        "parent_id": host_id,
         "title": "report.docx",
         "media_type": "markdown",
         "content": "",

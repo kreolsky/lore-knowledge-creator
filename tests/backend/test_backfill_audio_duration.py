@@ -64,6 +64,13 @@ async def test_backfill_restores_duration_sec_for_ref_missing_it(tmp_path):
     # A real audio ref with a seekable WebM on disk (save_upload writes duration_sec).
     db = await get_db()
     await _clear_audio_refs(db)
+    await db.query(
+        "UPSERT type::record('documents', $id) CONTENT $data",
+        {"id": "ptest_backfill-host", "data": {
+            "project_id": "ptest_backfill", "title": "Host", "content": "",
+            "path": "ptest_backfill-host.md",
+        }},
+    )
     src = tmp_path / "in.webm"
     src.write_bytes(WEBM_WITH_DUR)
     ref_id, _ = await files_util.save_upload(

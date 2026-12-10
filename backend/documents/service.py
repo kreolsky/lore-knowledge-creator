@@ -747,13 +747,34 @@ async def effective_parent_id(parent_id: str | None, project_id: str) -> str | N
     return parent_id
 
 
+async def assert_host_in_project(host_id: str, project_id: str) -> None:
+    """404 when a reference's host is missing or belongs to another project.
+
+    A trashed host passes: an upload or a conversion that outlives its document
+    lands with it in the trash and comes back on restore.
+    """
+    db = await get_db()
+    rows = await db.query(
+        "SELECT project_id FROM type::record('documents', $id)", {"id": host_id},
+    )
+    # INVARIANT(security): a reference is never hosted on another project's document.
+    # Why: callers are gated on project_id alone, and a document's panel lists every
+    # reference under it — a foreign host id would plant a file in front of people
+    # whose project the writer has no access to. One wording for missing and foreign
+    # (see ARCH in assert_parent_valid).
+    if not rows or rows[0].get("project_id") != project_id:
+        logger.warning("Request refused: reference host %s is not in project %s",
+                       host_id, project_id)
+        raise HTTPException(status_code=404, detail="Parent document not found")
+
+
 async def resolve_reference_host(document_id: str | None, project_id: str) -> str:
     """Resolve a reference's host (parent_id) for the project-level intent.
 
     "Project level" has ONE representation: parent_id = the project's index_doc_id. An
     empty/None document_id (the picker's '' sentinel, or create-without-host) means
     project level and is normalized to index_doc_id. A non-empty document_id is a real
-    host and is returned unchanged.
+    host: returned unchanged, 404 when it is not a document of this project.
 
     # INVARIANT (reference-host): paired with the documents_reference_parent_check schema
     # event, this guarantees every reference written via the public API has a real host —
@@ -764,6 +785,7 @@ async def resolve_reference_host(document_id: str | None, project_id: str) -> st
     # 400 beats an opaque event THROW at the SDK boundary).
     """
     if document_id:
+        await assert_host_in_project(document_id, project_id)
         return document_id
     project = await fetch_one("projects", project_id)
     index_doc_id = (project or {}).get("index_doc_id")

@@ -7583,7 +7583,7 @@
     },
     "/api/admin/token-usage": {
       "get": {
-        "description": "`{rows:[{day, user_id, model, source, input, output, cache_read, cache_write}],\nusers:{id:label}, groups:{id:{name, members}}, oldest_day}`; days are UTC.",
+        "description": "`{rows:[{day, user_id, model, source, input, output, cache_read, cache_write}],\nusers:{id:label}, groups:{id:{name, members}}, oldest_day}`; days are UTC.\n\nAdmin: everyone. Moderator: only themselves and the users assigned to them,\nwith `groups` empty.",
         "operationId": "get_token_usage_api_admin_token_usage_get",
         "parameters": [
           {

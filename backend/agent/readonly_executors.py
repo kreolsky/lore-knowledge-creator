@@ -18,6 +18,7 @@ import logging
 from dataclasses import dataclass
 
 import settings
+from artifacts import is_artifact_row
 from edges import collect_edges
 from fastapi import HTTPException
 
@@ -120,9 +121,10 @@ async def _read_gate_error(
 
 def _slice_read_window(
     full_content: str, offset: int, limit: int | None,
-    *, slice_chars: int, max_chars: int,
-) -> tuple[int, str]:
-    """The read-path spill bound: a normalized code-point window `(start, content)`.
+    *, slice_chars: int, max_chars: int, collapse: bool,
+) -> tuple[int, str, int]:
+    """The read-path spill bound: a normalized code-point window
+    `(start, content, end)`, `end` being the buffer position to read on from.
 
     # WHY: `content` is a code-point SLICE of the raw buffer — offset/limit
     # window, default AGENT_READ_SLICE_CHARS, hard-capped at
@@ -133,12 +135,52 @@ def _slice_read_window(
     The bounds are REQUIRED arguments, resolved by the async caller through
     settings.get_all — the window never reads config itself, so no sync
     default leg can drift from the override-aware values.
+
+    `collapse` (html pages) shortens long lines, see `_collapse_long_lines`.
     """
     total_chars = len(full_content)
     start = min(max(offset, 0), total_chars)
     window_limit = slice_chars if not limit or limit <= 0 else limit
     window_limit = min(window_limit, max_chars)
-    return start, full_content[start:start + window_limit]
+    if collapse:
+        return start, *_collapse_long_lines(full_content, start, window_limit)
+    content = full_content[start:start + window_limit]
+    return start, content, start + len(content)
+
+
+_LONG_LINE_CHARS = 2000
+_LONG_LINE_HEAD_CHARS = 500
+_LONG_LINE_TAIL_CHARS = 200
+
+
+def _collapse_long_lines(text: str, start: int, window: int) -> tuple[str, int]:
+    """`(content, end)`: `window` characters from `start`, the middle of each
+    long line replaced by a marker that costs nothing from the window.
+
+    A `start` inside a hidden middle reads the rest of that line verbatim.
+    """
+    parts: list[str] = []
+    pos = start
+    while window > 0 and pos < len(text):
+        line_start = text.rfind("\n", 0, pos) + 1
+        newline = text.find("\n", pos)
+        line_end = len(text) if newline < 0 else newline
+        head_end = line_start + _LONG_LINE_HEAD_CHARS
+        in_long_head = line_end - line_start > _LONG_LINE_CHARS and pos < head_end
+        piece = text[pos:min(head_end if in_long_head else line_end + 1, pos + window)]
+        parts.append(piece)
+        pos += len(piece)
+        window -= len(piece)
+        if in_long_head and pos == head_end:
+            # WHY: the marker follows its head even when the window ends right
+            # there — a read ending AT the hidden part would hand out its position
+            # as the next offset, and following it pages through all the data.
+            pos = line_end - _LONG_LINE_TAIL_CHARS
+            parts.append(
+                f"\n[… {pos - head_end} characters hidden; "
+                f"read_document with offset={head_end} shows them …]\n"
+            )
+    return "".join(parts), pos
 
 
 # INVARIANT (parity-by-read): `read_document.content` MUST be a byte-verbatim
@@ -152,6 +194,9 @@ def _slice_read_window(
 # branch. A plain substring preserves byte-verity; any normalization destroys
 # it. This governs reads WITHOUT `version`; a versioned read is a GFM projection
 # of a checkpoint (agent.history_executors) and is never a source for `old_string`.
+# The one exception is an html page's long lines (_collapse_long_lines): what is
+# shown stays verbatim, and a marker copied into `old_string` matches nothing in
+# the raw buffer, so the edit is refused.
 # NOTE: read_document is the ONLY body path into the model, which makes this
 # parity guarantee the single source of text truth.
 def _build_read_result(
@@ -173,8 +218,9 @@ def _build_read_result(
     from the stored `file_path` — never surface the path itself (the download
     URL is get_file's job).
     """
-    start, content = _slice_read_window(
+    start, content, end = _slice_read_window(
         full_content, offset, limit, slice_chars=slice_chars, max_chars=max_chars,
+        collapse=is_artifact_row(doc),
     )
     result = {
         "document_id": resolved,
@@ -192,9 +238,9 @@ def _build_read_result(
         "is_index": bool(doc.get("is_index")),
         "is_system": bool(doc.get("is_system")),
     }
-    if start + len(content) < len(full_content):
+    if end < len(full_content):
         # The ONLY "there is more" signal: absent ⇒ complete document in hand.
-        result["next_offset"] = start + len(content)
+        result["next_offset"] = end
     # WHY: an empty buffer reads as `content: ""` exactly like a grid-only table
     # read, and a model took it for "not loaded yet" and re-read in a loop; `empty`
     # says the read is final. A file still being extracted is not empty — its

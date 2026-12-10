@@ -1,4 +1,4 @@
-/** Admin token-usage dashboard — where the period's LLM tokens went: KPIs, daily chart, user↔model drill-down, sources.
+/** Token-usage dashboard — where the period's LLM tokens went: KPIs, daily chart, user↔model drill-down, sources.
  *
  * State and fetch only; the cube is pivoted in token-usage/pivot.ts and rendered
  * by token-usage/*. One GET /api/admin/token-usage (see SYSTEM: token-usage) per
@@ -88,6 +88,7 @@ interface Loaded { cube: TokenUsageCube; prev: TokenUsageCube; prevFrom: string 
 export function TokenUsageTab() {
   const { t } = useTranslation();
   const showToast = useAppStore(s => s.showToast);
+  const isAdmin = useAppStore(s => s.currentUser?.is_admin ?? false);
   const [preset, setPreset] = useState<Preset>('30');
   const [custom, setCustom] = useState(() => presetRange('30'));
   const [subject, setSubject] = useState<Subject>('user');
@@ -213,8 +214,10 @@ export function TokenUsageTab() {
               onChange={v => setCustom(c => ({ ...c, to: v }))} />
           </div>
         )}
-        <SegmentedControl ariaLabel={t('tokenUsageSubject')} value={subject} onChange={v => onSubject(v as Subject)}
-          options={[{ value: 'user', label: t('tokenUsageUsers') }, { value: 'group', label: t('tokenUsageGroups') }]} />
+        {isAdmin && (
+          <SegmentedControl ariaLabel={t('tokenUsageSubject')} value={subject} onChange={v => onSubject(v as Subject)}
+            options={[{ value: 'user', label: t('tokenUsageUsers') }, { value: 'group', label: t('tokenUsageGroups') }]} />
+        )}
         <Button onClick={exportCsv} disabled={!data || empty}>{t('tokenUsageExportCsv')}</Button>
         <span className="text-xs text-text-dim">{t('tokenUsageUtcNote')}</span>
       </div>

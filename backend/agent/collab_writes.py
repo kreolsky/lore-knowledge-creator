@@ -342,7 +342,7 @@ async def create_reference_via_collab(
     on validation failure. The caller owns the access check and proposal
     bookkeeping.
     """
-    from documents.service import create_reference_row
+    from documents.service import assert_host_in_project, create_reference_row
 
     from scope import require_doc_in_scope
 
@@ -362,6 +362,7 @@ async def create_reference_via_collab(
     # proposal silently re-host on the index doc, a behavior change.
     if not document_id:
         raise HTTPException(status_code=400, detail="A reference requires a host document")
+    await assert_host_in_project(document_id, project_id)
     await require_doc_in_scope(scope_root, document_id)
     # GFM tables → objects, BEFORE the row birth (a cap refusal writes nothing).
     # `content` stays PRE-conversion — the row is born with it.

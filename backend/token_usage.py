@@ -1,4 +1,4 @@
-"""SYSTEM: token-usage — per-call LLM token ledger and the admin usage cube.
+"""SYSTEM: token-usage — per-call LLM token ledger and the admin and moderator usage cube.
 
 # ARCH: one writer for every LLM call Lore makes. Chat turns: the provider usage
 #       dsh puts on each settled `assistant/message` event (read the way dsh's own
@@ -135,14 +135,14 @@ async def record_openai_usage(resp_json: dict, model: str) -> None:
         logger.warning("token_usage: write failed (model=%s)", model, exc_info=True)
 
 
-# ─── admin report ─────────────────────────────────────────────────────────────
+# ─── usage report ─────────────────────────────────────────────────────────────
 
-_CUBE = """
+_CUBE_SELECT = """
 SELECT day, user_id, model, source,
     math::sum(input_tokens) AS input, math::sum(output_tokens) AS output,
     math::sum(cache_read_tokens) AS cache_read, math::sum(cache_write_tokens) AS cache_write
-FROM token_usage WHERE day >= $from AND day <= $to GROUP BY day, user_id, model, source;
-"""
+FROM token_usage WHERE day >= $from AND day <= $to"""
+_CUBE_GROUP = " GROUP BY day, user_id, model, source;"
 _TOKEN_KEYS = ("input", "output", "cache_read", "cache_write")
 
 
@@ -166,18 +166,34 @@ async def _group_map(db) -> dict[str, dict]:
     return out
 
 
-async def usage_cube(day_from: str, day_to: str) -> dict:
+async def _moderated_ids(db, moderator_uid: str) -> list[str]:
+    """The moderator plus everyone assigned to them."""
+    # WHY no deleted_at condition: deleted members count too, so past totals do not shrink.
+    ids = await db.query("SELECT VALUE meta::id(id) FROM users WHERE moderator_id = $mid",
+                         {"mid": moderator_uid}, site="token_usage_report") or []
+    return [*ids, moderator_uid]
+
+
+async def usage_cube(day_from: str, day_to: str, *, moderator_uid: str | None) -> dict:
     """Sparse fact cube day × user × model × source of the four token sums, plus
-    the label and membership maps the browser pivots it with. user_id None = system."""
+    the label and membership maps the browser pivots it with. user_id None = system.
+    `moderator_uid` narrows it to that moderator's own group; None = everyone (admin)."""
     db = await get_db()
-    raw = await db.query(_CUBE, {"from": day_from, "to": day_to}, site="token_usage_report") or []
+    scope, params = "", {"from": day_from, "to": day_to}
+    if moderator_uid is not None:
+        # INVARIANT(security): a moderator's cube holds only their own group's rows and no admin groups.
+        # Why: other users' spend and group membership are not theirs to see.
+        scope = " AND user_id IN $ids"
+        params["ids"] = await _moderated_ids(db, moderator_uid)
+    raw = await db.query(_CUBE_SELECT + scope + _CUBE_GROUP, params, site="token_usage_report") or []
     rows = [{"day": r["day"], "user_id": r.get("user_id"), "model": r["model"], "source": r["source"],
              **{k: int(r.get(k) or 0) for k in _TOKEN_KEYS}} for r in raw]
-    logger.info("token_usage: report %s..%s → %d cube rows", day_from, day_to, len(rows))
+    logger.info("token_usage: report %s..%s (scope=%s) → %d cube rows", day_from, day_to,
+                f"moderator:{moderator_uid}" if moderator_uid is not None else "all", len(rows))
     oldest = await db.query("SELECT day FROM token_usage ORDER BY day LIMIT 1", site="token_usage_report") or []
     return {
         "rows": rows,
         "users": await _user_labels(db, sorted({r["user_id"] for r in rows if r["user_id"]})),
-        "groups": await _group_map(db),
+        "groups": await _group_map(db) if moderator_uid is None else {},
         "oldest_day": oldest[0]["day"] if oldest else None,
     }

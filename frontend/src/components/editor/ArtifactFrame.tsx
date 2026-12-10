@@ -130,7 +130,7 @@ export function ArtifactFrame({ fetchUrl, changeSeq }: ArtifactFrameProps) {
               key={state.url}
               src={state.url}
               title={t('artifactUserPage')}
-              sandbox="allow-scripts"
+              sandbox="allow-scripts allow-downloads"
               referrerPolicy="no-referrer"
               className="absolute inset-0 w-full h-full border-0"
               onLoad={() => handleLoad(state.url)}
