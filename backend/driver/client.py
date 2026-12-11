@@ -281,7 +281,7 @@ async def _driver_capability(line: DriverLine, model: str) -> dict:
 # The lore mints whose facts are backend products — `lore/image-gen` (the
 # detached generation: live as the run's frames ride the owner's chat
 # channel, and on reload from the row's gen_steps), `lore/compaction-mint`
-# (the continuation-chat outcome), and the
+# (the "context summarized" card), and the
 # turn-less `lore/halt` — are ALSO minted on the RELOAD side from the rows
 # (frames.attach_reload_lore_mints).
 

@@ -289,8 +289,7 @@ def _memory_off(plan, sid: str, stored: dict | None, off: dict, persona_id: str,
 
 async def _attach_chat_memory(turn: "_AgentTurn", plan) -> None:
     """Memory ON (the persona's budget) and chat-recall served (enabled by the
-    admin, not hidden by the persona) ⇒ preload chat-recall every turn and, until
-    the chat has memory, build the block and a pending record (run_harness_turn
+    admin, not hidden by the persona) ⇒ until the chat has memory, build the block and a pending record (run_harness_turn
     writes it once the send is accepted). A broken budget or a hidden chat-recall
     records why memory is off; auto-recall gets its own attempt.
 
@@ -327,8 +326,6 @@ async def _attach_chat_memory(turn: "_AgentTurn", plan) -> None:
         if _persona_switched(stored, persona_id):
             plan.memory_record = off
         return
-    if CHAT_RECALL_SKILL not in plan.preload_skills:
-        plan.preload_skills.append(CHAT_RECALL_SKILL)
     _relay_complaint(turn, plan, "chat_memory_order")
     if _memory_needs_build(stored) or _persona_switched(stored, persona_id):
         await _build_chat_memory(turn, plan, db, persona_id, off)

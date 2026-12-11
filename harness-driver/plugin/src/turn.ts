@@ -25,7 +25,7 @@ import { parseBlock, parseMemoryPersona, parsePreloadNames, resolvePreloads } fr
 import { parseMcpServers, visibleMcpServers, withMcpSkills } from './mcp-servers.ts'
 import type { EventsChannel, SessionEventTap } from './ws-events.ts'
 import {
-  assembleTurnPrompt, catalogServedNames, computeActiveTools, computeCoreTools,
+  assembleTurnPrompt, catalogServedNames, computeActiveTools, shortToolSkills, computeCoreTools,
   disabledPackTools, parseSkillEntries, resolveSkillCatalog, skillsDelta,
   splitVisibleSkills, withheldPackTools, type SkillCatalogWire,
 } from './skills.ts'
@@ -443,14 +443,14 @@ async function buildTurnPrep(ctx: Context, map: SessionMap, body: Record<string,
   const activated = await restoreActivation(ctx, dshId, skills)
   // The persona's preloaded skills (see ARCH in preload.ts): each name or mask
   // that resolves in THIS catalog is activated before the active set is
-  // computed, so its pack tools are callable from the first step; its body
+  // computed, so its pack tools are shown in full from the first step; its body
   // enters as the setup's `lore-preload` context message. An entry that
   // resolves to nothing is logged (unknown, or hidden by the persona) and skipped.
   const preloads = resolvePreloads(parsePreloadNames(body.preload_skills), skills, hidden)
   for (const skill of preloads) activated.add(skill.name)
   const coreNames = computeCoreTools(servedNames, skills)
-  // ONE active formula, shared with restrictDenyNames (the INVARIANT there):
-  // the log and the enforcement must partition `registered` identically.
+  // The active set is this log line and what a delegated child may inherit
+  // (restrictDenyNames) — the session's own enforcement is unservedNames.
   const activeNames = computeActiveTools(servedNames, skills, activated)
   console.error(
     `[lore-skills] active tools resolved ${JSON.stringify(
@@ -487,7 +487,8 @@ async function buildTurnPrep(ctx: Context, map: SessionMap, body: Record<string,
     loreId, model, cap, selection,
     systemPrompt: assembleTurnPrompt(body.system_prompt),
     timeStamps, servedNames, skills, activated, standingCtx, requestCtx,
-    preloads, memoryBlock: parseBlock(body.memory_block),
+    preloads, shortTools: shortToolSkills(servedNames, skills, preloads),
+    memoryBlock: parseBlock(body.memory_block),
     recallBlock: parseBlock(body.recall_block),
     memoryPersona: parseMemoryPersona(body.memory_persona),
     keepToolTrace: body.keep_tool_trace !== false,

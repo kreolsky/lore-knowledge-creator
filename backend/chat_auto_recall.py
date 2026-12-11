@@ -58,8 +58,8 @@ HEADER = (
     "Excerpts of the user's earlier chats with you on a close subject: the user's own "
     "words and your answer as said then, quoted and clipped. A decision or a preference "
     "here may have changed since. Use what fits naturally and say when "
-    "(\"in «<chat title>» on <date> …\"); open the rest of a chat with `read_my_chat` "
-    "(chat_id) or `search_my_chats` (message_id=…). What does not fit what the user "
+    "(\"in «<chat title>» on <date> …\"); to open the rest of a chat, load the `chat-recall` "
+    "skill, then call `read_my_chat` (chat_id) or `search_my_chats` (message_id=…). What does not fit what the user "
     "means now, ignore."
 )
 

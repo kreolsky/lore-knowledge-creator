@@ -8,7 +8,7 @@
  * edit. The backend sends `preload_skills` (names or masks — the persona's
  * frontmatter `skills`, then the default-skills mask) every turn; buildTurnPrep
  * (turn.ts) adds every skill a mask resolves in the turn's VISIBLE catalog to
- * `activated` (its pack tools callable from the first step) and keeps the
+ * `activated` (its pack tools shown in full from the first step) and keeps the
  * resolved skills here. A hidden skill never preloads (the entry is logged as
  * skipped with its reason — resolvePreloads). The bodies enter rendered exactly as dsh
  * renders a loaded skill (`renderSkillContent`, the `skill` tool's own

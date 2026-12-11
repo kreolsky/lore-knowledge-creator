@@ -7,7 +7,7 @@ document, the first read was truncated, an in-context recheck)?
 
 Why the conversation, not the session: `X-Agent-Session-Id` is the Lore chat id of the
 turn (harness-driver/plugin/src/turn.ts loreId). A compaction mints a continuation chat
-(`compacted_from` = source, backend/driver/compaction.py) and later turns carry ITS id,
+(`compacted_from` = source) and later turns carry ITS id,
 so a re-read across a compaction falls into a different session_id. Pairs are therefore
 built per conversation (source + its continuations), and a pair whose two reads sit on
 different sides of a continuation's `created_at` is labelled `across_compaction`.

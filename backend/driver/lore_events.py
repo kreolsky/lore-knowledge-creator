@@ -36,3 +36,22 @@ def _lore_event(kind: str, anchor: int, data: dict) -> dict:
 
 def _int_or_none(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _compaction_mint_event(frame: dict, turn_no: int | None) -> dict | None:
+    """The "context summarized" card beside ONE `compaction/end` frame; None for
+    a failed or malformed one. Shared by the live relay and the reload attach.
+
+    # WHY: no chat row is minted — dsh compacts inside its own session, so the
+    # conversation goes on in the same chat. `mintFailed` stays because the
+    # sealed browser bundle's payload shape names it."""
+    data = frame.get("data")
+    if not isinstance(data, dict) or data.get("error"):
+        return None
+    compaction_id = data.get("compactionId")
+    seq = _int_or_none(frame.get("seq"))
+    if not isinstance(compaction_id, str) or not compaction_id or seq is None:
+        return None
+    return _lore_event("lore/compaction-mint", seq, {
+        "turn": turn_no, "compactionEntryId": compaction_id, "mintFailed": False,
+    })

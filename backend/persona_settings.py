@@ -81,8 +81,8 @@ class PersonaSettings:
     # False = AGENT_BASE_PERSONA_PROMPT is dropped; the persona's own text is
     # the agent's whole role.
     base_prompt: bool = True
-    # False = once a turn is over, its tool calls and results leave the model
-    # view (one receipt line per call stays); the chat still shows them all.
+    # False = once a turn is over, its tool results leave the model view (the
+    # calls and the loaded skills stay); the chat still shows them all.
     keep_tool_trace: bool = True
     # The catalog whitelist: skill names or prefix masks. Empty = everything.
     skill_allow: tuple[str, ...] = ()

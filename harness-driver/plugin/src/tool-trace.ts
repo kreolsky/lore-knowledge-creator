@@ -5,8 +5,10 @@
  * surface belongs to a finished turn; in each balanced run of tool-calling
  * assistant messages and their results, every `tool/result` is replaced (dsh's
  * surface `replace` op, one node each) by the same result with a placeholder
- * body. The calls stay native tool-call blocks. The log keeps every original
- * event, so the chat still shows them; a replaced node is not an append.
+ * body. The calls stay native tool-call blocks. A `skill` call's result stays
+ * whole: it holds the only full description of that skill's tools (see
+ * toolSpecsSection in skills.ts). The log keeps every original event, so the
+ * chat still shows them; a replaced node is not an append.
  * WHY: a text receipt listing `name({args})` as a user message was imitated by
  * the model (Gemini Flash) — it wrote the receipt into its answer instead of
  * calling the tools. Native calls with stripped results give it nothing to copy.
@@ -15,6 +17,8 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
+
+import { SKILL_TOOL } from './skills.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -85,7 +89,7 @@ function legacyReceipt(): UserMessage {
   return createUserMessage({ content: [{ type: 'text', text: LEGACY_RECEIPT }], source: { kind: TOOL_TRACE_KIND } })
 }
 
-/** Strip every balanced run's results and neutralise legacy receipts; log the
+/** Strip every balanced run's results except loaded skills, and neutralise legacy receipts; log the
  * outcome. Idempotent: a stripped result and a rewritten receipt are skipped. */
 export function collapseToolTraces(session: TraceSession & {
   append(type: string, data: unknown, opts: Record<string, unknown>): unknown
@@ -102,9 +106,10 @@ export function collapseToolTraces(session: TraceSession & {
       console.error(`[${TOOL_TRACE_KIND}] skipped unbalanced run seqs=${run.seqs[0]}..${run.seqs.at(-1)}`)
       continue
     }
+    const skillCalls = new Set(run.calls.filter((c) => c.name === SKILL_TOOL).map((c) => c.id))
     for (const seq of run.results) {
       const data = session.eventAt(seq)!.data as ResultData
-      if (isStripped(data)) continue
+      if (skillCalls.has(data.message.toolCallId) || isStripped(data)) continue
       replace('tool/result', strippedResult(data), seq)
       stripped += 1
     }

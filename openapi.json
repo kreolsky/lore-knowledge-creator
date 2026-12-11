@@ -3691,7 +3691,7 @@
             "type": "string"
           },
           "prompt": {
-            "maxLength": 2000,
+            "maxLength": 8000,
             "minLength": 1,
             "title": "Prompt",
             "type": "string"

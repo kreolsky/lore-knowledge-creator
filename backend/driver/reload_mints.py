@@ -6,7 +6,7 @@ See SYSTEM: driver-client (entry: driver/client.py).
 # ARCH: the plugin's replay
 # relays the dsh log verbatim, but three lore facts are BACKEND products the
 # log cannot state — the same three the live path minted beside the stream:
-# `lore/compaction-mint` (the continuation-chat outcome), `lore/halt` for a
+# `lore/compaction-mint` (the "context summarized" card), `lore/halt` for a
 # turn that ended without a dsh terminal event (the row's `halt` column is
 # that turn's only Lore-side record), and `lore/image-gen` (the detached
 # generation the driver's log never saw, persisted in the row's `gen_steps`).
@@ -17,40 +17,14 @@ See SYSTEM: driver-client (entry: driver/client.py).
 """
 import logging
 
-from driver.frames import _compaction_mint_outcome
 from driver.image_gen import (
     _insert_image_gen_mints,
     _live_image_ref_ids,
     _page_image_ref_ids,
 )
-from driver.lore_events import _int_or_none, _lore_event
+from driver.lore_events import _compaction_mint_event, _int_or_none, _lore_event
 
 logger = logging.getLogger(__name__)
-
-
-async def _reload_compaction_frame(
-    session_id: str, frame: dict,
-) -> dict | None:
-    """Re-mint ONE compaction/end's outcome on reload. The frame relays
-    verbatim from the replay; the OUTCOME is a backend product — re-running
-    the window-keyed mint is the honest current state (an already-minted
-    window returns the existing row; a live-mint failure that healed since
-    mints now)."""
-    data = frame.get("data") or {}
-    compaction_id = data.get("compactionId")
-    if not isinstance(compaction_id, str) or not compaction_id or data.get("error"):
-        return None
-    seq = frame.get("seq")
-    if not isinstance(seq, int) or isinstance(seq, bool):
-        return None
-    mint_failed, mint_reason = await _compaction_mint_outcome(session_id, compaction_id)
-    turn_no = data.get("turn")
-    return _lore_event("lore/compaction-mint", seq, {
-        "turn": turn_no if isinstance(turn_no, int) and not isinstance(turn_no, bool) else None,
-        "compactionEntryId": compaction_id,
-        "mintFailed": mint_failed,
-        **({"mintReason": mint_reason} if mint_reason else {}),
-    })
 
 
 def _row_identity(row: dict) -> str:
@@ -130,7 +104,7 @@ def _attach_halt_mints(
 
 async def attach_reload_lore_mints(
     assistants: list[dict], *,
-    tail_seq: int | None, session_id: str,
+    tail_seq: int | None,
 ) -> None:
     """Mint the backend-product lore events onto the attached rows, in place.
 
@@ -171,9 +145,10 @@ async def attach_reload_lore_mints(
             continue
         out = list(frames)
         _insert_image_gen_mints(out, row.get("gen_steps"), live_refs)
-        # The compaction windows this turn closed: one outcome card each.
+        # The compaction windows this turn closed: one card each.
         for frame in [f for f in out if isinstance(f, dict) and f.get("kind") == "compaction/end"]:
-            mint = await _reload_compaction_frame(session_id, frame)
+            turn_no = _int_or_none((frame.get("data") or {}).get("turn"))
+            mint = _compaction_mint_event(frame, turn_no)
             if mint is not None:
                 out.insert(out.index(frame) + 1, mint)
         row["frames"] = out

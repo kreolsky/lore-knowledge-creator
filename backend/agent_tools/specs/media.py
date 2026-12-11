@@ -536,9 +536,10 @@ GENERATE_IMAGE_TOOL: dict = {
                 "prompt": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 2000,
+                    "maxLength": 4000,
                     "description": (
-                        "A COMPLETE, self-contained description of the image: "
+                        "A COMPLETE, self-contained description of the image, "
+                        "at most 4000 characters: "
                         "subject, setting, style, colors, lighting, notable "
                         "details. Plain prose, not SD tag syntax; the server "
                         "expands it."

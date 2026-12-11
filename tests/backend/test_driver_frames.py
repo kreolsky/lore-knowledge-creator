@@ -156,29 +156,7 @@ async def test_abnormal_halt_stores_the_live_mints_anchor_and_turn():
     assert extras["halt"]["turn"] == 2
 
 
-# ─── the compaction mint (window-keyed, best-effort) ─────────────────────────
-
-
-async def test_compaction_end_failure_is_reported_not_fatal(monkeypatch):
-    async def fake_mint(payload):
-        return {"continuation_chat_id": None, "reason": "source_chat_missing"}
-
-    recorded: list[tuple] = []
-
-    async def fake_record(msg_id, reason):
-        recorded.append((msg_id, reason))
-
-    monkeypatch.setattr(driver.persistence, "_record_compaction_mint_failed", fake_record)
-    import driver.compaction as compaction
-    monkeypatch.setattr(compaction, "mint_compaction_chats", fake_mint)
-
-    turn = _turn()
-    frames = await _relay(turn, _dsh(7, "compaction/end", {"compactionId": "cpt-9"}))
-    parsed = _parse(frames)
-    assert [f["type"] for f in parsed] == ["dsh_event", "lore/compaction-mint"]
-    assert parsed[1]["data"]["mintFailed"] is True
-    assert parsed[1]["data"]["mintReason"] == "source_chat_missing"
-    assert recorded == [("m1", "source_chat_missing")]
+# ─── the compaction card ─────────────────────────────────────────────────────
 
 
 async def test_compaction_end_malformed_or_failed_compaction_mints_nothing():
@@ -207,7 +185,7 @@ async def test_reload_halt_mints_at_the_stored_anchor_with_its_turn():
     row = {"message_id": "m-ab", "created_at": "1",
            "halt": {"reason": "turn_timeout", "steps": 3, "anchor_seq": 7, "turn": 2}}
     await driver.reload_mints.attach_reload_lore_mints(
-        [row], tail_seq=42, session_id="chat-1")
+        [row], tail_seq=42)
     mint = row["frames"][0]
     assert mint["type"] == "lore/halt"
     assert mint["seq"] == 7.7
@@ -222,7 +200,7 @@ async def test_reload_halt_mints_every_anchored_row():
     new = {"message_id": "m-new", "created_at": "2",
            "halt": {"reason": "turn_timeout", "anchor_seq": 9, "turn": 2}}
     await driver.reload_mints.attach_reload_lore_mints(
-        [old, new], tail_seq=30, session_id="chat-1")
+        [old, new], tail_seq=30)
     assert old["frames"][0]["seq"] == 4.7
     assert old["frames"][0]["data"]["turn"] == 1
     assert new["frames"][0]["seq"] == 9.7
@@ -234,7 +212,7 @@ async def test_reload_halt_legacy_rows_keep_the_newest_only_tail():
     old = {"message_id": "m-old", "created_at": "1", "halt": {"reason": "disconnected"}}
     new = {"message_id": "m-new", "created_at": "2", "halt": {"reason": "turn_timeout"}}
     await driver.reload_mints.attach_reload_lore_mints(
-        [old, new], tail_seq=30, session_id="chat-1")
+        [old, new], tail_seq=30)
     assert old.get("frames") is None
     assert new["frames"][0]["seq"] == 30.7
     assert new["frames"][0]["data"]["turn"] is None
@@ -248,7 +226,7 @@ async def test_reload_halt_anchor_collision_drops_one_and_warns(caplog):
     legacy = {"message_id": "m-leg", "created_at": "2", "halt": {"reason": "disconnected"}}
     with caplog.at_level("WARNING"):
         await driver.reload_mints.attach_reload_lore_mints(
-            [anchored, legacy], tail_seq=30, session_id="chat-1")
+            [anchored, legacy], tail_seq=30)
     assert anchored["frames"][0]["seq"] == 30.7
     assert legacy.get("frames") is None
     assert "m-leg" in caplog.text and "m-anch" in caplog.text
@@ -261,7 +239,7 @@ async def test_reload_halt_two_anchored_rows_at_one_seq_drop_the_later(caplog):
             "halt": {"reason": "disconnected", "anchor_seq": 5, "turn": 2}}
     with caplog.at_level("WARNING"):
         await driver.reload_mints.attach_reload_lore_mints(
-            [anchored, twin], tail_seq=99, session_id="chat-1")
+            [anchored, twin], tail_seq=99)
     assert anchored["frames"][0]["seq"] == 5.7
     assert twin.get("frames") is None
     assert "m-b" in caplog.text
@@ -282,7 +260,7 @@ async def test_reload_image_gen_step_without_call_id_mints_nothing(monkeypatch, 
         "gen_steps": [{"tool": "generate_image", "run_id": "run-1",
                        "image_ref_ids": ["ref-1"]}],
     }
-    await driver.reload_mints.attach_reload_lore_mints([row], tail_seq=4, session_id="c")
+    await driver.reload_mints.attach_reload_lore_mints([row], tail_seq=4)
     assert not [f for f in row["frames"] if f.get("type") == "lore/image-gen"]
     assert "run-1" in caplog.text
 
@@ -350,7 +328,7 @@ async def test_reload_mint_live_query_failure_keeps_ids_verbatim(monkeypatch, ca
     _stub_live_refs(monkeypatch, boom=True)
     with caplog.at_level("WARNING"):
         await driver.reload_mints.attach_reload_lore_mints(
-            [row], tail_seq=9, session_id="c")
+            [row], tail_seq=9)
     mint = next(f for f in row["frames"] if f["type"] == "lore/image-gen")
     assert mint["data"]["imageRefIds"] == ["ref-1", "ref-2"]
     assert "deletedByUser" not in mint["data"]
@@ -402,33 +380,24 @@ def test_running_frames_ladder_below_the_settled_offset():
         {"seq": "3", "turn": 1}, "run-1", "refining") is None
 
 
-async def test_reload_compaction_mint_rides_its_frame(monkeypatch):
-    async def fake_outcome(session_id, compaction_id):
-        assert (session_id, compaction_id) == ("src-1", "cpt-9")
-        return False, None
-
-    monkeypatch.setattr(driver.reload_mints, "_compaction_mint_outcome", fake_outcome)
+async def test_reload_compaction_mint_rides_its_frame():
     cpt = _dsh(7, "compaction/end", {"compactionId": "cpt-9", "turn": 2})
     row = {"message_id": "m1", "created_at": "1", "frames": [cpt]}
-    await driver.reload_mints.attach_reload_lore_mints([row], tail_seq=9, session_id="src-1")
+    await driver.reload_mints.attach_reload_lore_mints([row], tail_seq=9)
     mint = row["frames"][1]
     assert mint["type"] == "lore/compaction-mint"
     assert mint["seq"] == 7.8
     assert mint["data"] == {"turn": 2, "compactionEntryId": "cpt-9", "mintFailed": False}
 
 
-async def test_reload_compaction_skips_failed_and_malformed_frames(monkeypatch):
-    async def boom(session_id, compaction_id):  # pragma: no cover — must not be called
-        raise AssertionError("no outcome should be minted for these frames")
-
-    monkeypatch.setattr(driver.reload_mints, "_compaction_mint_outcome", boom)
+async def test_reload_compaction_skips_failed_and_malformed_frames():
     row = {"message_id": "m1", "created_at": "1", "frames": [
         _dsh(7, "compaction/end", {"compactionId": "c", "error": "compaction failed"}),
         _dsh(8, "compaction/end", {"compactionId": ""}),
         _dsh(9, "compaction/end", None),
         _dsh(None, "compaction/end", {"compactionId": "c2"}),
     ]}
-    await driver.reload_mints.attach_reload_lore_mints([row], tail_seq=9, session_id="s")
+    await driver.reload_mints.attach_reload_lore_mints([row], tail_seq=9)
     assert not [f for f in row["frames"] if f.get("type") == "lore/compaction-mint"]
 
 

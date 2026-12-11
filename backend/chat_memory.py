@@ -37,6 +37,7 @@ HEADER = (
     "# Recent conversations with this user\n"
     "A table of contents of the user's earlier chats with you: each line names what a stretch "
     "of a chat was ABOUT, not what the user said, felt or decided there.\n"
+    "The chat tools named below come with the `chat-recall` skill: load it before you use them.\n"
     "Before you state, assume or save anything about the user from a line here, open its "
     "original with `search_my_chats` (message_id=…) or `read_my_chat` and rely on the messages. "
     "Without opening it, mention it only as a past topic (\"we talked about …\").\n"

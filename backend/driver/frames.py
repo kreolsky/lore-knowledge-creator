@@ -11,7 +11,7 @@ See SYSTEM: driver-client (entry: driver/client.py).
 # context_usage, the finished-call count, the driver_seq stamp) are read off
 # the verbatim frames as they pass, keyed on what they persist; and the
 # lore mints whose facts are backend products (`lore/compaction-mint` — the
-# continuation-chat outcome — and `lore/halt` for a turn that ended WITHOUT a
+# "context summarized" card — and `lore/halt` for a turn that ended WITHOUT a
 # dsh terminal event: deadline breach, unreachable line, stream failure).
 # An unknown frame relays byte-identical; a KNOWN dsh kind whose shape the
 # accumulation arm cannot read DEGRADES and is logged — it never raises (a
@@ -27,10 +27,9 @@ import re
 # call time (never a top-level `from driver.persistence import …` — a frozen
 # binding makes a patch on `driver.persistence._persist_session_title`
 # succeed while inert), so tests string-patch the owner and both consumers
-# (this module and the subscription) see the fake. Same for the compaction
-# mint — the reload/mint tests patch `driver.compaction.mint_compaction_chats`.
-from driver import compaction, persistence
-from driver.lore_events import _lore_event
+# (this module and the subscription) see the fake.
+from driver import persistence
+from driver.lore_events import _compaction_mint_event, _lore_event
 from driver.projection import _TurnProjection
 
 logger = logging.getLogger(__name__)
@@ -137,7 +136,8 @@ async def _dsh_event_arm(turn: _TurnProjection, ev: dict) -> list[dict]:
     if kind == "turn/end":
         return await _turn_end_arm(turn, ev, data)
     if kind == "compaction/end":
-        return await _compaction_mint_arm(turn, ev, data)
+        mint = _compaction_mint_event(ev, turn.turn_no)
+        return [ev] if mint is None else [ev, mint]
     if kind == "session/title":
         return await _session_title_arm(turn.session_id, data)
     return [ev]
@@ -193,70 +193,6 @@ async def _turn_end_arm(turn: _TurnProjection, ev: dict, data: dict) -> list[dic
     ) or f"The turn ended without completing ({rkind or 'unknown reason'})."
     await turn.abnormal_finalize(str(rkind or "unknown"), message)
     return [ev]
-
-
-async def _compaction_mint_outcome(
-    session_id: str, compaction_id: str,
-) -> tuple[bool, str | None]:
-    """Run the window-keyed continuation mint and read its outcome — the
-    shared core of BOTH mint sites (the live relay arm and the reload attach:
-    the same window key is what makes a replayed/reloaded compaction mint
-    nothing new). Returns (mint_failed, mint_reason). Never raises: the mint
-    must not break a turn (or a read)."""
-    try:
-        # The mint contract requires the identity pair: the lore session plus
-        # a driver-side fork id. dsh compacts IN-PLACE (no file fork), so the
-        # "fork" is the compaction's own id — the SAME value as the window key
-        # (which is what makes a replayed frame mint nothing new).
-        minted = await compaction.mint_compaction_chats({
-            "session_id": session_id,
-            "fork_id": f"{session_id}~c{compaction_id}",
-        })
-        if not minted.get("continuation_chat_id"):
-            return True, str(minted.get("reason") or "unknown")
-        return False, None
-    except Exception as exc:
-        logger.warning(
-            "compaction chat mint failed session=%s", session_id, exc_info=True,
-        )
-        return True, repr(exc)
-
-
-async def _compaction_mint_arm(turn: _TurnProjection, ev: dict, data: dict) -> list[dict]:
-    """The compaction lifecycle's own closer IS the mint trigger: dsh's
-    compactionId is the window key — stable per compaction, so a replayed
-    frame keys the same window and the backend mints nothing new. A FAILED
-    compaction (error) mints nothing and relays neutrally.
-
-    The mint OUTCOME is a Lore product the dsh log cannot state, so it is
-    minted as `lore/compaction-mint` at the compaction/end seq (+0.8) and
-    rides to the browser beside the verbatim frame — the SAME anchor the
-    reload attach mints (anchor-parity). Best-effort: the mint must never
-    break the turn — the frame relays regardless.
-    # WHY: a mint failure is REPORTED, never swallowed. The mint must not
-    # break the turn (compaction already mutated the transcript — failing
-    # here would lose the turn on top of it), but a silent failure leaves
-    # the user a "context summarized" notice with no archived chat behind
-    # it. The lore payload carries mint_failed so the frontend warns, and
-    # the telemetry row is what makes a chronic failure visible."""
-    compaction_id = data.get("compactionId")
-    if not isinstance(compaction_id, str) or not compaction_id or data.get("error"):
-        return [ev]
-    mint_failed, mint_reason = await _compaction_mint_outcome(
-        turn.session_id, compaction_id,
-    )
-    if mint_failed:
-        await persistence._record_compaction_mint_failed(turn.assistant_msg_id, mint_reason or "unknown")
-    anchor = ev.get("seq")
-    out = [ev]
-    if isinstance(anchor, int) and not isinstance(anchor, bool):
-        out.append(_lore_event("lore/compaction-mint", anchor, {
-            "turn": turn.turn_no,
-            "compactionEntryId": compaction_id,
-            "mintFailed": mint_failed,
-            **({"mintReason": mint_reason} if mint_reason else {}),
-        }))
-    return out
 
 
 async def _session_title_arm(session_id: str, data: dict) -> list[dict]:

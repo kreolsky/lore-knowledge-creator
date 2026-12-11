@@ -48,7 +48,7 @@ AGENT_DEFAULT_CHAT_MEMORY_ORDER = setting(
 AGENT_DEFAULT_KEEP_TOOL_TRACE = setting(
     "AGENT_DEFAULT_KEEP_TOOL_TRACE", bool, default=True,
     label="Keep the tool trace",
-    help="Off = a finished turn's tool calls leave the model view (one receipt line each).",
+    help="Off = a finished turn's tool results leave the model view; the calls and the loaded skills stay.",
 )
 AGENT_DEFAULT_PRELOAD_DEFAULTS = setting(
     "AGENT_DEFAULT_PRELOAD_DEFAULTS", bool, default=True,

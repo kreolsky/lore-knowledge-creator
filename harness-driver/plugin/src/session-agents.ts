@@ -38,7 +38,7 @@ import {
 } from './mcp-servers.ts'
 import {
   LORE_SKILL_PROVIDER, loreSkillProvider, restrictDenyNames, skillLoadCallName,
-  skillLoadResultName, type ResolvedSkill,
+  skillLoadResultName, toolSpecsSection, unservedNames, type ResolvedSkill,
 } from './skills.ts'
 import {
   clearTurnRequestCtx, registeredLoreToolNames, setSessionToolCtx, stampTurnRequestCtx,
@@ -73,6 +73,8 @@ export interface TurnPrep {
   activated: Set<string>
   /** The persona's preloaded skills that resolved in `skills` (preload.ts). */
   preloads: ResolvedSkill[]
+  /** The tools shown in the short form → the skills explaining each (skills.ts). */
+  shortTools: ReadonlyMap<string, readonly string[]>
   /** The persona's chat-memory block ('' = none this turn; preload.ts). */
   memoryBlock: string
   /** The persona's auto-recall block ('' = none this turn; preload.ts). */
@@ -175,8 +177,7 @@ function applyRestriction(entry: SessionAgent): void {
   entry.releaseRestriction = null
   const prep = entry.current
   if (!prep || !entry.agentCtx) return
-  const deny = restrictDenyNames(
-    registeredLoreToolNames(), prep.servedNames, prep.skills, entry.activated)
+  const deny = unservedNames(registeredLoreToolNames(), prep.servedNames)
   console.error(`[lore-skills] deny ${deny.length}: ${deny.join(',') || '-'}`)
   if (deny.length) entry.releaseRestriction = entry.agentCtx.tools.restrict({ deny })
 }
@@ -189,7 +190,8 @@ export const CHILD_WRITERS: ReadonlySet<string> = new Set(['sandbox_bash', 'sand
 /** The Lore proxies a new child of `parentId` may use, or null when the
  * parent is unknown (fail closed). A child's parent that is itself a child
  * passes on its own captured set; a driving session passes its CURRENT
- * served set (applyRestriction's deny) minus every writer but CHILD_WRITERS. */
+ * ACTIVE set (the packs it loaded, restrictDenyNames — narrower than what the
+ * session itself may call) minus every writer but CHILD_WRITERS. */
 export function childAllowedProxies(parentId: string, registered: Set<string>): Set<string> | null {
   const parentChild = childSessions.get(parentId)
   if (parentChild) return new Set(parentChild.allowed.filter((n) => registered.has(n)))
@@ -398,7 +400,14 @@ function sessionSetup(entry: SessionAgent): (agentCtx: Context) => void {
           // Loading an on-demand server's skill mounts the server first.
           get: async (candidate: any, options: any) => {
             await mountOnDemand(entry, String(candidate?.name ?? ''))
-            return skills().get(candidate, options)
+            const loaded = await skills().get(candidate, options)
+            if (!loaded) return loaded
+            // Only here, not in the body every reader shares: a preload's tools
+            // are already listed in full.
+            const tools = entry.current?.skills.find((s) => s.name === loaded.name)?.tools ?? []
+            const specs = tools.filter((n) => entry.current?.shortTools.has(n))
+              .map((n) => agentCtx.tools.get(n)).filter((d) => d !== undefined)
+            return { ...loaded, content: loaded.content + toolSpecsSection(specs) }
           },
         }
       })
@@ -429,8 +438,7 @@ function sessionWatch(entry: SessionAgent): (session: any, ev: any) => void {
     if (activatedSkill && prep?.skills.some((s) => s.name === activatedSkill)
         && !entry.activated.has(activatedSkill)) {
       entry.activated.add(activatedSkill)
-      console.error(`[lore-skills] activated ${activatedSkill} — lifting its pack restriction`)
-      applyRestriction(entry)
+      console.error(`[lore-skills] activated ${activatedSkill}`)
     }
     if (ev?.type !== 'turn/end' || !entry.turnOpen || !prep) return
     const failed = turnFailureLine(ev, { loreId: prep.loreId, dshId: entry.dshId, model: prep.model })

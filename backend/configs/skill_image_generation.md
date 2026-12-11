@@ -28,7 +28,7 @@ one `prompt` yields one picture holding X, Y and Z — the most common failure h
 ## What a prompt must contain
 
 A COMPLETE scene: subject, setting, composition, style, colour, lighting, in plain
-prose — no tags, weights or quality boosters. The server sees nothing but this
+prose — no tags, weights or quality boosters — in at most 4000 characters. The server sees nothing but this
 `prompt`: not the conversation, the document or an earlier image.
 
 So to CHANGE a picture you made, restate the WHOLE scene with the change applied —

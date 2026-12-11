@@ -235,28 +235,6 @@ async def _persist_projection_extras(message_id: str, fields: dict) -> None:
     )
 
 
-async def _record_compaction_mint_failed(assistant_msg_id: str, reason: str) -> None:
-    """Telemetry: compaction completed but the Lore-side chat rows did NOT mint.
-
-    The transcript is safe either way (the driver forked it before compacting),
-    but without the rows the archive is unreachable from the UI — the user sees
-    "context summarized" and no archived chat. Chronic firing means the fork
-    files are piling up with nothing pointing at them. Fire-and-forget.
-    """
-    try:
-        from telemetry_store import record_telemetry_events
-        await record_telemetry_events([{
-            "category": "agent",
-            "kind": "compaction_mint_failed",
-            "user_id": "",
-            "project_id": "",
-            "entity_id": assistant_msg_id,
-            "detail": {"reason": reason[:500]},
-        }])
-    except Exception:
-        logger.warning("compaction_mint_failed telemetry record failed", exc_info=True)
-
-
 async def _record_turn_error(
     *, assistant_msg_id: str, session_id: str, reason: str, source: str,
     user_id: str = "", project_id: str = "", kind: str = "turn_error",

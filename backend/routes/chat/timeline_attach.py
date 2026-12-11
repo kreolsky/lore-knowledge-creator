@@ -327,6 +327,5 @@ async def _attach_timeline(
         from driver.reload_mints import attach_reload_lore_mints
         await attach_reload_lore_mints(
             assistants, tail_seq=tail_seq,
-            session_id=replay.get("lineage") or session_id,
         )
     return _inbox_snapshot(status)

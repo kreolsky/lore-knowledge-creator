@@ -101,7 +101,7 @@ async def test_dead_turn_card_carries_the_rows_reason_not_the_stop_closers():
     closer_halt = {"type": "lore/halt", "seq": 10.7, "data": {"reason": "aborted"}}
     turns = [{"end_seq": 10, "frames": [_dsh(9, "tool/result"), _dsh(10, "turn/end"), closer_halt]}]
     _assign_frames_by_stamp([dead], turns)
-    await attach_reload_lore_mints([dead], tail_seq=10, session_id="s")
+    await attach_reload_lore_mints([dead], tail_seq=10)
     halts = [(f["seq"], f["data"]["reason"]) for f in dead["frames"] if f.get("type") == "lore/halt"]
     assert halts == [(9.7, "turn_timeout")]
     assert [f["seq"] for f in dead["frames"]] == [9, 9.7, 10]

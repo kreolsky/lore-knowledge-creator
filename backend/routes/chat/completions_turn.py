@@ -430,7 +430,7 @@ class AgentTurnPlan:
     # harness-driver/plugin/src/preload.ts. Never a system-prompt edit.
     # WHY a plan field and not `persona.skills`: it is MUTATED per turn — the
     # default `main-*` mask (completions_harness._preload_default_skills, ONE
-    # owner) and chat-recall while memory is on are appended to it.
+    # owner) is appended to it.
     preload_skills: list[str] = field(default_factory=list)
     # The memory record to store on the chat row once the send is accepted
     # (chat_sessions.memory); None = nothing to record this turn.

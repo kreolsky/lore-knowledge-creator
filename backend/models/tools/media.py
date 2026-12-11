@@ -206,6 +206,8 @@ class ToolGenerateImage(BaseModel):
     # AGENT_TOOLS).
     count: int = Field(default=1, ge=1, le=4)
 
-    prompt: str = Field(min_length=1, max_length=2000)
+    # WHY: above the 4000 the tool spec names — a model misjudges its own text
+    # length, and a refusal makes a weak one resend the same prompt in a loop.
+    prompt: str = Field(min_length=1, max_length=8000)
     document_id: str
     orientation: Literal["square", "portrait", "landscape"] = "square"

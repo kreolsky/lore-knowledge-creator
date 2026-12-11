@@ -24,13 +24,15 @@
  *   is not advertised) all need parsed
  *   names, so they run here, post-parse.
  *
- * # The served-toolset filter survives on dsh's events: a skill's pack tools
- *   are CALLABLE only after the pack loaded (personas.md: filtering only the
- *   catalog lands pack tools in the always-active core — the escalation this
- *   filter exists to prevent). Activation is detected from the dsh session
- *   log itself (the `skill` tool/call + tool/result rows ARE the persisted
- *   activation — the plugin's `registered` map is a process-lifetime union
- *   and would leak activation across sessions and lose it on restart).
+ * # The tool list is FIXED for a chat's life, so a skill load keeps the prompt
+ *   cache: every served tool is listed and callable from the first step, the
+ *   tools of skills that are not preloaded in a SHORT form (shortenTools);
+ *   loading the skill delivers the full text with its body (toolSpecsSection).
+ *   Activation bounds only what a delegated child inherits (restrictDenyNames).
+ *   It is detected from the dsh session log itself (the `skill` tool/call +
+ *   tool/result rows ARE the persisted activation — the plugin's `registered`
+ *   map is a process-lifetime union and would leak activation across sessions
+ *   and lose it on restart).
  *
  * Pure: no ctx, no http — everything here is a function of its arguments.
  */
@@ -445,7 +447,7 @@ export function computeCoreTools(servedNames: Set<string>, skills: ResolvedSkill
 
 /**
  * The ACTIVE set — ONE formula for both consumers (the turn's active-tools
- * log and the restrict deny-set): the core plus every ACTIVATED skill's pack
+ * log and the delegated child's deny-set): the core plus every ACTIVATED skill's pack
  * tools, clipped to the SERVED names. The dsh `skill` loader needs no forcing
  * here: it is a harness-native tool, never a registered proxy, so the deny
  * list (registered ∖ active) cannot touch it.
@@ -462,7 +464,7 @@ export function computeActiveTools(
 }
 
 /**
- * The scoped `tools.restrict({deny})` list — the EXACT complement of the
+ * A delegated CHILD's deny list — the EXACT complement of its parent's
  * active set in `registered`, nothing hand-rolled beside it: denying
  * SUBTRACTS, so an activated skill's pack tools leave the deny-set even while
  * an INACTIVE skill still lists them (three shipped packs share
@@ -473,11 +475,8 @@ export function computeActiveTools(
  * served-clipped — a name this turn never served is never active, whatever
  * `registered` (a process-lifetime union across sessions) still carries.
  *
- * INVARIANT(security): deny = registered ∖ computeActiveTools(served, …).
- * Why: `tools.restrict` hides a tool from the prompt AND rejects its
- * execution, and this list is the enforcement half of the served-toolset
- * filter — any second, independently derived notion of "active" (the turn
- * log drifted this way) grants or denies tools silently.
+ * A driving session's own list is `unservedNames`: sharing that one would hand
+ * every child the packs its parent never loaded.
  *
  * Sorted for deterministic logs.
  */
@@ -487,6 +486,88 @@ export function restrictDenyNames(
 ): string[] {
   const active = new Set(computeActiveTools(served, skills, activated))
   return [...registered].filter((n) => !active.has(n)).sort()
+}
+
+/**
+ * A driving session's scoped `tools.restrict({deny})` list. A pack that is
+ * not loaded yet is NOT here: the model could always lift that itself.
+ *
+ * INVARIANT(security): a session denies every registered tool this turn does
+ * not serve: deny = registered ∖ served.
+ * Why: `tools.restrict` hides a tool from the prompt AND rejects its
+ * execution, and `served` already excludes the packs of admin-disabled and
+ * persona-hidden skills — this list is what enforces both.
+ */
+export function unservedNames(registered: Set<string>, served: Set<string>): string[] {
+  return [...registered].filter((n) => !served.has(n)).sort()
+}
+
+/**
+ * The tools shown in the short form → EVERY skill listing each: the served
+ * pack tools minus those of the preloaded skills.
+ * WHY preloads and never the activated set: that one grows on a skill load,
+ * and the tool list must not move with it.
+ */
+export function shortToolSkills(
+  served: Set<string>, skills: ResolvedSkill[], preloads: ResolvedSkill[],
+): Map<string, string[]> {
+  const full = new Set(preloads.flatMap((s) => s.tools ?? []))
+  const out = new Map<string, string[]>()
+  for (const s of skills) {
+    for (const t of new Set(s.tools ?? [])) {
+      if (served.has(t) && !full.has(t)) out.set(t, [...(out.get(t) ?? []), s.name])
+    }
+  }
+  return out
+}
+
+const SHORT_DESCRIPTION_CHARS = 60
+
+/** A JSON schema without its prose. A PROPERTY named `description` stays: its
+ * value is a schema, not a string. */
+function withoutDescriptions(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(withoutDescriptions)
+  if (schema === null || typeof schema !== 'object') return schema
+  return Object.fromEntries(Object.entries(schema)
+    .filter(([key, value]) => !(key === 'description' && typeof value === 'string'))
+    .map(([key, value]) => [key, withoutDescriptions(value)]))
+}
+
+/**
+ * The model-facing definitions with every mapped tool in its short form: the
+ * start of its description, the skills that explain it, and its parameters
+ * without their prose. Pure; unmapped tools pass through.
+ * WHY the parameter names and types stay: given an open `{"type":"object"}`
+ * the local models answer with empty arguments even right after reading the
+ * full definition in a loaded skill.
+ */
+export function shortenTools<T extends { name: string; description: string; parameters: unknown }>(
+  tools: readonly T[], short: ReadonlyMap<string, readonly string[]>,
+): T[] {
+  return tools.map((tool) => {
+    const owners = short.get(tool.name)?.map((n) => `\`${n}\``)
+    if (!owners?.length) return tool
+    const text = tool.description.replace(/\s+/g, ' ').trim()
+    const head = text.length <= SHORT_DESCRIPTION_CHARS
+      ? text : `${text.slice(0, SHORT_DESCRIPTION_CHARS + 1).replace(/\s\S*$/, '').slice(0, SHORT_DESCRIPTION_CHARS)}…`
+    const load = owners.length === 1
+      ? `Load skill ${owners[0]} first: it describes the arguments.`
+      : `Load ${owners.slice(0, -1).join(', ')} or ${owners.at(-1)} first: it describes the arguments.`
+    return {
+      ...tool, description: `${head} ${load}`, parameters: withoutDescriptions(tool.parameters),
+    } as T
+  })
+}
+
+/** The full definitions of a loaded skill's short tools, appended to its body
+ * ('' = none). */
+export function toolSpecsSection(
+  definitions: readonly { name: string; description: string; parameters: unknown }[],
+): string {
+  if (!definitions.length) return ''
+  const specs = definitions.map((d) =>
+    `### ${d.name}\n\n${d.description}\n\nParameters: ${JSON.stringify(d.parameters)}`)
+  return `\n\n## Tools of this skill\n\n${specs.join('\n\n')}`
 }
 
 /** A tool/call event's skill-load identity, or null. `arguments` is the

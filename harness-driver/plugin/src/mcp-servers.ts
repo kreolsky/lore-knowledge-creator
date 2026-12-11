@@ -81,7 +81,7 @@ import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
 import { publicToolName } from '@deepseek-ai/dsh-mcp-client/src/tools.ts'
 
 import { hasLoreGrant, revokeServerGrants } from './approvals.ts'
-import type { ResolvedSkill } from './skills.ts'
+import { shortenTools, type ResolvedSkill } from './skills.ts'
 
 /** The bound on ONE mount's contribution to the turn's first assembly. */
 export const MCP_MOUNT_WAIT_MS = 5000
@@ -184,6 +184,8 @@ export interface McpSeamSite {
     standingCtx: { loreSessionId: string }
     /** The skills this turn restored as loaded (log restore + preloads). */
     activated: Set<string>
+    /** The tools shown in the short form (skills.ts shortenTools). */
+    shortTools: ReadonlyMap<string, readonly string[]>
   } | null
   mcpMounted: Map<string, MountedMcp>
   /** The session's loaded skills — restores plus live loads. */
@@ -471,11 +473,12 @@ function describedServers(entry: McpSeamSite): McpDescribedServer[] {
 /** The agent-scoped seam: the describing executor, the ask gate and the
  * result scrub. Installed ONCE per agent in its setup. */
 export function installMcpSeam(agentCtx: Context, entry: McpSeamSite): void {
-  // The native executor, describing through describeMcpTools (see module
-  // ARCH). Pure pass-through while no server is mounted.
+  // The native executor, describing through shortenTools (skills.ts) and
+  // describeMcpTools (see module ARCH).
   const native = new NativeToolExecutor(agentCtx)
   agentCtx.tools.setExecutor({
-    describe: (tools) => native.describe(describeMcpTools(tools, describedServers(entry))),
+    describe: (tools) => native.describe(describeMcpTools(
+      shortenTools(tools, entry.current?.shortTools ?? new Map()), describedServers(entry))),
     execute: (input) => native.execute(input),
   })
 

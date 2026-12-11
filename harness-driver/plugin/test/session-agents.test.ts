@@ -136,7 +136,7 @@ function prep(text: string, over: Partial<TurnPrep> = {}): TurnPrep {
     selection: { provider: 'mock', model: 'm1' },
     systemPrompt: 'SYSTEM one',
     timeStamps: [],
-    servedNames: new Set(), skills: [], activated: new Set(), preloads: [], memoryBlock: '', recallBlock: '', memoryPersona: '', keepToolTrace: true,
+    servedNames: new Set(), skills: [], activated: new Set(), preloads: [], shortTools: new Map(), memoryBlock: '', recallBlock: '', memoryPersona: '', keepToolTrace: true,
     standingCtx: {
       loreSessionId: 'lore-x', agentKey: 'k', mutating: new Set(), holdable: new Set(), perCallApproval: new Set(),
      
@@ -568,6 +568,18 @@ test('a child is denied its parent deny plus every writer but the sandbox trio',
   const grand = h.create('g-1', 'c-1')
   assert.deepEqual([...grand.deny].sort(), [...deny].sort())
   assert.deepEqual(childSessions.get('g-1')?.parent, 'c-1')
+})
+
+// TEST-WHY: refused-principal — a child of a parent that has not loaded the `sandbox` skill must be denied `sandbox_bash`, although the parent itself may call it.
+test('a child is denied the served tools of a skill its parent has not loaded', () => {
+  registerProxies()
+  liveParent('p-u', ['read_document', 'sandbox_bash'])
+  sessionAgents.get('p-u')!.current!.skills = [{
+    name: 'sandbox', description: 'd', tools: ['sandbox_bash'], location: 'l', body: 'b', child_docs: [],
+  }] as any
+  const { deny } = childHarness().create('c-u', 'p-u')
+  assert.ok(deny.includes('sandbox_bash'), 'the unloaded pack is denied')
+  assert.ok(!deny.includes('read_document'), 'a core tool is kept')
 })
 
 // TEST-WHY: refused-principal — a child whose parent is not a live Lore session must be denied every Lore proxy (fail closed).
