@@ -96,7 +96,7 @@ async def test_under_document_id_narrows_and_keeps_memory_by_provenance(
     hit = hits.get(corpus["fact_in"])
     assert hit is not None, "provenance-scoped fact dropped under the narrow"
     assert hit["kind"] == "memory"
-    assert any(s["id"] == corpus["ref_in"] for s in hit.get("sources", [])), (
+    assert any(s["reference_id"] == corpus["ref_in"] for s in hit.get("sources", [])), (
         "the memory hit arrived without its source references"
     )
     assert corpus["fact_merged"] in hits  # ∃-semantics: one inside source is enough

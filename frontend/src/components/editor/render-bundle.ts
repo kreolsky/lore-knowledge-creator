@@ -66,7 +66,7 @@ import { dropCaret } from './drop-caret';
  * render-bundle). A module-eval array literal would capture still-undefined live-preview
  * bindings; reading them at call time (after all modules evaluate) yields the real values.
  */
-export function liveFields({ tableBlock }: { tableBlock: boolean }): Extension {
+function liveFields({ tableBlock }: { tableBlock: boolean }): Extension {
   return [
     livePreviewField,
     listLinePlugin,

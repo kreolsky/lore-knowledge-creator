@@ -14,7 +14,7 @@ import type { TranslationKey } from '../i18n/en';
 import type { Reference } from '../types';
 import { getEntityHandle } from '../collab/active-handle-registry';
 import { createUnlinkedTable } from '../components/editor/live-preview/table-document-ops';
-import { readCsvForImport, MAX_TABLE_IMPORT_ROWS, MAX_TABLE_IMPORT_COLS, MAX_TABLE_IMPORT_CELLS } from '../components/editor/live-preview/csv-table';
+import { readCsvMatrixOrToast } from '../components/editor/live-preview/csv-table';
 import {
   createTempRef,
   isMediaFile,
@@ -202,20 +202,9 @@ export function useReferenceUpload() {
       useAppStore.getState().showToast(t('csvImportFailed'), 'error');
       return;
     }
-    if (file.size > MAX_MARKDOWN_SIZE_MB * 1024 * 1024) {
-      useAppStore.getState().showToast(t('fileTooLargeMarkdown', { limit: String(MAX_MARKDOWN_SIZE_MB) }));
-      return;
-    }
     try {
-      const read = await readCsvForImport(file);
-      if ('refusal' in read) {
-        useAppStore.getState().showToast(
-          t('csvTooLarge', { rows: String(MAX_TABLE_IMPORT_ROWS), cols: String(MAX_TABLE_IMPORT_COLS), cells: String(MAX_TABLE_IMPORT_CELLS) }),
-          'error',
-        );
-        return;
-      }
-      const { matrix } = read;
+      const matrix = await readCsvMatrixOrToast(file);
+      if (!matrix) return;
       const stem = file.name.replace(/\.(csv|tsv)$/i, '');
       createUnlinkedTable(ydoc, matrix, stem);
       // No temp ref / no optimistic card — a table is not a reference; the badge appears

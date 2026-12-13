@@ -7,8 +7,7 @@ import { create } from 'zustand';
 
 vi.mock('./streaming', () => ({
   streamCompletion: vi.fn(),
-  flushStreaming: () => ({}),
-  emptyStreaming: () => ({ messageId: null, content: '', controller: null }),
+  emptyStreaming: () => ({ messageId: null, controller: null }),
   adoptOpenTurn: vi.fn(),
   hasOpenHarnessTurn: vi.fn(() => false),
   markHarnessTurnAborted: vi.fn(),

@@ -19,7 +19,7 @@ interface TreeHighlightInput {
   snapshotDocId: string | undefined;
 }
 
-export const NO_HIGHLIGHT: TreeHighlight = {
+const NO_HIGHLIGHT: TreeHighlight = {
   activeId: null,
   refParentId: null,
   refSourceId: null,

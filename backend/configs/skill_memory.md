@@ -109,7 +109,7 @@ Same shapes for `save_chat_facts` and `apply_memory_verdicts`:
 
 **Read before you invent.** Check `merge_candidates` (they carry bodies), then
 `memory_index` or `search_materials` for the same subject under another title;
-`get_memory_facts([id])` reads a body (re-call the `deferred` ids).
+`get_memory_facts(fact_ids)` reads a body (re-call with the `deferred` `fact_id`s).
 
 **A false merge is worse than a missed one** — it fuses two facts irreversibly. Before
 merging two stored facts, show both to the user.

@@ -157,7 +157,7 @@ async def _refuse_open_subtasks(
     # reading every descendant's live text.
     """
     open_tasks = [
-        {"id": did, "title": by_id[did].get("title"),
+        {"document_id": did, "title": by_id[did].get("title"),
          "status": by_id[did]["props"].get("status")}
         for did in await get_descendant_ids(document_id, project_id)
         if _is_task_row(by_id.get(did))

@@ -37,7 +37,7 @@ const TIER_SUBJECTS = [PUBLIC_SUBJECT, HIDDEN_SUBJECT, TOOLS_SUBJECT];
 /** A subject that is a group grant, not a tier marker. */
 const isGroupGrant = (s: string) => !TIER_SUBJECTS.includes(s);
 
-export function tierOf(subjects: string[]): Tier {
+function tierOf(subjects: string[]): Tier {
   if (subjects.includes(HIDDEN_SUBJECT)) return 'hidden';
   if (subjects.includes(TOOLS_SUBJECT)) return 'tools';
   return subjects.includes(PUBLIC_SUBJECT) ? 'public' : 'private';
@@ -45,7 +45,7 @@ export function tierOf(subjects: string[]): Tier {
 
 /** The full subject list a tier change PUTs: Hidden and Tools carry no grant
  * (the server parks them); leaving Hidden/Tools restores the parked groups. */
-export function subjectsForTier(subjects: string[], parked: string[], tier: Tier): string[] {
+function subjectsForTier(subjects: string[], parked: string[], tier: Tier): string[] {
   const current = subjects.filter(isGroupGrant);
   const grants = current.length ? current : parked;
   const byTier: Record<Tier, string[]> = {

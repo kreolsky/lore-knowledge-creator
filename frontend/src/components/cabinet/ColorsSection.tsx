@@ -10,6 +10,7 @@ import { buildColorBackup, parseColorBackup, readDefaultColor } from '../../them
 import { contrastRatio } from '../../theme/color-math';
 import { Button, CenterHeading, ColorField, IconButton, Modal } from '../ui';
 import { useTranslation, type TranslationKey } from '../../i18n';
+import { downloadBlob } from '../../utils/download';
 
 /** Rows that show a WCAG warning, and the backgrounds they are checked against. */
 const CONTRAST_CHECKS: Record<string, string[]> = {
@@ -25,12 +26,7 @@ function readDefaults(): Record<string, string> {
 }
 
 function downloadBackup(overrides: ColorOverrides): void {
-  const url = URL.createObjectURL(new Blob([buildColorBackup(overrides)], { type: 'application/json' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'lore-colors.json';
-  a.click();
-  URL.revokeObjectURL(url);
+  downloadBlob(new Blob([buildColorBackup(overrides)], { type: 'application/json' }), 'lore-colors.json');
 }
 
 /** WHY: an imperative picker — the file input never renders, so no raw <input> in JSX. */

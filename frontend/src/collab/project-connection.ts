@@ -18,6 +18,7 @@ import { logCollabEvent } from './collab-log';
 import { emit } from '../events';
 import { WS_EVENT_TYPES, type EventMap, type WsEventKey } from '../events/event-types';
 import { t } from '../i18n';
+import { isString } from './yjs-events';
 
 const HEARTBEAT_INTERVAL_MS = 30_000;
 
@@ -37,8 +38,6 @@ export interface ProjectWsCallbacks {
   onStatusChange: (status: WsStatus) => void;
   onError: (message: string) => void;
 }
-
-function isString(v: unknown): v is string { return typeof v === 'string'; }
 
 export class ProjectConnection {
   private ws: WebSocket | null = null;

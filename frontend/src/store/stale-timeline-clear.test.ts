@@ -1,6 +1,6 @@
 /**
  * Session-switch sites must clear the published timeline
- * (SYSTEM: dsh-conversation store fields: conversation/turnRanges/turnStartSeq).
+ * (SYSTEM: dsh-conversation store fields: conversation/turnRows/sessionRows/turnStartSeq).
  *
  * Repro (reported flash): exit a chat to the list (startGhostChat), send a new
  * message — the ghost materializes (insertAndPinSession via createSession) and
@@ -94,10 +94,11 @@ function seedStaleTimeline() {
   });
   useChatStore.setState({
     conversation: [
-      { key: 'n1', kind: 'assistant/message', anchorSeq: 3, data: { text: 'old' } },
-      { key: 'n2', kind: 'reasoning', anchorSeq: 5, data: { text: 'old-thought' } },
+      { key: 'n1', kind: 'assistant/message', anchorSeq: 3, turn: 0, data: { text: 'old' } },
+      { key: 'n2', kind: 'reasoning', anchorSeq: 5, turn: 0, data: { text: 'old-thought' } },
     ],
-    turnRanges: { 'old-assistant': { min: 3, max: 5 } },
+    turnRows: { 0: 'old-assistant' },
+    sessionRows: { 4: 'old-assistant' },
     turnStartSeq: null,
   });
 }
@@ -105,7 +106,8 @@ function seedStaleTimeline() {
 function expectTimelineCleared() {
   const s = useChatStore.getState();
   expect(s.conversation).toEqual([]);
-  expect(s.turnRanges).toEqual({});
+  expect(s.turnRows).toEqual({});
+  expect(s.sessionRows).toEqual({});
   expect(s.turnStartSeq).toBeNull();
 }
 
@@ -234,6 +236,6 @@ describe('session-switch sites clear the published timeline', () => {
     // the unconditional watcher would wipe to []).
     expect(s.conversation.length).toBeGreaterThan(0);
     expect(s.conversation.some(n => n.kind === 'assistant-step')).toBe(true);
-    expect(s.turnRanges.a1).toEqual({ min: 5, max: 6 });
+    expect(s.turnRows).toEqual({ 0: 'a1' });
   });
 });

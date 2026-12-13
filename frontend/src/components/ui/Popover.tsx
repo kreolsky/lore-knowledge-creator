@@ -33,7 +33,7 @@ import {
 } from 'react';
 import { useClickOutside } from '../../hooks/useClickOutside';
 
-export interface PopoverCtx {
+interface PopoverCtx {
   close: () => void;
   activeIndex: number;
 }

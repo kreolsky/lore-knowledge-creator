@@ -3,23 +3,18 @@
 # SYSTEM: tool-api — import surface (import_file).
 # ARCH:
 # ONE thin wrapper around ONE shared `_import_document` core, discriminated by
-# `is_reference` (exactly as create_document already discriminates doc vs reference).
-# The core funnels every supported input through the EXISTING import pipeline
-# (is_text_bytes gate → conditional normalize_markdown → docx converter →
-# extract_and_replace_images) + the widget's binary save path, then the
-# single-source-of-truth record factory (create_document_via_collab /
-# create_reference_via_collab / save_upload). No new business logic.
+# `is_reference`. The core funnels every supported input through the import
+# pipeline (is_text_bytes gate → conditional normalize_markdown → docx converter →
+# extract_and_replace_images) + the widget's binary save path, then the record
+# factory (create_document_via_collab / create_reference_via_collab / save_upload).
 #
 # Auto-only on BOTH surfaces (no ProposalKind), hence refused under the system
-# root: the bytes are user-supplied data, not a text edit to confirm — a multi-MB blob has no place in a proposal, and the
-# agent gets the result immediately. MCP force-auto + the read-only key gate live
-# in dispatch.py, so this
-# handler applies directly (no _resolve_apply_or_force / no confirm branch).
+# root: the bytes are user-supplied data, not a text edit to confirm — a multi-MB
+# blob has no place in a proposal. MCP force-auto + the read-only key gate live
+# in dispatch.py, so this handler applies directly.
 #
-# Plain `content` (authored text) is NOT a
-# tool input — authored text goes to create_document. The `content` parameter on
-# `_import_document` is retained because `_resolve_sandbox_path` produces it for a
-# text/.md file read from the workspace (a FILE import, not authored text).
+# Authored text is NOT a tool input — it goes to create_document. `content` on
+# `_import_document` carries a text/.md file read from the workspace.
 #
 # Import DAG: imports _router + _common only; reaches tool_api_surface (record
 # factories) + files_util (save_upload) + files (extract_and_replace_images) +
@@ -73,9 +68,8 @@ def _default_title(filename: str) -> str:
     return stem.strip() or "Untitled"
 
 
-# The 400 detail every "a binary is never a document" rejection shares (the .zip
-# extension dispatch and the image/audio fallback below) — ONE literal so the two
-# sites cannot drift. Names node_type as the fix (see the test pinning the wording).
+# The 400 detail every "a binary is never a document" rejection shares — ONE
+# literal so the sites cannot drift. Names node_type as the fix.
 _BINARY_NOT_A_DOCUMENT_DETAIL = (
     "Binary (image/audio/archive) is not a document; pass "
     "node_type: \"reference\" to upload it as a reference"
@@ -87,12 +81,10 @@ _BINARY_NOT_A_DOCUMENT_DETAIL = (
 async def _sandbox_path_max_bytes(filename: str) -> int:
     """Pick the size cap for a sandbox_path read from the filename's media category.
 
-    # WHY: the cap is decided from the EXTENSION
-    # (extension → mime → media type → its existing cap), NOT from magic — magic
-    # validation needs the bytes, and reading a 2 GB file to learn its type is the
-    # OOM risk the stat-before-read cap exists to prevent. Reuses mime_for_filename
-    # + the existing MAX_*_SIZE_MB settings; no new constants. The existing
-    # post-decode caps in _import_document still apply (defense in depth).
+    # WHY: the cap is decided from the EXTENSION (extension → mime → media type
+    # → its cap), NOT from magic — magic needs the bytes, and reading a 2 GB file
+    # to learn its type is the OOM risk the stat-before-read cap exists to
+    # prevent. The post-decode caps in _import_document still apply.
     """
     caps = await settings.get_all([
         "MAX_DOCX_SIZE_MB", "MAX_ARCHIVE_SIZE_MB", "MAX_IMAGE_SIZE_MB",
@@ -115,16 +107,13 @@ async def _sandbox_path_max_bytes(filename: str) -> int:
 async def _decode_base64(content_base64: str) -> bytes:
     """Decode a (whitespace-tolerant) base64 string; 400 on malformed input.
 
-    # ARCH (memory-DoS guard): the base64 is fully resident as a Python str (Pydantic
-    # parsed it from the agent/MCP JSON args) and decode allocates a second ~0.75×
-    # buffer, so cap the encoded length BEFORE allocating the decoded bytes — bigger
-    # than every post-decode cap (docx/image/audio, read per-call so test
-    # monkeypatches apply), accounting for the ~4/3 base64 expansion. The
-    # format-specific caps still govern stored size. Note this cap is NOT what bounds
-    # the MCP path: /mcp is not in main._UPLOAD_PATHS, so the 1MB _JSON_MAX_BYTES
-    # middleware refuses such a body long before this guard is reached — which is why
-    # anything larger (all audio) uses the signed-URL transport in
-    # mcp_gateway/upload.py instead of this argument.
+    # ARCH (memory-DoS guard): decode allocates a second ~0.75× buffer next to the
+    # resident str, so cap the encoded length BEFORE decoding — above every
+    # post-decode cap (read per-call so test monkeypatches apply), allowing for
+    # the ~4/3 expansion. The format-specific caps still govern stored size. On
+    # MCP the 1MB _JSON_MAX_BYTES middleware refuses such a body first (/mcp is
+    # not in main._UPLOAD_PATHS); larger files use the signed-URL transport in
+    # mcp_gateway/upload.py.
     """
     caps = await settings.get_all([
         "MAX_ARCHIVE_SIZE_MB", "MAX_DOCX_SIZE_MB", "MAX_AUDIO_SIZE_MB",
@@ -146,19 +135,14 @@ async def _resolve_attachment(
     message) to (content_base64, filename). In-chat-agent ONLY — the address is
     never advertised over MCP and MCP sets no session_id.
 
-    # ARCH: the attachment is resolved here in the DURABLE backend, not in the
-    # dsh driver's transient prompt state. Why: tsx-watch over the macOS Docker
-    # bind mount silently missed the driver edit, breaking the feature with a
-    # confusing 422 — a resolution that depends on the driver's live reload is
-    # too fragile. The backend resolves from the persisted message row so a
-    # missed reload can't silently regress it. The resolved bytes then flow
-    # through the EXISTING binary path (_create_binary_reference) — no new
-    # business logic.
+    # ARCH: the attachment is resolved here from the persisted message row, not
+    # in the dsh driver's transient prompt state — a resolution that depends on
+    # the driver's live reload is too fragile. The bytes then flow through the
+    # binary path (_create_binary_reference).
 
     # WHY (which message): the model ADDRESSES the message by id — the prompt
-    # marker (`[attached images: message_id=…, count=N …]`, completions_turn)
-    # for image turns, an `images: N` recall read or `view_chat_image` meta for
-    # everything the prompt no longer carries. Admission is the chat-recall
+    # marker (`[attached images: message_id=…, count=N …]`) for image turns, an
+    # `images: N` recall read or `view_chat_image` meta otherwise. Admission is the chat-recall
     # pack's ONE chain (`admit_chat_message`, own_conversation=True): the
     # calling conversation is admitted wholesale (any turn, any branch), every
     # other message runs the recall wall — the off-switch included.
@@ -178,8 +162,7 @@ async def _resolve_attachment(
     # INVARIANT(security): attachments are read only from a session the caller
     # OWNS. Why: the admission below keys the own-conversation arm on the raw
     # X-Agent-Session-Id value — without this check a caller tagging another
-    # user's session id silently imported THAT user's attached images
-    # (cross-user image read). Refused with the same 400 the absent header
+    # user's session id would import THAT user's attached images. Refused with the same 400 the absent header
     # gets: "not a resolvable chat session of yours" is one condition with
     # several spellings, and none may leak what the other session holds.
     if await owned_session_row(ctx) is None:
@@ -210,20 +193,16 @@ async def _resolve_attachment(
     if not sep or "base64" not in header:
         raise HTTPException(status_code=400, detail="Attached image is not a base64 data URI")
     mime = header[len("data:"):].split(";")[0] or "application/octet-stream"
-    # Derive the extension from the data-URI mime (the source of truth on THIS path
-    # — the bytes are persisted alongside their mime header). IMAGE_EXT_BY_MIME is
-    # the single-source ext map and enforces the project's jpg-not-jpeg convention
-    # (image/jpeg → "jpg"); the subtype fallback covers a mime with no ext entry.
+    # Extension from the data-URI mime via IMAGE_EXT_BY_MIME (image/jpeg → "jpg");
+    # the subtype fallback covers a mime with no entry.
     ext = IMAGE_EXT_BY_MIME.get(mime) or (mime.split("/")[1] if "/" in mime else "bin")
     # WHY: on the attachment path the extension ALWAYS comes from the
     # data-URI mime; a model-supplied `filename` contributes its STEM ONLY.
     # Why: the model cannot see the bytes, so its filename is always a GUESS, while
-    # the backend ALREADY KNOWS the true mime (the persisted data-URI header). A
-    # guess that won over the known truth failed magic validation ~always (telemetry:
-    # import_file 3 ok / 5 error; the 3 ok were lucky ext guesses). This path has
-    # regressed twice, so the rule is pinned here. The filename-as-stem rule does
-    # NOT leak to content_base64 / sandbox_path, where the extension IS the only type
-    # signal — the change stays inside _resolve_attachment.
+    # the backend ALREADY KNOWS the true mime (the persisted data-URI header); a
+    # guess that wins over it fails magic validation. This path has regressed
+    # twice, so the rule is pinned here. It does NOT apply to sandbox_path, where
+    # the extension IS the only type signal.
     # Example: character_art.png + jpeg bytes → character_art.jpg.
     stem = os.path.splitext(os.path.basename((filename or "").strip()))[0]
     resolved_filename = f"{stem}.{ext}" if stem else f"chat-image-{index}.{ext}"
@@ -234,20 +213,13 @@ def _categorise_upload_bytes(raw: bytes, filename: str) -> tuple[str | None, str
     """bytes → the import dispatcher's input form: (content, content_base64),
     exactly one populated.
 
-    # ARCH: extracted from
-    _resolve_sandbox_path, which inlined this categoriser for the sandbox byte
-    channel — the widget upload route now shares it so BOTH external byte
-    channels (agent workspace file, widget multipart) route a file to
-    _import_document identically.
+    # ARCH: shared by BOTH external byte channels (agent workspace file, widget
+    multipart), so they route a file to _import_document identically.
 
-    # WHY branch on category rather than always returning base64:
-    `content_base64` in _import_document is hardwired to mean binary/.docx (it
-    never runs normalize_markdown). A text/.md file MUST go through `content` so
-    the shared text gate (is_text_bytes) + the conditional normalize_markdown
-    run — handing it through base64 would misroute it to the binary path and 400
-    a .md as "binary is not a document". The category is read from the EXTENSION
-    (not magic — magic needs the bytes, and reading a 2 GB file to learn its type
-    is the OOM risk the stat-before-read cap exists to prevent).
+    # WHY branch on category: `content_base64` in _import_document means
+    binary/.docx (it never runs normalize_markdown). A text/.md file MUST go
+    through `content` so is_text_bytes + the conditional normalize_markdown run.
+    The category is read from the EXTENSION (see _sandbox_path_max_bytes).
 
     An extension that claims text but whose bytes are binary (is_text_bytes
     fails) is handed to base64 so _import_document rejects it with its own
@@ -274,12 +246,9 @@ async def _resolve_sandbox_path(
     """Resolve `sandbox_path` (a file already in the workspace) to the right import
     form. Returns (content, content_base64) with exactly one set.
 
-    # ARCH: the SFTP outbound form. The backend reads the
-    # workspace file over SFTP — NOT exec, so the bytes bypass MAX_OUTPUT_CHARS and
-    # never inflate 33% over base64-on-stdout. The per-form console gate rides on
-    # read_workspace_file itself (it calls _require_console_key), so this resolution
-    # refusing a non-console key IS the per-form gate — content_base64 still serves
-    # those keys.
+    # ARCH: the backend reads the workspace file over SFTP — NOT exec, so the
+    # bytes bypass MAX_OUTPUT_CHARS and never inflate over base64-on-stdout. The
+    # console gate rides on read_workspace_file (_require_console_key).
     """
     from routes.tool_api.sandbox.files import read_workspace_file
 
@@ -292,9 +261,8 @@ async def _convert_docx_sync(data: bytes, filename: str) -> str:
     """Synchronously convert a .docx (ZIP) to Markdown via the stateless converter.
 
     # WHY: safe in the web process under MAX_DOCX_SIZE_MB + WEB_CONVERTER_TIMEOUT
-    # (proven by extract-text). MCP has no status-poll tool, so the agent gets the
-    # result immediately — no async convert_docx_task path. Mirrors
-    # routes.files.extract_text_for_insert's docx branch.
+    # (as extract-text). MCP has no status-poll tool, so the agent gets the
+    # result immediately — no async convert_docx_task path.
     """
     try:
         return await post_docx_to_converter(data, filename, timeout=WEB_CONVERTER_TIMEOUT)
@@ -338,7 +306,7 @@ async def _create_binary_reference(
     Archives land as `media_type: "file"` (generic downloadable binary): no
     thumbnail, no transcription, processing_status None.
 
-    `author_name` (S1): the DISPLAY-axis byline (agent key label at the surface);
+    `author_name`: the DISPLAY-axis byline (agent key label at the surface);
     None keeps the user's name.
 
     # WHY: MIME is sniffed from the filename EXTENSION (the widget's
@@ -456,7 +424,7 @@ async def _import_document(
     """Shared import executor — ONE pipeline, branched on `is_reference` at the
     record factory.
 
-    `author_name` (S1): the DISPLAY-axis byline for every reference this import
+    `author_name`: the DISPLAY-axis byline for every reference this import
     creates (the making agent key's label at the surface); None keeps the user's
     name. `created_by` (rights axis) always stays the user id.
 
@@ -467,9 +435,8 @@ async def _import_document(
         → normalize_markdown (always for docx); else binary image/audio
         (reference-only, gated by `binary_allowed`).
 
-    The cleaned Markdown then hits extract_and_replace_images and the
-    single-source-of-truth record factory (create_document_via_collab /
-    create_reference_via_collab). Caller owns the project-access check; the
+    The cleaned Markdown then hits extract_and_replace_images and the record
+    factory. Caller owns the project-access check; the
     factory re-checks parent/host validity + scope.
 
     # INVARIANT (shared with every import entry point — upload-markdown,
@@ -496,8 +463,8 @@ async def _import_document(
         # INVARIANT (zip/docx collision): archive dispatch runs on the EXTENSION
         # and BEFORE the docx magic check — .zip and .docx share the PK\x03\x04
         # signature, so magic-first would funnel every archive into the docx
-        # converter (a confusing 502). The extension carries the intent: a docx
-        # renamed .zip is an archive; a .zip never reaches the converter.
+        # converter. The extension carries the intent: a docx renamed .zip is an
+        # archive; a .zip never reaches the converter.
         if filename.lower().endswith(".zip"):
             if not binary_allowed:
                 raise HTTPException(
@@ -515,7 +482,7 @@ async def _import_document(
             text = normalize_markdown(await _convert_docx_sync(raw, filename))
             markdown_body = True
         else:
-            # binary image/audio — reference-only path (part1 Commit B fold-in).
+            # binary image/audio — reference-only path.
             if not binary_allowed:
                 raise HTTPException(
                     status_code=400, detail=_BINARY_NOT_A_DOCUMENT_DETAIL,
@@ -589,20 +556,13 @@ async def tool_import_file(
     requires node_type="reference" (a binary is never a document); the error names
     the fix.
     Reversible in the Lore History panel for a document body / markdown reference;
-    binary references are deleted separately.
-
-    Plan tool-surface-consolidation Step 2b: merges upload_document +
-    upload_reference. D2: authored text is NOT an input (use create_document) —
-    only `content_base64` / `sandbox_path` / `message_id` + `attachment_index`
-    reach the pipeline.
+    binary references are deleted separately. Authored text is NOT an input
+    (use create_document).
     """
     user = ctx["user"]
     await require_full_project_access(ctx["project_id"], user, "create")
-    # content_base64 is no longer a tool input (the model cannot author
-    # bytes). It is produced INTERNALLY by the two byte channels: attachment_index
-    # (an attached chat image) and sandbox_path (a workspace file, which may also
-    # produce `content` for text/.md). `_import_document` still accepts it as an
-    # internal parameter — only the surface input is gone.
+    # content/content_base64 are produced INTERNALLY by the two byte channels
+    # (the model cannot author bytes).
     content_base64: str | None = None
     filename = body.filename
     # Resolution order: message_id + attachment_index (a stored chat image) →
@@ -611,24 +571,18 @@ async def tool_import_file(
     # input form was supplied.
     content: str | None = None
     if body.attachment_index is not None:
-        # Resolve the addressed image's bytes here (durable), then let the
-        # existing binary path handle it. The attachment form only makes sense
-        # for a reference (an image is never a document); a non-reference call
-        # is rejected below by binary_allowed=False, so this stays consistent.
+        # An image is never a document: a non-reference call is rejected below
+        # by binary_allowed=False.
         content_base64, filename = await _resolve_attachment(
             ctx, body.message_id or "", body.attachment_index, filename,
         )
     elif body.sandbox_path is not None:
-        # Resolve the workspace file via SFTP (console gate rides inside
-        # read_workspace_file). Branches on category: text → content, binary/docx
-        # → content_base64. A text/.md sandbox file flows through `content` so the
-        # shared text gate + conditional normalize_markdown still run.
+        # text → content, binary/docx → content_base64 (see _categorise_upload_bytes).
         content, content_base64 = await _resolve_sandbox_path(
             ctx, body.sandbox_path, filename,
         )
-    # node_type is the ONLY kind name; parent_id is BOTH placements (tree parent
-    # for a document, host for a reference) — discriminated here so the shared
-    # executor keeps its internal parameter shape unchanged.
+    # parent_id is BOTH placements (tree parent for a document, host for a
+    # reference) — discriminated here into the executor's parameters.
     is_reference = body.node_type == "reference"
     # Auto-only, so refused under the system root (either placement).
     placement = resolve_scoped_parent(ctx.get("scope_root"), body.parent_id)
@@ -660,7 +614,7 @@ async def tool_import_file(
         project_id=ctx["project_id"],
         user=user,
         scope_root=ctx.get("scope_root"),
-        # S1: the byline is the making key's label (owner's name when the key has
+        # The byline is the making key's label (owner's name when the key has
         # none — internal/blank). Rights axis (created_by) is unchanged.
         author_name=agent_author_name(ctx),
     )
@@ -674,9 +628,7 @@ async def tool_reprocess_reference(
     its binary in the sandbox.
 
     Agent-only (never on MCP): the wipe of `content` is not History-recoverable for a
-    reference, so confirmation is the gate. The dsh driver builds the request URL
-    generically from the tool name, so this route IS the wiring (parity with
-    import_file). Delegates to the shared `_reprocess_reference` core (routes.files),
+    reference, so confirmation is the gate. Delegates to the shared `_reprocess_reference` core (routes.files),
     reused by the REST retry endpoint; project access is checked here (the tool's
     edge), the access check is deliberately NOT unified with the REST edge.
     """

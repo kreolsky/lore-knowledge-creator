@@ -67,7 +67,7 @@ export interface EditorExtensionDeps {
  * global markdownActionRegistry) because it needs the view's per-instance
  * renderCompartment.
  */
-export function makeRawModeToggle(
+function makeRawModeToggle(
   renderCompartment: Compartment,
   rawModeRef: { current: boolean },
   renderExt: Extension,

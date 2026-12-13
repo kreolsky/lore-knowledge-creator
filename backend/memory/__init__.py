@@ -28,15 +28,15 @@
 # Memory writes therefore go through the Tool-API surface, which threads
 # `ctx["scope_root"]` on every branch including the proposal-apply one.
 
-# INVARIANT(one-door) [D9]: a fact document (`is_memory = true`) is created ONLY
-# through the apply path (`memory._apply_resolution._create_fact`). Pinned by a test
-# that reads the source. The body, content routing and embedding all flow from the
-# single document model above; nothing else mints a fact row.
+# INVARIANT(corruption): a fact document (`is_memory = true`) is created ONLY
+# through the apply path (`memory._apply_resolution._create_fact`).
+# Why: nothing else mints a fact row — the body, content routing and embedding all
+# flow from that one path. Pinned by a test that reads the source.
 
-# INVARIANT(journal) [D8]: every fact is stamped with its typed source
-# (`mem.provenance.sources` — `{kind: "reference", id}` or `{kind: "chat",
-# id}`, server-stamped, never agent-supplied), so the knowledge base is
-# attributable to its material at query time. References are NOT immutable
+# INVARIANT(persisted): every fact is stamped with its typed source, `mem.provenance.sources`.
+# Why: so the knowledge base is attributable to its material at query time.
+# Shape: `{kind: "reference", id}` or `{kind: "chat", id}`, server-stamped, never
+# agent-supplied. References are NOT immutable
 # (operator-confirmed): a rebuild re-runs over the document's CURRENT content,
 # so a reference-sourced fact is rebuildable that way. A chat-sourced fact
 # has no consolidation loop to re-derive it — it is PRIMARY data, and memory

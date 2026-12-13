@@ -106,7 +106,7 @@ export interface DragOutsideTarget {
  * inward (`>` at the left end, `<` at the right end), identical for both
  * panels. It also carries the "inside" squiggle — `placeDropIndicator` shows
  * either the line with its chevrons or the squiggle. */
-export function createDropIndicator(): HTMLElement {
+function createDropIndicator(): HTMLElement {
   const el = document.createElement('div');
   el.setAttribute('data-drop-indicator', '');
   Object.assign(el.style, {
@@ -145,7 +145,7 @@ export function rowDropLine(rect: DOMRect, before: boolean): Pick<DragDropTarget
  * line's end by half. With `pos.nest` the element becomes the "inside" squiggle:
  * the same stroke running down from `nest.top` to `nest.bottom` at `lineLeft`,
  * straight except for a chevron-sized arrow at mid-height pointing at the row. */
-export function placeDropIndicator(
+function placeDropIndicator(
   el: HTMLElement,
   pos: Pick<DragDropTarget, 'lineLeft' | 'lineRight' | 'lineY' | 'nest'>,
 ): void {
@@ -215,7 +215,7 @@ export async function patchSiblingReorder(
  * re-buckets in the same set — no flash of the old bucket), the server response
  * reconciles both, and an error rolls BOTH back + toasts. ws:document_moved
  * re-applies the authoritative values on every client (idempotent here). */
-export async function patchDocumentMove(
+async function patchDocumentMove(
   id: string,
   parentId: string | null,
   afterId: string | null,

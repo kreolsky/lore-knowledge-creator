@@ -5,6 +5,7 @@
  * of `gfm-table-import.ts`, which handles the markdown pipe-table format). A `.csv`/`.tsv`
  * file is parsed into a `string[][]` matrix that feeds `createTable`; no `Y.Doc` here (pure
  * functions — mirrors the gfm import's separation of parse vs. CRDT write).
+ * `readCsvMatrixOrToast` is the one impure wrapper: it toasts a refusal for both import paths.
  *
  * INVARIANT: `parseCsv` is the inverse of `serializeTableCsv` for any matrix whose serialized
  * body is NON-empty. Why: an import→edit→export round-trip must not corrupt cell content; the
@@ -16,24 +17,28 @@
  * a quoted field, line terminator is CRLF on the wire (LF accepted on input).
  */
 
+import { useAppStore } from '../../../store/app-store';
+import { t } from '../../../i18n';
+import { MAX_MARKDOWN_SIZE_MB } from '../../references/ref-utils';
+
 /** Reject an import above this many rows (CRDT-safety: each cell is a Y.Text). */
-export const MAX_TABLE_IMPORT_ROWS = 5000;
+const MAX_TABLE_IMPORT_ROWS = 5000;
 /** Reject an import above this many columns (max-width across all rows). */
-export const MAX_TABLE_IMPORT_COLS = 200;
+const MAX_TABLE_IMPORT_COLS = 200;
 /**
  * Reject an import above this many CELLS total (rows × cols). Why: `createTable` allocates a
  * Y.Map + Y.Text per cell synchronously in one transact; 100k cells is a sub-second build,
  * while the row/col caps alone would permit a 1M-cell (multi-second) import freeze.
  */
-export const MAX_TABLE_IMPORT_CELLS = 100_000;
+const MAX_TABLE_IMPORT_CELLS = 100_000;
 
-const BOM = '\uFEFF';
+export const BOM = '\uFEFF';
 
 /**
  * Pick the delimiter for a `.csv` by counting `,` `;` `\t` on the first non-empty line and
  * returning the most frequent one (covers European `;`-CSV). Falls back when none is present.
  */
-export function sniffDelimiter(text: string, fallback: string): string {
+function sniffDelimiter(text: string, fallback: string): string {
   const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
   const first = lines.find((l) => l.length > 0);
   if (!first) return fallback;
@@ -57,7 +62,7 @@ export function sniffDelimiter(text: string, fallback: string): string {
  * quotes, CRLF + LF. Strips a leading UTF-8 BOM. Returns ragged rows (no padding —
  * `createTable` pads to max width).
  */
-export function parseCsv(text: string, delimiter: string): string[][] {
+function parseCsv(text: string, delimiter: string): string[][] {
   const src = text.replace(/^\uFEFF/, '');
   if (src.length === 0) return [];
   const rows: string[][] = [];
@@ -151,9 +156,10 @@ export function serializeTableCsv(model: { rows: string[][] }, delimiter = ','):
 /**
  * Read a dropped/picked .csv/.tsv into a matrix within the import limits. `.tsv` is
  * tab-delimited by name; anything else is sniffed with a comma fallback. Callers own
- * the toast and the table creation (unlinked vs anchored at a drop position).
+ * the toast and the table creation (unlinked vs anchored at a drop position) —
+ * `readCsvMatrixOrToast` is the toasting wrapper both import paths use.
  */
-export async function readCsvForImport(file: File): Promise<{ matrix: string[][] } | { refusal: 'tooLarge' | 'empty' }> {
+async function readCsvForImport(file: File): Promise<{ matrix: string[][] } | { refusal: 'tooLarge' | 'empty' }> {
   const text = await file.text();
   const delimiter = file.name.toLowerCase().endsWith('.tsv') ? '\t' : sniffDelimiter(text, ',');
   const matrix = parseCsv(text, delimiter);
@@ -162,4 +168,25 @@ export async function readCsvForImport(file: File): Promise<{ matrix: string[][]
   const cols = matrix.reduce((m, r) => Math.max(m, r.length), 0);
   if (rows > MAX_TABLE_IMPORT_ROWS || cols > MAX_TABLE_IMPORT_COLS || rows * cols > MAX_TABLE_IMPORT_CELLS) return { refusal: 'tooLarge' };
   return { matrix };
+}
+
+/**
+ * The import paths' shared front: size gate, read, refusal toast. Null = refused and
+ * already toasted. A read error throws — the caller's catch owns the failure toast.
+ */
+export async function readCsvMatrixOrToast(file: File): Promise<string[][] | null> {
+  const { showToast } = useAppStore.getState();
+  if (file.size > MAX_MARKDOWN_SIZE_MB * 1024 * 1024) {
+    showToast(t('fileTooLargeMarkdown', { limit: String(MAX_MARKDOWN_SIZE_MB) }));
+    return null;
+  }
+  const read = await readCsvForImport(file);
+  if ('refusal' in read) {
+    showToast(
+      read.refusal === 'empty' ? t('csvEmpty') : t('csvTooLarge', { rows: String(MAX_TABLE_IMPORT_ROWS), cols: String(MAX_TABLE_IMPORT_COLS), cells: String(MAX_TABLE_IMPORT_CELLS) }),
+      'error',
+    );
+    return null;
+  }
+  return read.matrix;
 }

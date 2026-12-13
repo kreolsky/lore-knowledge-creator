@@ -393,6 +393,7 @@ export function Editor({ entity, role = 'primary', hideBanner = false }: EditorP
   // [snapshotPreview] effect — checkpoint content on snapshot enter.
   // Per-document dedup in checkpointContent prevents double WS flush under React strict mode.
   // A persist failure toasts in content-sync; nothing to act on here.
+  // WHY: fires on preview ENTER only; checkpoint is read at that moment, its identity is no trigger.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!snapshotPreview) return;

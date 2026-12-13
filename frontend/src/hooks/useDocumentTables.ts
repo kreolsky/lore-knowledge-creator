@@ -61,7 +61,6 @@ export function useDocumentTables(documentId: string | null | undefined): Return
       ydoc.destroy();
     }
     // publicDoc object identity covers document_id + content + tables_json.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPublicShare, documentId, publicDoc]);
 
   useEffect(() => {

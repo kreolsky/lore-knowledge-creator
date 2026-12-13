@@ -320,7 +320,7 @@ def split_results_errors(rows: list[dict], where: dict, limit: int) -> dict:
         if error:
             if len(errors) < 20:
                 errors.append({
-                    "id": row.get("id"), "title": row.get("title"),
+                    "document_id": row.get("id"), "title": row.get("title"),
                     "error": error,
                 })
             continue
@@ -329,7 +329,7 @@ def split_results_errors(rows: list[dict], where: dict, limit: int) -> dict:
             continue
         if len(results) < limit:
             results.append({
-                "id": row.get("id"), "title": row.get("title"),
+                "document_id": row.get("id"), "title": row.get("title"),
                 "parent_id": row.get("parent_id"), "props": props,
             })
     return {"results": results, "header_errors": errors}

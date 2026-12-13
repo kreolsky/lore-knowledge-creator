@@ -60,14 +60,14 @@ async def _merge_candidates_for_reference(
 async def _attach_candidate_bodies(
     db, project_id: str, candidates: list[dict],
 ) -> list[dict]:
-    """Give each merge candidate its BODY — `{id, text}` — so the agent can judge
+    """Give each merge candidate its BODY — `{fact_id, text}` — so the agent can judge
     merge-vs-new without an extra call.
 
     # ARCH: candidates are ranked over FACTS and adjudicated per fact, so each
     # candidate carries its own body (the fact-doc's `content`). A fact IS one fact,
-    # so there is nothing to page — the whole body rides along, trimmed to id + text.
+    # so there is nothing to page — the whole body rides along, trimmed to fact_id + text.
 
-    Over-budget candidates are marked `body_deferred` and keep their id + title +
+    Over-budget candidates are marked `body_deferred` and keep their fact_id + title +
     score — never silently truncated, which is the same contract `get_memory_facts`
     # honours and for the same reason (a hidden merge candidate is the defect). The
     # first candidate is always served: it is the likeliest duplicate, and deferring it
@@ -91,8 +91,8 @@ async def _attach_candidate_bodies(
     total_chars = 0
     for candidate in candidates:
         body = body_by_id.get(candidate["id"], "")
-        page_chars = len(json.dumps({"id": candidate["id"], "text": body}, ensure_ascii=False))
-        entry = {**candidate}
+        page_chars = len(json.dumps({"fact_id": candidate["id"], "text": body}, ensure_ascii=False))
+        entry = {"fact_id": candidate["id"], **{k: v for k, v in candidate.items() if k != "id"}}
         if out and total_chars + page_chars > budget_chars:
             entry["text"] = ""
             entry["body_deferred"] = True

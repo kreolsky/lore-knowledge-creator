@@ -30,7 +30,7 @@ export interface OriginalFile {
   name: string;
 }
 
-export type DownloadMenuTheme = 'default' | 'green' | 'blue';
+type DownloadMenuTheme = 'default' | 'green' | 'blue';
 
 interface Props {
   documentId: string;

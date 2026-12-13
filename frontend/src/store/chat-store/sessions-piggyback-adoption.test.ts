@@ -122,7 +122,8 @@ describe('the piggyback restore adopts the open turn', () => {
     expect(useChatStore.getState().activeSessionId).toBe('saved-chat');
     // THE regression: the piggyback branch skipped the loadMessages adoption.
     expect(useChatStore.getState().streaming?.messageId).toBe('a1');
-    expect(useChatStore.getState().turnStartSeq).toBe(6);
+    // Exclusive boundary just below the open row's first replayed frame (seq 6).
+    expect(useChatStore.getState().turnStartSeq).toBe(5);
   });
 
   it('the next live frames continue the adopted turn to its terminal', async () => {
@@ -137,7 +138,7 @@ describe('the piggyback restore adopts the open turn', () => {
       { type: 'turn_closed' });
 
     expect(useChatStore.getState().streaming).toBeNull();
-    expect(useChatStore.getState().turnRanges['a1']).toEqual({ min: 6, max: 7 });
+    expect(useChatStore.getState().turnRows).toEqual({ 1: 'a1' });
     expect(useChatStore.getState().messages.find(m => m.message_id === 'a1')?.content)
       .toBe('Hello world');
   });

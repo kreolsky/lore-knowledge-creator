@@ -18,14 +18,14 @@ export interface RemoteUser {
   color: string;
 }
 
-export interface RemoteCursor {
+interface RemoteCursor {
   user: RemoteUser;
   from: number;
   to: number;
 }
 
 /** Pure: group remote cursors by the lines they span (inclusive). */
-export function buildPresenceMap(
+function buildPresenceMap(
   cursors: RemoteCursor[],
   lineNumberAt: (offset: number) => number,
 ): Map<number, RemoteUser[]> {
@@ -56,7 +56,7 @@ function isRemoteUser(v: unknown): v is RemoteUser {
  * `resolve` converts a stored relative position → absolute offset (or null if it
  * no longer maps into the current document). The local client is excluded.
  */
-export function extractRemoteCursors(
+function extractRemoteCursors(
   states: Map<number, Record<string, unknown>>,
   localClientID: number,
   resolve: (rel: unknown) => number | null,
@@ -77,7 +77,7 @@ export function extractRemoteCursors(
 
 // ── CM6 wiring ───────────────────────────────────────────────────────────────
 
-export const setPresence = StateEffect.define<Map<number, RemoteUser[]>>();
+const setPresence = StateEffect.define<Map<number, RemoteUser[]>>();
 
 /** Lines (1-based) → remote users present on them. Read by the gutter marker. */
 export const remotePresenceField = StateField.define<Map<number, RemoteUser[]>>({

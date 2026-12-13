@@ -9,7 +9,7 @@ import type { AxisEntry, ColId, RowId, TableMap, TableV2Parts } from './table-bl
  * matrix projections, move bounds) goes through it or through the cached wrappers.
  * Backend twin: `table_serialize.ordered_axis_ids`.
  */
-export function orderedAxisIds(axis: Y.Map<AxisEntry>): string[] {
+function orderedAxisIds(axis: Y.Map<AxisEntry>): string[] {
   return Array.from(axis.entries())
     .map(([id, entry]) => [String(entry.get('pos')), id] as [string, string])
     .sort(([pa, ia], [pb, ib]) => (pa < pb ? -1 : pa > pb ? 1 : ia < ib ? -1 : 1))

@@ -122,7 +122,7 @@ async def _load_fact_payloads(db, mem_hits: list[RetrievalHit]) -> list[Retrieva
         if body:
             h.snippet = body
         h.sources = [
-            {"id": rid, "title": titles[rid]}
+            {"reference_id": rid, "title": titles[rid]}
             for rid in source_ids.get(h.parent_id, [])
             if rid in titles
         ]

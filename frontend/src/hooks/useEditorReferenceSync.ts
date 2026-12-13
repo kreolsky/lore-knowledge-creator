@@ -17,7 +17,7 @@ import { fetchReferences } from '../editor/editor-utils';
 import { transcludeMap, linkContextChanged, validDocIds, validRefIds, projectRefIds, missingRefIds, type TransclusionEntry } from '../components/editor/live-preview';
 import { parseTarget } from '../components/editor/live-preview/transclusion-grammar';
 import { collectRefIdsFromText } from '../editor/ref-ids';
-import { setsEqual } from '../components/editor/live-preview/set-equality';
+import { setsEqual, entriesEqual, transcludeMapsEqual } from '../components/editor/live-preview/set-equality';
 import { fetchDocumentContent, invalidatePreviewCache, seedDocPreview } from './useDocumentPreview';
 import { fetchRefPreview, seedRefPreview } from './useReferencePreview';
 import { entityYdoc } from '../editor/active-editor';
@@ -28,29 +28,6 @@ import { readModelText } from '../components/editor/live-preview/table-serialize
 function imageRefUrl(ref: Reference): string | null {
   const originalName = ref.file_meta?.original_name;
   return originalName ? `/api/files/${ref.reference_id}/${originalName}` : null;
-}
-
-// Value equality for the RENDERED fields of a TransclusionEntry (source is ownership
-// metadata, not rendering — excluded so a source-only change never forces a rebuild).
-type EntryRender = Pick<TransclusionEntry, 'kind' | 'title' | 'content' | 'imageUrl' | 'fileUrl' | 'fileSize'>;
-function entriesEqual(a: EntryRender, b: EntryRender): boolean {
-  return a.kind === b.kind
-    && a.title === b.title
-    && a.content === b.content
-    && a.imageUrl === b.imageUrl
-    && a.fileUrl === b.fileUrl
-    && a.fileSize === b.fileSize;
-}
-function transcludeMapsEqual(
-  a: ReadonlyMap<string, TransclusionEntry>,
-  b: ReadonlyMap<string, TransclusionEntry>,
-): boolean {
-  if (a.size !== b.size) return false;
-  for (const [k, v] of a) {
-    const ov = b.get(k);
-    if (!ov || !entriesEqual(v, ov)) return false;
-  }
-  return true;
 }
 
 // Carry forward a lazily-fetched body across a metadata-only rebuild.

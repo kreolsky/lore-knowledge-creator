@@ -33,6 +33,7 @@ import { useUIStore } from '../../../../store/ui-store';
 import { useDeletedRefIds } from '../../../../store/deleted-ref-ids';
 import type { HaltReason } from '../../../../types';
 import type { ProcessGroupInfo } from '../../../../dsh/lore-conversation.js';
+import { isSubagentDelegationTool } from '../../../../dsh/lore-conversation.js';
 
 /** One published node, plain-data (the chat store's `conversation` entry). */
 export interface TurnNodeLike {
@@ -64,13 +65,6 @@ function resultText(content: unknown): string {
     }
   }
   return parts.join('\n');
-}
-
-/** dsh's own delegation-name rule (its turn-process fold, the bundle's
- * isSubagentDelegationTool): the shipped `subagent` tool and its configured
- * `subagent_*` variants — the calls that create a child. */
-function isSubagentDelegation(name: string): boolean {
-  return name === 'subagent' || name.startsWith('subagent_');
 }
 
 /** The child a settled delegation call started: its result's presentation
@@ -106,7 +100,7 @@ function ToolCallNode({ data, isStreaming, selfOpening, onOpenRun }: {
   const name = settled
     ? String((block.call as Record<string, unknown> | null)?.name ?? block.callId ?? 'tool')
     : String(block.name ?? 'tool');
-  const child = settled && isSubagentDelegation(name) ? catalogedChild(block, catalog) : null;
+  const child = settled && isSubagentDelegationTool(name) ? catalogedChild(block, catalog) : null;
   let gist = '';
   const argsRaw = settled
     ? String((block.call as Record<string, unknown> | null)?.argsRaw ?? '')

@@ -2,7 +2,7 @@
 
 Covers the anonymous socket through the real route (TestClient): refusals are
 POST-ACCEPT closes (a browser sees the close code, never a failed handshake),
-the ping frame is exactly {"type":"changed"} on note/text triggers, and the
+the ping frame is exactly {"type":"changed","what":…} on note/text triggers, and the
 revalidation list closes the socket on revocations after which nothing pings.
 """
 
@@ -141,27 +141,36 @@ class TestRefusals:
             assert reader.frames == []
 
 
-    @pytest.mark.asyncio
-    async def test_comments_off_share_closed_4003(self, sync_app, client, admin_user, project_with_doc):
-        """The channel exists for notes: a comments-off share refuses 4003."""
-        pid, _, _ = project_with_doc
-        _, token = admin_user
-        doc = await _make_doc(client, token, pid, "Shared", "Text")
-        await _share(client, token, pid, doc, allow_comments=False)
-        async with _connect(sync_app, f"/ws/public/doc/{doc}") as (_ws, reader):
-            assert await reader.wait_close() == 4003
-            assert reader.frames == []
+async def _assert_changed(reader, what: str) -> dict:
+    frame = await reader.wait_frame()
+    assert frame is not None, "no changed frame arrived"
+    # A ping, never a payload: the frame's key set is exactly {"type", "what"}.
+    assert frame == {"type": "changed", "what": what}
+    return frame
 
 
 class TestPings:
 
-    async def _assert_changed(self, reader) -> dict:
-        frame = await reader.wait_frame()
-        assert frame is not None, "no changed frame arrived"
-        # A ping, never a payload: the frame's key set is exactly {"type"}.
-        assert set(frame.keys()) == {"type"}
-        assert frame["type"] == "changed"
-        return frame
+    @pytest.mark.asyncio
+    async def test_comments_off_share_pings_document_never_notes(
+        self, sync_app, client, admin_user, project_with_doc,
+    ):
+        """The channel is the share's liveness, not a notes feature: a
+        comments-off share stays open and pings text/table flushes, while note
+        activity (members-only there) is never signalled."""
+        pid, _, _ = project_with_doc
+        _, token = admin_user
+        doc = await _make_doc(client, token, pid, "Shared", "Text")
+        await _share(client, token, pid, doc, allow_comments=False)
+        async with _connect(sync_app, f"/ws/public/doc/{doc}") as (ws, reader):
+            assert await reader.wait_frame() == {"type": "init"}
+            _portal_emit(ws, "note_message_changed", entity_type="doc", entity_id=doc,
+                         event={"type": "note_message_changed", "session_id": "s"})
+            await reader.settle()
+            assert reader.frames == [] and reader.close_code is None
+            _portal_emit(ws, "content_flushed", entity_type="doc", entity_id=doc,
+                         project_id=pid, is_reference=False)
+            await _assert_changed(reader, "document")
 
 
     @pytest.mark.asyncio
@@ -190,7 +199,7 @@ class TestPings:
             try:
                 _portal_emit(ws, "note_message_changed", entity_type="doc", entity_id=doc,
                              event={"type": "note_message_changed", "session_id": "s"})
-                await self._assert_changed(reader)
+                await _assert_changed(reader, "notes")
             finally:
                 public_ws._registry.get(doc, {}).pop(id(dead.ws), None)
 
@@ -223,11 +232,11 @@ class TestRevalidation:
 
 
     @pytest.mark.asyncio
-    async def test_patch_allow_comments_false_closes_4003(
+    async def test_patch_allow_comments_false_pings_notes(
         self, sync_app, client, admin_user, project_with_doc,
     ):
-        """PATCH allow_comments=false → the share still resolves but the
-        channel is notes-only → close 4003."""
+        """PATCH allow_comments=false → the share still resolves, the socket
+        stays open and is told to re-read notes (the guest's notes UI goes)."""
         pid, _, _ = project_with_doc
         _, token = admin_user
         doc, share = await _shared_doc(client, token, pid)
@@ -238,7 +247,8 @@ class TestRevalidation:
                 cookies={"lore_session": token},
             )
             assert resp.status_code == 200, resp.text
-            assert await reader.wait_close() == 4003
+            await _assert_changed(reader, "notes")
+            assert reader.close_code is None
 
 
 class TestCapsAndLimits:

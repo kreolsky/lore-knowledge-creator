@@ -207,6 +207,8 @@ export async function askLoreApproval(
     perCallCalls.add(callId)
   }
   if (grantScope && !askEveryTime) askScopes.set(callId, grantScope)
+  console.error(`[lore-approvals] ${toolName} call=${callId} ask sent` +
+    ` session=${tctx.loreSessionId} perCall=${perCallCalls.has(callId)}`)
   let outcome: ApprovalOutcome
   try {
     outcome = await approval.request({
@@ -216,12 +218,17 @@ export async function askLoreApproval(
       reason,
       signal: exec?.signal,
     })
+  } catch (err) {
+    console.error(`[lore-approvals] ${toolName} call=${callId} ask threw: ${String(err)}`)
+    throw err
   } finally {
     perCallCalls.delete(callId)
     askScopes.delete(callId)
   }
   const words = rejectReasons.get(callId)
   rejectReasons.delete(callId)
+  console.error(`[lore-approvals] ${toolName} call=${callId} outcome=${outcome}` +
+    (exec?.signal?.aborted ? ' aborted' : '') + (words ? ` reason=${words}` : ''))
   if (outcome === 'allowed-once') return { outcome }
   return { outcome, reason: words ?? '' }
 }
@@ -243,7 +250,10 @@ export function registerLoreApprovalBridge(
     const callId = String(req?.callId ?? '')
     const dshId = String(req?.agent?.session?.id ?? '')
     const tctx = callId && dshId ? turnCtxFor?.(dshId) : undefined
-    if (!tctx) return next()
+    if (!tctx) {
+      console.error(`[lore-approvals] call=${callId} dsh=${dshId} passed through: no Lore turn context`)
+      return next()
+    }
     // The park is SYNCHRONOUS: the entry exists before the waterfall can
     // return, so a verdict forwarded in the same tick as the ask still finds
     // it (the old store's subscribe-before-read ordering, in-process).
@@ -260,6 +270,7 @@ export function registerLoreApprovalBridge(
           // Bounded ask: no verdict within the bound. Resolve rejected so the
           // agent sees a real answer, and leave the session-bound trace so the
           // owning session's LATE verdict is a 409, never a mute 404.
+          console.error(`[lore-approvals] call=${callId} hold expired after ${LORE_APPROVAL_MAX_S}s`)
           pending.delete(callId)
           expired.set(callId, tctx.loreSessionId)
           if (expired.size > EXPIRED_TRACE_MAX) {
@@ -271,6 +282,8 @@ export function registerLoreApprovalBridge(
         }, LORE_APPROVAL_MAX_S * 1000),
       }
       pending.set(callId, entry)
+      console.error(`[lore-approvals] ${entry.toolName} call=${callId} parked` +
+        ` session=${tctx.loreSessionId} perCall=${entry.perCall}`)
     })
   })
 }
@@ -282,9 +295,16 @@ export function resolveVerdict(
   toolName: string | null, reason: string | null,
 ): number {
   const answer = postVerdictAnswer(callId, sessionId, action, toolName)
-  if (answer.status !== 200) return answer.status
+  if (answer.status !== 200) {
+    console.error(`[lore-approvals] verdict call=${callId} action=${action} refused ${answer.status}`)
+    return answer.status
+  }
   const ask = pending.get(bareAskKey(callId))
-  if (!ask) return 404
+  if (!ask) {
+    console.error(`[lore-approvals] verdict call=${callId} action=${action} refused 404: not parked`)
+    return 404
+  }
+  console.error(`[lore-approvals] verdict call=${callId} action=${action} resolved`)
   if (answer.grant) grants.add(grantKey(sessionId, ask.toolName, ask.grantScope))
   if (action === 'reject') rejectReasons.set(bareAskKey(callId), reason ?? '')
   clearTimeout(ask.timer)
@@ -315,6 +335,7 @@ export function resolveSessionAsks(sessionId: string, reason: string): number {
   for (const [callId, owner] of [...expired]) {
     if (owner === sessionId) expired.delete(callId)
   }
+  console.error(`[lore-approvals] session=${sessionId} closed: ${resolved} parked asks rejected (${reason})`)
   const prefix = `${sessionId} `
   for (const key of [...grants]) {
     if (key.startsWith(prefix)) grants.delete(key)

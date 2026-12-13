@@ -57,7 +57,7 @@ function dropAfterId(siblings: DragSibling[], rowId: string, before: boolean): s
 /** Pointer-following preview of the dragged reference: the thumbnail for an
  * image, a title plaque otherwise. Fixed + pointer-events:none so it never
  * becomes the elementFromPoint hit the drop resolution reads. */
-export function createDragGhost(id: string, ref: Reference | undefined, media?: 'image'): HTMLElement {
+function createDragGhost(id: string, ref: Reference | undefined, media?: 'image'): HTMLElement {
   const el = document.createElement('div');
   el.setAttribute('data-ref-drag-ghost', '');
   el.className = 'ref-drag-ghost';

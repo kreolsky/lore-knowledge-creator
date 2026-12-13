@@ -15,7 +15,7 @@ import type { AccessLevel } from '../types';
  * to editors; it is optional here for forward/backward robustness (older payloads omit
  * it, in which case the consumer treats the user as non-editor for the live signal).
  */
-export interface PresencePayload {
+interface PresencePayload {
   user_id: string;
   name: string;
   access_level?: AccessLevel;
@@ -37,7 +37,7 @@ export function isString(v: unknown): v is string { return typeof v === 'string'
 export function isObject(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
-export function isUserPayload(v: unknown): v is PresencePayload {
+function isUserPayload(v: unknown): v is PresencePayload {
   return isObject(v) && isString(v.user_id) && isString(v.name);
 }
 

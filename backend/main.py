@@ -47,17 +47,12 @@ from event_bus import on as _bus_on
 from jobs import pool as jobs_pool
 from migrations import seed_admin
 
-# WHY: starlette ≥0.40 reworked formparsers — the old class attribute
-# `MultiPartParser.max_file_size` is gone. The per-part reject limit is now
-# `max_part_size`, a keyword arg of `Request.form()`/`Request._get_form()`
-# (default 1MB), passed through to `MultiPartParser.__init__`. FastAPI calls
+# WHY: the multipart parser must not reject uploads before the route handler's
+# own size check. The per-part limit is `max_part_size`, a keyword arg of
+# `Request.form()`/`Request._get_form()` (default 1MB); FastAPI calls
 # `request.form()` with no args, so we raise the keyword DEFAULT to
-# MAX_AUDIO_SIZE_MB. A class-attribute monkeypatch no longer works because
-# `__init__` overwrites it from the kwarg on every instance.
-# WHY: parser must not reject uploads before the route handler's own size check.
-# WHY: patch both `form` and `_get_form` kwdefaults — `form` forwards the
-# value to `_get_form` explicitly, so patching only the class attr is a no-op.
-# Why: __init__ re-reads this kwarg on every instance, overwriting any class attr.
+# MAX_AUDIO_SIZE_MB on both (`form` forwards the value to `_get_form`
+# explicitly). A class attribute would be overwritten by `__init__`.
 # DEBT: mutating starlette Request.form/__get_form kwdefaults at import time
 #   instead of passing max_part_size per-route — Why deferred: FastAPI calls
 #   request.form() with no args and exposes no per-request knob, so a global
@@ -71,11 +66,8 @@ _max_part_bytes = settings.bootstrap_value("MAX_AUDIO_SIZE_MB") * 1024 * 1024
 _StarletteRequest.form.__kwdefaults__["max_part_size"] = _max_part_bytes
 _StarletteRequest._get_form.__kwdefaults__["max_part_size"] = _max_part_bytes
 
-# collab_events.subscribe_events() registers the REST→collab bridge handlers
-# (entity_deleted, documents_deleted_batch, access_changed,
-# backlinks_changed_batch, checkpoint_created, document_history_added + the
-# note-session trio). The web process calls it explicitly at import — the same
-# ownership posture as the embeddings import above. Pinned by
+# collab_events.subscribe_events() registers the REST→collab bridge handlers; the
+# web process calls it explicitly at import. Pinned by
 # test_bus_subscriber_reachability.py.
 from collab import events as collab_events  # noqa: E402 — next to its twin below
 from collab.registry import flush_all_sessions
@@ -121,21 +113,13 @@ from routes import (
     widget,
 )
 
-# ARCH: import `embeddings` at STARTUP so its module-level `_bus_on("content_flushed",
-# _on_content_flushed)` (embeddings.py:411) is subscribed from process start. Before this,
-# nothing imported `embeddings` at startup — it was imported lazily inside this lifespan's
-# SHUTDOWN half and inside `jobs/tasks.py` task bodies — so the content_flushed→embed
-# scheduler was unsubscribed until something else happened to import it (in practice: the
-# first chat retrieval). Everything flushed before that was silently never embedded, and
-# `embedding_status='ok'` proved nothing (it is the schema DEFAULT). The import IS the
-# fix: registering the handler from main.py instead was rejected because it splits a
-# subscription from the module that owns it, and the next `_bus_on` added in embeddings.py
-# would be missed the same way. See test_bus_subscriber_reachability.py.
-#
-# This line IS the load-bearing one for the WEB process: the jobs package facade
-# was emptied (plan fewer-layers), so importing `jobs` no longer pulls
-# `jobs.worker` (which imports embeddings eagerly for the worker process). The
-# worker still wires its own subscription at boot; the web process wires it HERE.
+# ARCH: import `embeddings` at STARTUP so its module-level
+# `_bus_on("content_flushed", _on_content_flushed)` is subscribed from process start;
+# otherwise everything flushed before the first lazy import is silently never
+# embedded. The subscription stays in the module that owns it, not in main.py, so
+# the next `_bus_on` added there is covered too. See
+# test_bus_subscriber_reachability.py. The worker wires its own subscription at
+# boot; the web process wires it HERE.
 import doc_properties  # noqa: F401 — load-bearing bus-subscription import (same contract as embeddings above: its module-level event_bus.on("content_flushed", …) projects the YAML header; without this import the web process never projects)
 import embeddings  # noqa: F401 — load-bearing bus-subscription import (see above)
 
@@ -153,13 +137,9 @@ setup_logging()
 logger = logging.getLogger(__name__)
 
 
-# There is no per-startup sort_key repair sweep: every creation path is closed at
-# source — seed_dev routes every document through documents.service.create_document
-# (both kinds get a key there now), routes/projects.py::create_project sets the
-# index doc's sort_key in its transactional CREATE, and every reference row
-# mints its key at birth.
-# INVARIANT preserved: every live document row, reference or not, gets a sort_key
-# at creation time.
+# No per-startup sort_key repair sweep: every creation path mints a key at birth
+# (documents.service.create_document, create_project's index doc,
+# create_reference_row) — see the INVARIANT on create_document.
 
 
 async def sweep_orphan_proposal_fields(db=None) -> int:
@@ -173,19 +153,11 @@ async def sweep_orphan_proposal_fields(db=None) -> int:
     #   recurring marker-independent introspect is the only self-healing net.
     #   Pay it down once backup-restore guarantees schema↔marker parity.
 
-    # ARCH: a restored backup can carry a NEWER
-    `app_meta:migrations.applied` marker (`proposals_to_rows` listed as applied)
-    over an OLDER schema that still DECLAREs `proposal.doc_id TYPE string` and
-    siblings as separate nested fields. The migration runner trusts the marker
-    and skips `proposals_to_rows`, so the orphan non-option children survive —
-    and they coerce-fail EVERY message CREATE (`Expected string but found NONE`),
-    breaking all chat (Ask + Agent alike) at the first DB write.
-
-    This sweep is marker-independent and self-healing: it introspects the live
-    `messages` schema and removes ANY `proposal`/`proposals`-prefixed field
-    definition, regardless of which children linger. Idempotent (no-op on a
-    clean schema) and runs every boot (a recurring safety check), NOT inside the
-    one-time migration runner. `db` is injectable for tests.
+    The orphan `proposal.*` children coerce-fail EVERY message CREATE
+    (`Expected string but found NONE`), breaking all chat at the first DB write.
+    The sweep introspects the live `messages` schema and removes ANY
+    `proposal`/`proposals`-prefixed field definition. Idempotent; `db` is
+    injectable for tests.
     """
     if db is None:
         from db import get_db
@@ -216,10 +188,8 @@ async def sweep_orphan_proposal_fields(db=None) -> int:
     # once the definition is gone. Why: `messages` is SCHEMAFULL, so a logical dump
     # re-imported into a fresh instance rejects every row carrying an undeclared field —
     # and SurrealDB fails the whole INSERT batch around it, not just the offending row.
-    # Rehearsed on prod: 11 orphan rows destroyed all 2668 messages on restore.
     # Runs unconditionally, NOT only when `orphans` is non-empty: the definitions are
-    # swept on the first boot while the VALUES survive every boot after that, which
-    # is exactly the state prod was found in.
+    # swept on the first boot while the VALUES survive every boot after that.
     for name in ("proposal", "proposals"):
         try:
             await db.query(f"UPDATE messages UNSET {name} WHERE {name} != NONE")
@@ -233,12 +203,9 @@ async def sweep_orphan_shares(db=None) -> int:
     """Per-startup safety net: hard-delete `document_shares` rows whose `token`
     is NONE.
 
-    These rows are unrecoverable orphans from the pre-plaintext-token model
-    (DECISION-PIN in surreal/schema.surql): they carry only a `token_hash`
-    whose plaintext was never persisted, so they can never resolve to a working
-    link — they would render as `/s/null` plaques. Hard-delete is correct: the
-    plaintext is gone, the row is useless. Idempotent (no-op on a clean DB) and
-    runs every boot so any environment (dev/test/staging) self-heals without a
+    Such a row carries only a `token_hash` (see surreal/schema.surql), so it can
+    never resolve to a working link — it would render as a `/s/null` plaque.
+    Idempotent; runs every boot so any environment self-heals without a
     migration marker.
     """
     if db is None:
@@ -353,8 +320,7 @@ async def lifespan(_: FastAPI):
     await _recover_stuck_transcriptions()
     from files_util import sweep_tmp_uploads
     await sweep_tmp_uploads()
-    # Staged subtree-zip artifacts (subtree Markdown tools) — sweep leftovers
-    # from a previous process at boot; every mint sweeps again after this.
+    # Staged subtree-zip artifacts: sweep a previous process's leftovers.
     sweep_staging()
     _bus_on("transcription_complete", on_transcription_complete)
     _bus_on("transcription_complete", digest_on_transcription_complete)
@@ -378,10 +344,7 @@ async def lifespan(_: FastAPI):
     # Graceful shutdown: flush all active collab sessions to DB
     await flush_all_sessions()
     await close_redis()  # the shared string client (SYSTEM: redis-pool)
-    # Every pooled httpx client (transcription, embeddings, retrieval, docx,
-    # models_catalog, … — SYSTEM: http-clients) closes in ONE place, after the
-    # Redis client, before the arq pool (LIFO: clients torn down while the app
-    # is otherwise still intact).
+    # Every pooled httpx client (see SYSTEM: http-clients) closes in ONE place.
     await _close_http_clients()
     await jobs_pool.close_arq_pool()
 
@@ -454,9 +417,8 @@ async def request_id_middleware(request: Request, call_next):
 # WHY: the dev-origin fallback carries EVERY origin a dev/CI browser reaches this app
 # from — including the compose-internal http://frontend:5173 the e2e stack uses. The
 # csrf_origin_check below 403s any mutation whose Origin is absent here, so a missing
-# entry silently kills every browser write on a stack whose .env predates the entry
-# (editing .env.example alone reaches only freshly-copied stacks). Kept in step with
-# .env.example by .claude/scripts/cors-origins-parity.py (cheap gate + structure-gates).
+# entry silently kills every browser write on that stack. Kept in step with
+# .env.example by .claude/scripts/cors-origins-parity.py.
 _DEFAULT_CORS_ORIGINS = "http://localhost:5173,http://localhost:5174,http://frontend:5173"
 
 _cors_raw = os.environ.get("CORS_ORIGINS", "")
@@ -503,8 +465,7 @@ async def csrf_origin_check(request: Request, call_next):
         # silently exempt any future /mcp* path. The gateway authenticates ONLY
         # via the Authorization Bearer header and never reads the lore_session
         # cookie — CSRF is a cookie-credential attack, so there is no vector on
-        # /mcp. Keeps MCP clients that send an Origin (some Electron-based
-        # clients) working. Safe only because /mcp is token-only: do NOT extend
+        # /mcp. Safe only because /mcp is token-only: do NOT extend
         # this exemption to any path that reads lore_session.
         if path in ("/mcp", "/mcp/"):
             return await call_next(request)
@@ -579,10 +540,8 @@ _UPLOAD_PATHS = (
     "/api/widget/upload", "/api/widget/extract", "/api/chat/transcribe",
     "/api/chat/images/normalize",
     # WHY: the MCP signed-URL redeem route is exempt like every other
-    # streaming upload. Why: it exists precisely to carry payloads the 1MB JSON cap
-    # refuses (that cap on /mcp is what made `content_base64` useless for a 14MB
-    # audio chunk) — leaving it capped would 413 the feature with no hint of the
-    # cause. Its own caps are the media ones (MAX_AUDIO_SIZE_MB / MAX_IMAGE_SIZE_MB),
+    # streaming upload — it exists to carry payloads the 1MB JSON cap refuses.
+    # Its own caps are the media ones (MAX_AUDIO_SIZE_MB / MAX_IMAGE_SIZE_MB),
     # enforced while streaming in save_audio_upload, not by buffering the body.
     MCP_UPLOAD_ROUTE_PREFIX,
 )
@@ -604,7 +563,7 @@ async def json_body_size_limit(request: Request, call_next):
                 or path.endswith(_UPLOAD_PATH_SUFFIXES)):
             length = request.headers.get("content-length")
             if length:
-                # H-6: Malformed content-length header must not crash the server
+                # A malformed content-length header must not crash the server
                 try:
                     length_int = int(length)
                 except ValueError:
@@ -627,9 +586,7 @@ async def json_body_size_limit(request: Request, call_next):
 
 # WHY: gzip response compression. Registered LAST in source order so add_middleware's
 # insert(0) places it OUTERMOST — it wraps every response, including errors raised by
-# the inner request_id/csrf/json-body middlewares. minimum_size=1024 skips tiny
-# envelopes (errors, acks). markdown-heavy JSON (references/documents lists) compresses
-# 5–10×, shrinking the multi-MB doc-switch payloads over the prod hairpin.
+# the inner middlewares. minimum_size=1024 skips tiny envelopes (errors, acks).
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 
@@ -647,9 +604,6 @@ app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(chat.router)
 app.include_router(chat.search.router)
-# The per-entity collab WS route is deleted (plan fewer-layers): no client ever
-# opened it — the frontend speaks only the multiplexed project
-# channel below. There is no second /ws/collab/* matcher left to order against.
 app.include_router(collab_project_ws.router)
 app.include_router(project_ws.router)
 app.include_router(users.router)

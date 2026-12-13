@@ -27,6 +27,7 @@ import { readTableModel } from '../components/editor/live-preview/table-block-mo
 import { serializeTableCsv } from '../components/editor/live-preview/csv-table';
 import type { Document } from '../types';
 import type { CurrentTable } from '../store/app-store';
+import { downloadBlob } from '../utils/download';
 
 export interface TableBadgeOpsParams {
   currentDocument: Document | null;
@@ -111,16 +112,8 @@ export function useTableBadgeOps({
       return;
     }
     const csv = serializeTableCsv(model);
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
     const stem = normalizeTableLabel(entry.label) || 'table';
-    a.download = `${stem}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${stem}.csv`);
   }, [currentDocument, t]);
 
   const handleTableRename = useCallback((entry: DocumentTableEntry) => {

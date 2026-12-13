@@ -1,4 +1,4 @@
-/** Chat turn transport + flushStreaming reducer.
+/** Chat turn transport.
  *
  * ONE transport: the turn is DRIVER-owned — POST /completions answers JSON
  * and the frames arrive as project-WS chat_frame envelopes, dispatched
@@ -26,23 +26,7 @@ const isNonEmptyStr = (v: unknown): v is string =>
 
 /** A fresh, idle streaming-state object (no controller) for `sessionId`'s turn. */
 export function emptyStreaming(sessionId: string): StreamingState {
-  return { sessionId, messageId: null, content: '', controller: null };
-}
-
-/** Finalize streaming.content into the message, clear state. */
-export function flushStreaming(s: ChatState): Partial<ChatState> {
-  const st = s.streaming;
-  if (!st) return { streaming: null };
-  const result: Partial<ChatState> = { streaming: null };
-  if (st.messageId && st.content) {
-    result.messages = s.messages.map(m => {
-      if (m.message_id !== st.messageId) return m;
-      const next = { ...m };
-      if (st.content) next.content = st.content;
-      return next;
-    });
-  }
-  return result;
+  return { sessionId, messageId: null, controller: null };
 }
 
 // ─── the ONE per-frame reducer ───────────────────────────────────────────────
@@ -56,12 +40,12 @@ export function flushStreaming(s: ChatState): Partial<ChatState> {
 /** The per-turn end facts, held on the harness REGISTRATION (not the slot):
  * a turn that ends while its chat is not shown has no slot to read them
  * from. `aborted` is stamped by stopGeneration before it aborts. */
-export interface TurnEndFacts {
+interface TurnEndFacts {
   aborted: boolean;
 }
 
 /** The per-turn facts the frame handlers close over. */
-export interface TurnFramesCtx {
+interface TurnFramesCtx {
   sessionId: string;
   /** The registration's end facts (see TurnEndFacts). */
   end: TurnEndFacts;
@@ -249,11 +233,6 @@ function createTurnSink(
       }));
     },
     context_warning(ev) { useAppStore.getState().showToast(contextWarningText(ev), 'warning'); },
-    // A live harness signal with no dedicated UI. `model_update` is persisted on
-    // the message by the backend reducer, so the frontend renders it from the row
-    // on reload; the seat here is documentation, not a guard — a type with NO
-    // handler is ignored just as silently (see the dispatch below).
-    model_update() { /* persisted server-side; no live UI yet */ },
     // The turn's text, as the BACKEND accumulated it (driver_frames: the row's
     // `content` column is ours, the dsh log holds the trace). The bubble renders
     // the assembler's nodes, so this is not what draws the reply — it is what
@@ -371,10 +350,6 @@ interface _HarnessTurn {
 }
 
 const harnessTurns = new Map<string, _HarnessTurn>();
-/** Sessions already warned for a malformed DETACHED lore frame (the no-turn
- *  arm of dispatchChatFrame) — one chatStreamDegraded per session until chat
- *  reset, the same one-shot discipline as the turn sink's warnMalformed. */
-const noTurnWarnedSessions = new Set<string>();
 
 /** Whether THIS tab holds an open harness turn registration for the session —
  * the browser-WS-gap resync's trigger (a reconnect reloads the session when
@@ -439,7 +414,7 @@ export function adoptOpenTurn(
       // (No registration + no open row: nothing to do — plain reload.)
       if (get().activeSessionId === sessionId) {
         endTurn(sessionId, get().streaming?.messageId ?? null, set);
-        set(flushStreaming);
+        set({ streaming: null });
       }
       harnessTurns.delete(sessionId);
       reg.settled = true;
@@ -450,9 +425,9 @@ export function adoptOpenTurn(
   // Seat the slot with a controller: Stop on an adopted turn routes through
   // stopGeneration's cancel POST exactly like a live one.
   set({ streaming: { ...emptyStreaming(sessionId), controller: new AbortController(), messageId: open.message_id } });
-  // The boundary is the OPEN window's min (replaceWindowFromRows just
-  // published it) — the whole open turn renders in the streaming slot.
-  beginTurn(sessionId, set, get().turnRanges[open.message_id]?.min);
+  // The boundary sits just below the first frame replaceWindowFromRows
+  // stamped with the open row — the whole open turn renders in the streaming slot.
+  beginTurn(sessionId, set, open.message_id);
   // The reload's streamed text: the open row carries the plugin's fold of the
   // live stream (`assistant_stream`) — seat the attempt and replay its
   // compact records so the already-streamed text is on screen immediately;
@@ -545,21 +520,9 @@ export function dispatchChatFrame(
     // loadMessages), and feeding them here renders orphan cards without it.
     if (sessionId !== get().activeSessionId) return;
     if ((frame as { type?: unknown } | null)?.type !== 'lore/image-gen') return;
-    const validated = validateFrame(frame);
-    if (!validated) {
-      console.warn('Chat frame handler failed: malformed lore frame', frame);
-      // WHY once per session: a detached run has no turn state to hang a
-      // one-shot on, and a burst of bad frames must not toast per frame.
-      // Cleared with the module's other per-session state on chat reset.
-      // (Today the lore/image-gen type carries no GUARD, so this arm fires
-      // only once a guard exists — kept loud for that day rather than dropped.)
-      if (!noTurnWarnedSessions.has(sessionId)) {
-        noTurnWarnedSessions.add(sessionId);
-        useAppStore.getState().showToast(t('chatStreamDegraded'), 'warning');
-      }
-      return;
-    }
-    feedFrame(validated, sessionId, set);
+    // WHY no validateFrame: GUARDS has no entry for lore/image-gen, so the
+    // type check above is its whole validation.
+    feedFrame(frame as Record<string, unknown>, sessionId, set);
     return;
   }
   if (raw?.type === 'ids' && isNonEmptyStr(raw.assistant_message_id)) {
@@ -597,7 +560,7 @@ export function dispatchChatFrame(
     // here and re-seats from the reload on return.
     if (get().activeSessionId === sessionId) {
       endTurn(sessionId, get().streaming?.messageId ?? null, set);
-      set(flushStreaming);
+      set({ streaming: null });
     }
     harnessTurns.delete(sessionId);
     turn.settled = true;
@@ -620,7 +583,7 @@ interface CompletionOpts {
  * every code read "Some context documents failed to load" — a person would
  * read a failed or switched-off auto-recall as a document failure. A code this
  * client does not know keeps the generic text: the server may add codes. */
-export function contextWarningText(ev: { code?: unknown; detail?: unknown }): string {
+function contextWarningText(ev: { code?: unknown; detail?: unknown }): string {
   if (ev.code === 'persona_recall_failed') return t('chatRecallFailed');
   if (ev.code === 'persona_recall_budget' && isNonEmptyStr(ev.detail)) {
     return t('chatRecallOffNotice', { error: ev.detail });
@@ -710,5 +673,4 @@ registerChatResetHandler(() => {
     turn.settle();
   }
   harnessTurns.clear();
-  noTurnWarnedSessions.clear();
 });

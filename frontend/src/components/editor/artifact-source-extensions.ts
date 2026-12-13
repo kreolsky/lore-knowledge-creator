@@ -36,7 +36,7 @@ const artifactHighlightStyle = HighlightStyle.define([
 ]);
 
 /** Marks the Source view's DOM, so selection UI built for prose can stand down. */
-export const ARTIFACT_SOURCE_ATTR = 'data-artifact-source';
+const ARTIFACT_SOURCE_ATTR = 'data-artifact-source';
 
 export function isArtifactSourceView(view: EditorView): boolean {
   return view.dom.hasAttribute(ARTIFACT_SOURCE_ATTR);

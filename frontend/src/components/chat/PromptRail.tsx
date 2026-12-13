@@ -102,12 +102,12 @@ function useHeight(ref: RefObject<HTMLElement | null>, active: boolean): number 
 const PANEL_CLASS = 'bg-surface shadow-[0_8px_32px_rgba(0,0,0,0.25)] z-50';
 
 /** First non-empty line of a prompt — the row title. */
-export function promptTitle(text: string): string {
+function promptTitle(text: string): string {
   return text.split('\n').map(line => line.trim()).find(Boolean) ?? '';
 }
 
 /** An answer as one line of prose: leading block markers and inline emphasis dropped. */
-export function answerPreview(text: string): string {
+function answerPreview(text: string): string {
   return text
     .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)+/gm, '')
     .replace(/[*_`~]+/g, '')
@@ -123,7 +123,7 @@ export function answerPreview(text: string): string {
  * row up with the cursor exactly at its tick's centre — a per-tick jump of a whole row
  * (rows are ~5x a tick's pitch) read as jerks.
  */
-export function listScrollTarget(list: HTMLElement, a: HTMLElement, b: HTMLElement, t: number, y: number): number {
+function listScrollTarget(list: HTMLElement, a: HTMLElement, b: HTMLElement, t: number, y: number): number {
   const listTop = list.getBoundingClientRect().top;
   const centre = (row: HTMLElement) => {
     const box = row.getBoundingClientRect();

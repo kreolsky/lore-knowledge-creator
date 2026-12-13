@@ -76,6 +76,8 @@ beforeEach(async () => {
   vi.doMock('../store/app-store', () => ({ useAppStore: mkStore({ documents: [] }) }));
   vi.doMock('../store/ui-store', () => ({ useUIStore: mkStore({}), ORPHAN_KEY: '__orphan__' }));
   vi.doMock('../store/public-notes-store', () => ({ usePublicNotesStore: mkStore({ allowComments: false }), PUBLIC_DRAFT_NOTE_ID: '__public-draft__' }));
+  // The page now opens its change-ping socket unconditionally; no socket in jsdom.
+  vi.doMock('../hooks/usePublicDocSocket', () => ({ usePublicDocSocket: () => {} }));
 
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -87,6 +89,7 @@ afterEach(() => {
   container.remove();
   vi.doUnmock('../components/ProjectShell');
   vi.doUnmock('../components/PublicEditor');
+  vi.doUnmock('../hooks/usePublicDocSocket');
   vi.doUnmock('../i18n');
   vi.doUnmock('lucide-react');
   vi.doUnmock('react-router-dom');

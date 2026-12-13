@@ -5,17 +5,13 @@ its model as a Yjs subtree (`ydoc.getMap('tables')`); this module serializes the
 cell-body form (``rows = list[list[str]]``) to a GFM table; ``expand_tables`` consumes
 it for the derived plaintext / export. The inverse GFM→model parse ALSO lives here
 (``parse_gfm_table`` + the block scanner ``import_gfm_tables``) — EVERY markdown
-import converts through it (the subtree zip, the REST/MCP uploads, the docx/pdf
-converter worker, the agent ``import_file``), and so does every agent-AUTHORED
-markdown body (create / edit / append — a pipe table the agent writes is born as an
-object, never left as text; the collab_writes/apply_edits_resolver/edits.py call
-sites reach it through ``convert_import_tables``), and the test oracle
-(``tests/backend/helpers.py``) delegates to the same functions, so there is ONE
-Python copy. The frontend twin (``gfm-table-import.ts``) stays the sanctioned
-UI-side conversion (paste/import in the editor).
+import and every agent-AUTHORED markdown body converts through it (a pipe table the
+agent writes is born as an object, never left as text), and the test oracle
+delegates to the same functions, so there is ONE Python copy. The frontend twin
+(``gfm-table-import.ts``) is the UI-side conversion (paste/import in the editor).
 
 ARCH (three representations, one source of truth): an editable table exists in THREE
-places, by design — future table regressions land here.
+places, by design.
   1. ``ydoc_state`` (CRDT) — the authoritative model. ``getMap('tables')`` holds the
      full structure (column widths + cell text) and is what the live widget edits.
   2. ``documents.content`` (GFM) — the DERIVED read-model. ``expand_tables`` splices
@@ -26,9 +22,7 @@ places, by design — future table regressions land here.
      (``capture_tables_json`` / ``apply_tables_json``). ``{ columns, rows, merges? }`` per table
      id so a restore rebuilds identical editable blocks. tables_json is the price of
      storing checkpoints as plaintext content (blob) instead of a full ydoc_state
-     snapshot: it carries the table state the plaintext anchor alone cannot. (A full
-     ydoc_state checkpoint would eliminate representation #3 but is an L rewrite of
-     cp_store + the blob dedup contract — out of scope; this is the documented trade-off.)
+     snapshot: it carries the table state the plaintext anchor alone cannot.
 
 ARCH: GFM cannot represent per-column widths or intra-cell line breaks. Export is
 deliberately lossy — widths drop; a cell ``\\n`` becomes ``<br>`` in the GFM only and is
@@ -51,10 +45,8 @@ from pycrdt import Map, Text
 # WHY (cross-producer default column width): the px width assigned to a column
 # when none is captured. MUST equal the frontend `DEFAULT_COLUMN_WIDTH`
 # (frontend/src/components/editor/live-preview/table-widths.ts). Why: a table
-# restored from a checkpoint with missing widths (legacy capture, or a row wider than
-# its columns array) renders at this default; a drift between the two producers makes
-# the widget render a different width on restore than the editor authored.
-# Guarded by table-serialize.test.ts (asserts equality with the frontend constant).
+# restored with missing widths renders at this default; a drift makes a restore
+# render a different width than the editor authored. Guarded by table-serialize.test.ts.
 DEFAULT_COLUMN_WIDTH = 160
 # WHY: the px width a new table is born at. MUST equal the frontend `BIRTH_TABLE_WIDTH`
 # (table-widths.ts) and the document text column max width (index.css
@@ -95,7 +87,7 @@ def birth_column_widths(rows_matrix: list[list[str]], total: int = BIRTH_TABLE_W
 
 
 def freeze_auto_widths(widths: list[int], rows_matrix: list[list[str]]) -> list[int]:
-    """Replace every legacy ``0`` ("auto") width with a px width by the birth rule.
+    """Replace every ``0`` ("auto") width with a px width by the birth rule.
 
     No zero ⇒ unchanged. Every column zero ⇒ ``birth_column_widths`` of the table.
     Mixed ⇒ px columns keep their width; the zero columns share
@@ -380,17 +372,15 @@ def read_table_cell(doc, table_id: str, row_id: str, col_id: str) -> str | None:
 def set_table_cell(doc, table_id: str, row_id: str, col_id: str, text: str) -> bool:
     """Rewrite one cell's ``Y.Text`` body IN PLACE inside one ``doc.transaction()``.
 
-    Returns False (no-op, no transaction) when the table, row or column does not exist — the
-    caller has already validated via ``read_table_cell``, so this is a defensive
-    re-check, not the primary gate. A missing cell of a live row x column is created
+    Returns False (no-op, no transaction) when the table, row or column does not exist
+    (a defensive re-check; callers validate via ``read_table_cell``). A missing cell of a live row x column is created
     by this first write.
 
     # INVARIANT(corruption): edit the EXISTING `Y.Text` (delete-all + insert), never replace it
     # with a fresh `Text(text)`. Why: a live cell editor is yCollab-bound to that exact
     # Y.Text object; replacing it detaches the bound node and the widget's `render()`
-    # short-circuits on unchanged shape (no cell-editor rebuild), so an agent edit stays
-    # invisible until a full page reload. In-place edit propagates through the existing
-    # binding.
+    # short-circuits on unchanged shape, so an agent edit stays invisible until a
+    # full page reload.
     """
 
     parts = _table(doc, table_id)
@@ -421,9 +411,7 @@ def add_table_rows(doc, table_id: str, rows: list[dict[str, str]]) -> list[str]:
     never written). Returns the new row ids in order; ``[]`` (no transaction) when
     ``rows`` is empty or the table does not exist. Mirrors frontend ``addRow``.
 
-    # WHY: one transaction per structural op — the broadcast update carries the
-    # whole append in one frame, so other replicas converge without an intermediate
-    # partial-row state (matches the apply_tables_json rebuild contract).
+    # WHY: one transaction per structural op, so replicas never see a partial row.
     """
 
     parts = _table(doc, table_id)
@@ -510,16 +498,13 @@ def capture_tables_json(doc) -> str:
 
     ``"{}"`` when the document has no tables. Column entries are px widths (ints), ``rows``
     is the flat cell-body matrix, ``merges`` the accepted merged areas in row-major anchor
-    order — emitted ONLY when non-empty (absent = no merges, so old checkpoints restore
-    unchanged).
+    order — emitted ONLY when non-empty (absent = no merges).
 
     INVARIANT (shared shape, frontend ↔ backend): both producers MUST emit the identical
     JSON shape ``{ columns: number[], rows: string[][], merges?: number[][] }`` per table,
     key order ``columns, rows, merges``. Why: silent drift
-    drops column widths on restore (the widget renders a default-width table). The
-    frontend ``readTableModel`` already emits ``{ columns, rows }``; this reader mirrors it
-    exactly. ``test_table_capture.py`` + ``table-serialize.test.ts`` share one fixture to
-    guard byte-identical output across producers.
+    drops column widths on restore (the widget renders a default-width table).
+    ``test_table_capture.py`` + ``table-serialize.test.ts`` share one fixture.
 
     Capture is LOSSLESS (unlike ``expand_tables``): cell text is read verbatim, no GFM
     escaping — ``|`` and ``\\n`` survive intact so restore rebuilds identical cells.
@@ -547,21 +532,19 @@ def apply_tables_json(doc, tables_json: str | None) -> None:
     Clears ``getMap('tables')`` and rebuilds every table as v2 with FRESH row/column ids
     (fresh Yjs structures, NOT a replayed update — consistent with the
     ``SEED_CLIENT_ID`` deterministic-seed rule for content in ydoc_store). No-op for
-    ``None`` (legacy restore: leave the tables map untouched) and for ``"{}"`` / empty
+    ``None`` (leave the tables map untouched) and for ``"{}"`` / empty
     (clears to no tables). An unreadable-format table the snapshot does not name is
     KEPT — capture skipped it (see ``table_format_unknown``), so the snapshot holds no
     truth about it.
 
-    Runs inside a single ``doc.transaction()`` so the rebuild is one atomic Yjs update — the
-    broadcast update (set_content / apply_external_content_change) then carries the whole
-    table rebuild in one frame, and other replicas converge without an intermediate
-    orphan state. ``restore`` callers MUST hold the session write lock and call this
+    Runs inside a single ``doc.transaction()`` so the broadcast carries the whole
+    rebuild in one frame (no intermediate orphan state). ``restore`` callers MUST hold the session write lock and call this
     BEFORE ``ydoc.get_update()`` so the broadcast includes it.
     """
 
     tables = doc.get("tables", type=Map)
     if tables_json is None:
-        # Legacy checkpoint: do not touch the tables map (preserve current behavior).
+        # A checkpoint without tables_json: do not touch the tables map.
         return
     data: dict = json.loads(tables_json) if tables_json else {}
 
@@ -575,7 +558,7 @@ def apply_tables_json(doc, tables_json: str | None) -> None:
             width = len(cols_src)
             if width == 0 and rows_src:
                 width = max(len(r) for r in rows_src)
-            # WHY: an old checkpoint may hold legacy 0 widths; a restore never brings one back.
+            # WHY: a checkpoint may hold 0 widths; a restore never brings one back.
             widths = freeze_auto_widths(cols_src or [DEFAULT_COLUMN_WIDTH] * width, rows_src)
             _build_table(tables, tid, widths, rows_src, model.get("merges"))
 
@@ -592,11 +575,7 @@ def table_anchor(label: str, table_id: str) -> str:
 
 
 def extract_table_labels(content: str) -> dict[str, str]:
-    """Map table id -> anchor label for every `![label](table:id)` anchor in content.
-
-    Public helper (read_table pairs a grid to its visible anchor label without
-    re-deriving the `_TABLE_ANCHOR` regex in a second module).
-    """
+    """Map table id -> anchor label for every `![label](table:id)` anchor in content."""
     return {m.group(2): m.group(1) for m in _TABLE_ANCHOR.finditer(content)}
 
 
@@ -727,8 +706,7 @@ def import_gfm_tables(
 ) -> tuple[str, str]:
     """Replace every GFM table BLOCK in `markdown` with a fresh table anchor,
     building the models — the backend mirror of the frontend
-    ``importGfmTables`` (the sanctioned UI-side conversion; this is the
-    file-import side). Returns ``(rewritten_text, tables_json)`` where
+    ``importGfmTables``. Returns ``(rewritten_text, tables_json)`` where
     tables_json is the ``capture_tables_json`` shape, ready for
     ``ydoc_store.set_content(..., tables_json=...)``.
 

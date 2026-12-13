@@ -12,7 +12,7 @@ import type { HeadingItem } from '../types';
 
 /** Slugify heading text: strip inline markdown, keep Unicode letters/digits,
  * spaces → hyphens, collapse and trim hyphens. */
-export function slugifyHeading(text: string): string {
+function slugifyHeading(text: string): string {
   const plain = text
     // Markdown links: keep the text, drop the target.
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')

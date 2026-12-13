@@ -87,7 +87,7 @@ async def _saved_facts_card(db, project_id: str, result: dict) -> dict | None:
     """The save chip's card: one paragraph per written fact — its title as the
     link, its full text as the body. None when nothing was written (every
     verdict skipped): the generic chip then shows the raw result."""
-    ids = [f["id"] for f in result["facts"]]
+    ids = [f["fact_id"] for f in result["facts"]]
     refs = await doc_refs(db, project_id, ids, with_content=True)
     blocks = [
         text_block(refs[doc_id]["content"], refs[doc_id])

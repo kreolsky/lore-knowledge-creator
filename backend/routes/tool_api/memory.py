@@ -174,7 +174,7 @@ async def tool_get_memory_facts(
 
     await _refuse_memory_disabled(await get_db())
     return await get_memory_facts(
-        project_id=ctx["project_id"], ids=body.ids,
+        project_id=ctx["project_id"], ids=body.fact_ids,
     )
 
 

@@ -7,7 +7,7 @@
  * Images always permit an empty send.
  * The attachment-budget caps still gate regardless. */
 
-export function canSendWithoutText(
+function canSendWithoutText(
   imagesCount: number,
   systemPromptId: string | null,
 ): boolean {

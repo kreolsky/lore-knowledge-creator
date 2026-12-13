@@ -43,7 +43,7 @@ export const revealAtCursor = Facet.define<boolean, boolean>({
 // ARCH: Module-level bridge — CM6 plugins can't read React context. Key = raw entity id
 // (reference_id or document_id). Populated by useEditorReferenceSync; consumed by
 // build-structural (resolveTransclusion) and the TransclusionWidget.
-export type TransclusionKind = 'doc' | 'ref-text' | 'ref-image' | 'ref-file';
+type TransclusionKind = 'doc' | 'ref-text' | 'ref-image' | 'ref-file';
 
 /**
  * Who seeded an entry — drives the per-source ownership contract in useEditorReferenceSync:
@@ -52,7 +52,7 @@ export type TransclusionKind = 'doc' | 'ref-text' | 'ref-image' | 'ref-file';
  * entry in place, preserving its original source. Keeps a freshly-reloaded doc entry
  * from being wiped back to loading by the next storeDocuments rebuild.
  */
-export type TransclusionSource = 'ancestor-ref' | 'project-ref' | 'doc';
+type TransclusionSource = 'ancestor-ref' | 'project-ref' | 'doc';
 
 export interface TransclusionEntry {
   kind: TransclusionKind;
@@ -77,7 +77,7 @@ export interface TransclusionEntry {
 export const transcludeMap = new Map<string, TransclusionEntry>();
 
 /** Clears all transclusion entries (image + text-ref + doc). Called on project switch. */
-export function clearTranscludeMap(): void {
+function clearTranscludeMap(): void {
   transcludeMap.clear();
 }
 registerEditorHostReset('project', clearTranscludeMap);

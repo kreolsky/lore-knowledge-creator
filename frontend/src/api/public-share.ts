@@ -101,7 +101,7 @@ export async function publicReferencesByDoc(documentId: string): Promise<Referen
  * `content` — the public editor's own positions. No member or guest id ever reaches
  * this surface: authorship is `author_name` + the viewer's own `is_mine`.
  */
-export interface PublicNoteAnchor {
+interface PublicNoteAnchor {
   state: 'ok' | 'pending' | 'orphan';
   start: number | null;
   end: number | null;

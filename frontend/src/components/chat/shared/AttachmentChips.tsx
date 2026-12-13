@@ -31,7 +31,7 @@ const SHEET_EXT = /\.(csv|tsv|xlsx?|ods)$/i;
 const TEXT_EXT = /\.(pdf|docx?|odt|rtf|txt|md|json|xml|html?)$/i;
 
 /** The file-type icon: by mime family first, the extension when the mime is generic. */
-export function fileIcon(name: string, mime: string): LucideIcon {
+function fileIcon(name: string, mime: string): LucideIcon {
   if (mime.startsWith('audio/')) return FileAudio;
   if (ARCHIVE_EXT.test(name) || /zip|compressed|x-tar/.test(mime)) return FileArchive;
   if (SHEET_EXT.test(name) || /spreadsheet|csv|excel/.test(mime)) return FileSpreadsheet;

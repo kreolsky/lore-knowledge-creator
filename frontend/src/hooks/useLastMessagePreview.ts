@@ -29,7 +29,7 @@ export function clearLastMessagePreviewCache() {
 // fetch still in flight across the logout (the primitive's generation guard).
 registerLogoutHandler(clearLastMessagePreviewCache);
 
-export function fetchLastMessagePreview(sessionId: string): Promise<string> {
+function fetchLastMessagePreview(sessionId: string): Promise<string> {
   return previewCache.fetch(sessionId, () =>
     apiClient
       .get(`/chat/sessions/${sessionId}/last-message-preview`)

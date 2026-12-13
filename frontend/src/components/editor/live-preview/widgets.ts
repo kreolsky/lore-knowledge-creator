@@ -169,7 +169,7 @@ function rewriteImageAlt(
 export const widgetHeightCache = new Map<string, number>();
 
 /** Clears ALL cached widget heights (project switch — no cross-project leak). */
-export function clearWidgetHeightCache(): void {
+function clearWidgetHeightCache(): void {
   widgetHeightCache.clear();
 }
 registerEditorHostReset('project', clearWidgetHeightCache);

@@ -132,7 +132,7 @@ async def _assert_agent_result(result, corpus):
         f"hits were {result['hits']}"
     )
     assert mem["kind"] == "memory"
-    assert any(s["id"] == corpus["ref_in"] for s in mem.get("sources", [])), (
+    assert any(s["reference_id"] == corpus["ref_in"] for s in mem.get("sources", [])), (
         "the memory hit arrived without its source references"
     )
     # No cross-subtree leakage (docs/refs by tree position, memory by

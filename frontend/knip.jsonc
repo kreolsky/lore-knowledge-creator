@@ -1,4 +1,4 @@
-// knip scope for .claude/scripts/frontend-dead-code-gate.py (unused files only).
+// knip scope for .claude/scripts/frontend-dead-code-gate.py (unused files and exports).
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "project": ["src/**/*.{ts,tsx,js,css}"],

@@ -212,7 +212,7 @@ export function resolveLinkClass(cls: string, urlText: string): string {
  * entry, e.g. 'cm-ref-link'). No-op for types with no tooltip (ext/bare) or
  * unknown classes. Used by the click router.
  */
-export function showBrokenToast(cls: string): void {
+function showBrokenToast(cls: string): void {
   const entry = ENTRY_BY_CLASS.get(cls);
   if (!entry) return;
   const msg = entry.brokenTooltip();

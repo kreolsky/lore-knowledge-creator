@@ -106,7 +106,7 @@ def test_convention_pure_edges():
         _task("t-story", "Not a task", "todo", **{"type": "story"}),
     ]
     out = select_next_task(rows, schema, now=NOW)
-    assert out["task"]["id"] == "t-urgent"
+    assert out["task"]["document_id"] == "t-urgent"
     assert "stale" not in out["task"]
     assert out["schema_id"] == "s1" and out["initial"] == "todo"
     assert out["ask"] is None  # the schema names no ask status
@@ -115,19 +115,19 @@ def test_convention_pure_edges():
         "in_progress": 2, "stale": 1,
     }
     assert out["reserved"] == [
-        {"id": "t-reserved", "title": "Reserved", "assignee": "human"},
+        {"document_id": "t-reserved", "title": "Reserved", "assignee": "human"},
     ]
     # t-dep: claimed status with no claimed_until reads as a live claim.
-    assert [e["id"] for e in out["in_progress"]] == ["t-dep", "t-active"]
+    assert [e["document_id"] for e in out["in_progress"]] == ["t-dep", "t-active"]
     assert out["in_progress"][1]["assignee"] == "other"
     # The named agent gets its own reserved task back into the offer pool.
     mine = select_next_task(rows, schema, now=NOW, agent_name="human")
     assert mine["reserved"] == [] and mine["counts"]["available"] == 5
-    assert {e["id"] for e in out["invalid"]} == {
+    assert {e["document_id"] for e in out["invalid"]} == {
         "t-unknown", "t-nostatus", "t-broken",
     }
     assert out["blocked"] == [{
-        "id": "t-blocked", "title": "Blocked task",
+        "document_id": "t-blocked", "title": "Blocked task",
         "reason": "dependency not closed: t-dep (status 'doing')",
     }]
 
@@ -139,8 +139,8 @@ def test_convention_pure_edges():
         _task("t-c", "C", "todo", depends=["t-free"]),
         _task("t-free", "Free", "done"),
     ], schema, now=NOW)
-    assert out2["task"]["id"] == "t-c"
-    reasons = {b["id"]: b["reason"] for b in out2["blocked"]}
+    assert out2["task"]["document_id"] == "t-c"
+    reasons = {b["document_id"]: b["reason"] for b in out2["blocked"]}
     assert "not visible" in reasons["t-a"]
     assert "unresolvable" in reasons["t-b"]
 
@@ -157,7 +157,7 @@ def test_convention_pure_edges():
         _task("t-p", "P", "todo", priority=["urgent"]),
         _task("t-q", "Q", "todo"),
     ], schema, now=NOW)
-    assert out_prio["task"]["id"] == "t-q"
+    assert out_prio["task"]["document_id"] == "t-q"
     assert out_prio["invalid"][0]["reason"] == "priority must be a single value"
     # A priority the schema list does not name is REPORTED, not sorted last —
     # a typo must not silently demote urgent work.
@@ -165,9 +165,9 @@ def test_convention_pure_edges():
         _task("t-typo", "Typo", "todo", priority="hgih"),
         _task("t-none", "None", "todo"),
     ], schema, now=NOW)
-    assert out_typo["task"]["id"] == "t-none"
+    assert out_typo["task"]["document_id"] == "t-none"
     assert out_typo["invalid"] == [{
-        "id": "t-typo", "title": "Typo", "reason": "unknown priority 'hgih'",
+        "document_id": "t-typo", "title": "Typo", "reason": "unknown priority 'hgih'",
     }]
     # Dependencies resolve against `lookup` (everything the key sees), not
     # only the candidates `under` narrowed to.
@@ -175,7 +175,7 @@ def test_convention_pure_edges():
         [_task("t-in", "In", "todo", depends=["t-out"])], schema, now=NOW,
         lookup=_schema_rows() + [_task("t-out", "Out", "done")],
     )
-    assert out_lookup["task"]["id"] == "t-in"
+    assert out_lookup["task"]["document_id"] == "t-in"
 
     # Nothing available → task null; a lone stale claim wins, flagged.
     out3 = select_next_task(
@@ -186,7 +186,7 @@ def test_convention_pure_edges():
         _task("t-stale", "Stale", "doing", assignee="other",
               claimed_until=(NOW - timedelta(minutes=1)).isoformat()),
     ], schema, now=NOW)
-    assert out4["task"]["id"] == "t-stale" and out4["task"]["stale"] is True
+    assert out4["task"]["document_id"] == "t-stale" and out4["task"]["stale"] is True
 
     # Schema resolve: every refusal names the project state that is wrong,
     # never a silent pick. Two schemas at the SAME level (here: both at the
@@ -457,13 +457,13 @@ async def test_claim_task_outcomes_and_race(client, test_db, collab_project):
     resp = await _tool(client, "next_task", key)
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["task"]["id"] == ids["ready"]
+    assert body["task"]["document_id"] == ids["ready"]
     assert body["schema_id"] == schema_id and body["initial"] == "todo"
     assert body["counts"] == {
         "available": 1, "blocked": 1, "invalid": 0, "reserved": 0,
         "in_progress": 1, "stale": 0,
     }
-    assert body["blocked"][0]["id"] == ids["blocked"]
+    assert body["blocked"][0]["document_id"] == ids["blocked"]
     assert "not closed" in body["blocked"][0]["reason"]
 
     # claim → outcome claimed; the header in the ROW carries the splice
@@ -519,7 +519,7 @@ async def test_claim_task_outcomes_and_race(client, test_db, collab_project):
     await _settle()
     resp = await _tool(client, "next_task", key)
     body = resp.json()
-    assert body["task"]["id"] == ids["ready"] and body["task"]["stale"] is True
+    assert body["task"]["document_id"] == ids["ready"] and body["task"]["stale"] is True
     assert body["counts"]["stale"] == 1
     resp = await _tool(client, "claim_task", key,
                        document_id=ids["ready"], agent_name="agent-b",
@@ -574,7 +574,7 @@ async def test_claim_task_outcomes_and_race(client, test_db, collab_project):
     await _settle()
     resp = await _tool(client, "next_task", key, under=sub)
     assert resp.status_code == 200, resp.text
-    assert resp.json()["task"]["id"] == sub_task
+    assert resp.json()["task"]["document_id"] == sub_task
 
     # A schema inside the subtree makes it a list of its own: `under` it now
     # serves THAT schema — its task is offered, the root list's `todo` task
@@ -595,8 +595,8 @@ async def test_claim_task_outcomes_and_race(client, test_db, collab_project):
     resp = await _tool(client, "next_task", key, under=sub)
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["schema_id"] == home and body["task"]["id"] == home_task
-    assert [e["id"] for e in body["invalid"]] == [sub_task]
+    assert body["schema_id"] == home and body["task"]["document_id"] == home_task
+    assert [e["document_id"] for e in body["invalid"]] == [sub_task]
     resp = await _tool(client, "next_task", key)
     assert resp.status_code == 200, resp.text
     assert resp.json()["task"] is None
@@ -619,7 +619,7 @@ async def test_claim_task_outcomes_and_race(client, test_db, collab_project):
     await _settle()
     resp = await _tool(client, "next_task", key)
     assert resp.status_code == 200, resp.text
-    assert resp.json()["task"]["id"] == waiting
+    assert resp.json()["task"]["document_id"] == waiting
 
     # A second schema at that level is refused by every tool that walks the
     # chain, naming both, while the root list is untouched — and the root
@@ -638,7 +638,7 @@ async def test_claim_task_outcomes_and_race(client, test_db, collab_project):
     resp = await _tool(client, "next_task", key)
     assert resp.status_code == 200, resp.text
     assert resp.json()["task"] is None
-    assert waiting in [e["id"] for e in resp.json()["blocked"]]
+    assert waiting in [e["document_id"] for e in resp.json()["blocked"]]
 
     # Two claim_task calls racing on one fresh task must produce exactly one
     # claimed and one already_claimed — the cross-replica edit_lock around
@@ -768,7 +768,7 @@ async def test_set_task_status_outcomes(client, test_db, collab_project):
     await _settle()
     resp = await _set(client, key, c, "done")
     assert _code(resp) == "open_subtasks"
-    assert [t["id"] for t in resp.json()["detail"]["subtasks"]] == [c1]
+    assert [t["document_id"] for t in resp.json()["detail"]["subtasks"]] == [c1]
     resp = await _set(client, key, c1, "done")
     assert resp.status_code == 200 and resp.json()["archived_to"] is None
     assert await _children(test_db, c) == [c1]
@@ -817,9 +817,9 @@ async def test_set_task_status_outcomes(client, test_db, collab_project):
     await _settle()
     body = (await _tool(client, "next_task", key)).json()
     assert body["ask"] == "ask"
-    offered = {body["task"]["id"]} if body["task"] else set()
+    offered = {body["task"]["document_id"]} if body["task"] else set()
     for name in ("reserved", "in_progress"):
-        offered |= {t["id"] for t in body[name]}
+        offered |= {t["document_id"] for t in body[name]}
     assert q not in offered
     resp = await _tool(client, "set_task_status", key, **parked,
                        note="Again: where is the config kept?")

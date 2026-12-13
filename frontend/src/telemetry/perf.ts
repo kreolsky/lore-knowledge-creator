@@ -12,22 +12,22 @@ import { sendTelemetry } from './telemetry';
 
 // Thresholds past which a single slowdown is worth a raw row (the user-felt cases).
 export const LONGTASK_MS = 200;
-export const SYNC_SLOW_MS = 1500;
-export const ACK_SLOW_MS = 1000;
+const SYNC_SLOW_MS = 1500;
+const ACK_SLOW_MS = 1000;
 
 // Message count past which a chat's full-history load stops being cheap and windowed
 // (tail-first) loading starts to pay off. list_messages loads the WHOLE session, so a
 // large count means a large payload + render on every open. This is a "grow-into" tripwire:
 // when it fires in prod telemetry (perf/history-large), it's the signal to build windowed
 // history loading. See the load-perf audit. Chosen at 150: today's max prod chat is ~34.
-export const HISTORY_LARGE_COUNT = 150;
+const HISTORY_LARGE_COUNT = 150;
 const AGGREGATE_WINDOW_MS = 10_000;
 
 // WHY: lag/rtt/ack are free-running wall-clock intervals; a slept/throttled tab makes
 //      one span hours (a 3h "freeze", a 210s ping). Above this ceiling the sample is a
 //      clock artifact, not a real slowdown — drop it so max/percentiles stay meaningful.
 //      sync-slow/recovered are operation-bracketed and legitimately long — NOT capped here.
-export const PERF_SANITY_CAP_MS = 60_000;
+const PERF_SANITY_CAP_MS = 60_000;
 export const isPlausiblePerfMs = (ms: number): boolean => ms >= 0 && ms <= PERF_SANITY_CAP_MS;
 
 function percentile(sorted: number[], p: number): number {

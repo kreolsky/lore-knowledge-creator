@@ -4,7 +4,7 @@ type Rgb = [number, number, number];
 
 /** WHY: the browser is the only complete CSS color parser (named, hsl, color-mix, …);
  * a detached probe element's computed `color` is always `rgb()`/`rgba()`. */
-export function resolveRgb(value: string): Rgb | null {
+function resolveRgb(value: string): Rgb | null {
   const probe = document.createElement('span');
   probe.style.color = value;
   if (!probe.style.color) return null;

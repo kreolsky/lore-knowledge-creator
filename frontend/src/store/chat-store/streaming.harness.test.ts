@@ -83,7 +83,8 @@ function makeStore(sessionId = 's1') {
     messages: [],
     streaming: null,
     conversation: [],
-    turnRanges: {},
+    turnRows: {},
+    sessionRows: {},
     turnStartSeq: null,
     inboxQueue: [],
     dshRunning: false,
@@ -120,8 +121,8 @@ describe('the harness transport — a turn over the WS dispatch', () => {
 
   it('ids creates the rows, done stamps the content and leaves the turn open; turn_closed is terminal', async () => {
     // A fresh session id: the assembler engine is module-level, so a shared id
-    // would MERGE this turn's window with the previous test's (the resumed-turn
-    // merge), muddying the range assertion.
+    // would MERGE this turn's bindings with the previous test's (the resumed-turn
+    // merge), muddying the placement assertion.
     const { get, set } = makeStore('s-win');
     const p = startHarness(get, set, 's-win');
 
@@ -141,8 +142,8 @@ describe('the harness transport — a turn over the WS dispatch', () => {
     dispatchChatFrame(get, set, 's-win', TURN_CLOSED);
     await p;
     expect(get().streaming).toBeNull();
-    // The fed frame's window bound to the assistant row at the terminal.
-    expect(get().turnRanges['am']).toEqual({ min: 3, max: 3 });
+    // The fed frame's dsh turn bound to the assistant row at the terminal.
+    expect(get().turnRows).toEqual({ 0: 'am' });
   });
 
   it('a refused POST rejects and unregisters — late frames drop', async () => {

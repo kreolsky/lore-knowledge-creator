@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '../../../i18n';
 import { compact, type DayStack } from './pivot';
 
-export interface SeriesMeta { key: string; label: string; color: string }
+interface SeriesMeta { key: string; label: string; color: string }
 
 interface DailyChartProps {
   stacks: DayStack[];

@@ -1,17 +1,11 @@
 """Document service — creation, sibling ordering, export + transclusion.
 
 See SYSTEM: documents (entry: backend/documents/__init__.py).
-# ARCH: centralising key assignment here prevents the recurring class of bug where
-#   a non-endpoint creator forgets sort_key and leaves a NONE row that breaks
-#   drag-reorder. The export/transclusion/unique-path/prefs helpers live here, not
-#   in routes/documents.py, so cross-route callers import a service rather than a
-#   route module (no `from routes.documents import _`).
-#   Depends only on db + sibling services (no routes at import time), so the
-#   pipeline and routes can import it without a cycle.
-
-# ARCH: cross-route callers import these public names (assert_parent_valid,
-#   create_with_unique_path, last_doc_rule, get_prefs_last_doc) instead of the old
-#   `from routes.documents import _...` private reach-through.
+# ARCH: sort_key assignment is centralised here so no creator can leave a NONE
+#   row that breaks drag-reorder. The export/transclusion/unique-path/prefs
+#   helpers live here, not in routes/documents.py, so cross-route callers import
+#   a service, never a route module. Depends only on db + sibling services (no
+#   routes at import time), so the pipeline and routes import it without a cycle.
 """
 
 import asyncio
@@ -118,8 +112,7 @@ async def create_document(uid: str, data: dict, *, user_id: str | None = None, u
     in its OWN key space (newest-first) unless one is passed explicitly.
     Why: a row created without sort_key stays NONE and is filtered out of its
     sibling list, so dragging another row onto it returns 400 "after_id is not a
-    sibling" (extractor pipeline — the doc case), and a ref without a key has no
-    panel order at all.
+    sibling", and a ref without a key has no panel order at all.
     """
     # INVARIANT: project_id is validated BEFORE create_record, not read for the
     # first time by the emit below. Why: the emit runs after the row is written,
@@ -139,11 +132,9 @@ async def create_document(uid: str, data: dict, *, user_id: str | None = None, u
         from history_service import log_event
         await log_event(uid, user_id, user_name or "System", "created")
     # WHY: a creation primitive emits content_flushed when the row is BORN
-    # with non-empty content (after strip). Why: every unindexed-at-birth document
-    # in the coverage audit (184/858) traced to a write path that set content
-    # and did not emit — patching each caller is per-member drift, and the class
-    # grows with every new creation path. The emit sits AFTER create_record (not
-    # before): create_with_unique_path retries the WHOLE call on a path collision,
+    # with non-empty content (after strip) — patching each write path that sets
+    # content is per-member drift, and the class grows with every new creation
+    # path. The emit sits AFTER create_record (not before): create_with_unique_path retries the WHOLE call on a path collision,
     # and a pre-write emit would fire for a row that was never created. Empty
     # content emits nothing — a job whose only work is DELETE doc_chunks on a
     # chunk-less document makes the debounce queue lie about how much is pending.
@@ -166,11 +157,10 @@ async def _emit_rename_events(
     # WHY: a title change emits content_flushed — inside the rename core, NOT
     # the handler tail. Why: the document title is inside the embedded
     # breadcrumb and inside _chunk_hash, so a rename genuinely changes every
-    # vector of the document; references emit on rename for the same reason
-    # and the asymmetry was the bug. The tail also runs for patches carrying
-    # no title, which would flush on unrelated field edits; an unchanged-title
-    # flush is not — the hash makes it a no-op re-embed, and the same-title
-    # exit in rename_document skips even that.
+    # vector of the document; references emit on rename for the same reason.
+    # The handler tail also runs for patches carrying no title, which would
+    # flush on unrelated field edits. The same-title exit in rename_document
+    # skips even the no-op re-embed.
     """
     if is_reference:
         await event_bus.emit("reference_renamed", project_id=project_id,
@@ -234,14 +224,11 @@ async def rename_document(*, document_id: str, title: str) -> dict:
 async def set_prefs_last_doc(db, user_id: str, project_id: str, document_id: str) -> None:
     """Persist a non-member viewer's last-accessed doc into user_preferences.
 
-    # ARCH: read-merge-write (2 round trips), NOT a single UPSERT. Why: the
-    # user_preferences row may already carry unrelated UI-state keys (sidebar,
-    # panel widths, etc.) saved via /api/preferences. A single
+    # WHY: read-merge-write (2 round trips), NOT a single UPSERT. The row may
+    # carry unrelated UI-state keys saved via /api/preferences, and
     # `UPSERT ... SET preferences = preferences || {...}` does NOT deep-merge —
-    # SurrealDB resolves the self-reference `preferences` to empty during the
-    # matched-row SET evaluation, clobbering the existing object. So we must
-    # read the full preferences, set the one key, and write the whole object back.
-    # UPSERT matches the existing (user_id, project_id) row via idx_uprefs_unique.
+    # SurrealDB resolves the self-reference to empty during the matched-row SET,
+    # clobbering the object. UPSERT matches the row via idx_uprefs_unique.
     """
     existing = await db.query(
         "SELECT preferences FROM user_preferences "
@@ -272,10 +259,8 @@ async def get_prefs_last_doc(db, user_id: str, project_id: str) -> str | None:
 def last_doc_rule(member_last_doc: str | None, prefs_last_doc: str | None) -> str | None:
     """Canonical last-doc resolution: member row wins, else user_preferences, else drop.
 
-    # ARCH: single source of truth for the "member row → user_preferences → drop"
-    # order used by get_project (single) and _get_member_maps (batched). Both
-    # must apply the SAME predicate or the project list and the project detail
-    # view would disagree for the same user/project.
+    # WHY: shared by get_project and _get_member_maps — the project list and the
+    # project detail view must agree for the same user/project.
     """
     return member_last_doc or prefs_last_doc
 
@@ -285,9 +270,8 @@ async def live_doc_ids(db, doc_ids: set[str]) -> set[str]:
 
     The liveness predicate behind the last-accessed pointer gate — see the
     INVARIANT on the drop branch in routes/projects.py._enrich_projects.
-    Validating at READ (rather than clearing the pointer at delete) heals the
-    ids already dangling and covers every way a document can stop resolving,
-    not just the delete paths.
+    Validating at READ (rather than clearing the pointer at delete) covers every
+    way a document can stop resolving, not just the delete paths.
     """
     ids = {d for d in doc_ids if d}
     if not ids:
@@ -326,7 +310,7 @@ async def _ref_embed_text(rec: dict | None, project_id: str) -> str | None:
     # would inline the BODY of a document the reading project's members
     # cannot open. Project equality is the wall — per-target access
     # resolution is deliberately absent (small trusted group; N×4
-    # round-trips on the export path otherwise, audit N4).
+    # round-trips on the export path otherwise).
     if rec.get("project_id") != project_id:
         return None
     # INVARIANT: a soft-deleted ref/doc never inlines into export. Why: the
@@ -356,9 +340,8 @@ async def _doc_embed_text(rec: dict | None, project_id: str, tid: str) -> str | 
         return None
     if rec.get("deleted_at") or is_ref_row(rec):
         return None
-    # html artifacts: page source never inlines into
-    # a markdown export — the embed degrades to a plain link naming the
-    # page (mirrors the editor's transclusion resolver returning null).
+    # html artifacts: page source never inlines into a markdown export — the
+    # embed degrades to a plain link naming the page (as in the editor).
     if is_artifact_row(rec):
         return f"[{rec.get('title') or tid}](doc:{tid})"
     return rec.get("content") or ""
@@ -373,8 +356,9 @@ async def _inline_transclusions(content: str, project_id: str) -> str:
 
     INVARIANT: a transcluded body is inlined as the source's RAW markdown text, one
     level deep — nested embeds inside it are left as-is (mirrors the one-level cap of the
-    live editor; also breaks any cycle).  Why: capping at one level mirrors the editor's render depth and guarantees any embed cycle is broken; images are skipped so the later base64 pass (_inline_ref_images) still owns them. Image references are skipped here so the later
-    base64 pass (_inline_ref_images) still handles them.
+    live editor; also breaks any cycle). Why: capping at one level mirrors the
+    editor's render depth and guarantees any embed cycle is broken; images are
+    skipped so the later base64 pass (_inline_ref_images) still owns them.
     """
     async def _resolve_text(target: str) -> str | None:
         if target.startswith("ref:"):
@@ -461,9 +445,7 @@ async def _inline_ref_images(content: str, project_id: str) -> str:
             b64 = base64.b64encode(abs_path.read_bytes()).decode("ascii")
             return f"data:{mime};base64,{b64}"
 
-        # WHY to_thread: the disk read + base64 of an image binary is
-        # disk+CPU work per embed; off the event loop, like the export
-        # offloads in subtree_md.
+        # WHY to_thread: disk read + base64 per embed stays off the event loop.
         data_uris[ref_id] = await asyncio.to_thread(_read_data_uri)
 
     def _repl(m: re.Match) -> str:
@@ -490,9 +472,8 @@ async def _checkpoint_export_content(document_id: str, checkpoint_id: str) -> st
     cp = await fetch_one("checkpoints", checkpoint_id)
     if not cp or cp.get("document_id") != document_id:
         raise HTTPException(status_code=404, detail="Checkpoint not found")
-    # Export the snapshot via the single shared helper. A post-nullout row
-    # whose blob is gone has no inline fallback → BlobUnavailable → 502 (the
-    # frontend DownloadMenu already surfaces a toast on non-200 export responses).
+    # A row whose blob is gone has no inline fallback → BlobUnavailable → 502
+    # (DownloadMenu toasts on a non-200 export).
     try:
         return await resolve_checkpoint_content(cp)
     except BlobUnavailable:
@@ -550,15 +531,14 @@ async def export_document(document_id: str, format: str = "pdf", checkpoint_id: 
     if checkpoint_id:
         content = await _checkpoint_export_content(document_id, checkpoint_id)
     elif is_artifact:
-        # Live session content over the row, the same rule as merge_live_content
-        # (the artifact frame's source), so the downloaded file is the page on screen.
+        # Live session content over the row (as merge_live_content), so the
+        # downloaded file is the page on screen.
         content = (session.content if session else record.get("content")) or ""
     else:
         content = record.get("content") or ""
         if session and session.clients:
-            # Live branch: session.content holds raw `![label](table:id)` anchors; expand
-            # them from the session's Doc. The DB branch above is already expanded (flush /
-            # compact persist the GFM form), so it needs no expansion here.
+            # session.content holds raw `![label](table:id)` anchors; expand them from
+            # the session's Doc. The DB row is already persisted in GFM form.
             from table_serialize import expand_tables
             content = expand_tables(session.ydoc)
 
@@ -566,17 +546,14 @@ async def export_document(document_id: str, format: str = "pdf", checkpoint_id: 
         return _attachment_response(content.encode("utf-8"), "text/html; charset=utf-8", title, "html")
 
     # see SYSTEM: markdown content normalize — export entry point. Collapse irregular
-    # post-marker spacing so EVERY exported document (esp. raw `md`, handed to the user
-    # verbatim) is clean regardless of how the content was authored — manual collab
-    # typing bypasses the write-side normalizers. Spacing-only (no reflow): never join
-    # the author's intentional line breaks in their own document on export.
+    # post-marker spacing (manual collab typing bypasses the write-side normalizers).
+    # Spacing-only (no reflow): never join the author's intentional line breaks.
     from markdown_normalize import normalize_list_spacing
     content = normalize_list_spacing(content)
 
-    # see SYSTEM: transclusion — inline text embeds (docs + text refs) as native text BEFORE
-    # the image pass, so a text-ref embed becomes its content and only image refs remain
-    # for base64 inlining. Both inliners carry the project wall; the wall's project
-    # comes from the EXPORTED record itself (loaded above), never from the caller.
+    # see SYSTEM: transclusion — text embeds inline BEFORE the image pass, so only
+    # image refs remain for base64. Both inliners carry the project wall; its project
+    # comes from the EXPORTED record itself, never from the caller.
     content = await _inline_transclusions(content, record["project_id"])
     content = await _inline_ref_images(content, record["project_id"])
 
@@ -659,23 +636,21 @@ async def assert_parent_valid(
       - 404 if the parent is missing/deleted (no dangling parent_id);
       - 404 if the parent belongs to a different project (cross-project);
       - 400 if the parent is a reference document;
-      - 400 if the parent is an html artifact (leaf rule:
-        only media_type='markdown' or NONE may have children — a page is a
-        terminal node; the schema event documents_parent_check enforces the
-        same at the DB layer). `for_reference=True` lifts this one: an
-        artifact may HOST references (a voice note recorded on the page).
+      - 400 if the parent is an html artifact (a page is a terminal node).
+        `for_reference=True` lifts this one: an artifact may HOST references
+        (a voice note recorded on the page).
 
     # INVARIANT(persisted): documents.parent_id never points at an is_reference=true row, never
-    # crosses projects, and never dangles.  Why: a dangling or cross-project parent breaks the tree and a reference-as-parent inverts the derived/real relationship; the schema event (documents_parent_check) is the DB-level fence, and this guard surfaces its failure as a friendly HTTP error. The schema-level documents_parent_check
-    # event enforces the reference rule at the DB layer too — this route guard
-    # surfaces a friendly HTTP error instead of letting the event raise on the SDK
-    # boundary.
+    # crosses projects, and never dangles.
+    # Why: a dangling or cross-project parent breaks the tree and a
+    # reference-as-parent inverts the derived/real relationship; the schema event
+    # (documents_parent_check) is the DB-level fence, and this guard surfaces its
+    # failure as a friendly HTTP error.
     # ARCH: a missing AND a cross-project parent BOTH surface as a uniform 404
     # (never a distinct 403). Why: a caller with full access to one project must
     # not be able to probe arbitrary record-ids and distinguish "no such document"
-    # from "document exists in another project" — that would be a cross-project
-    # existence oracle. Both agent and REST create/move go through this single
-    # helper so the two paths can never drift.
+    # from "document exists in another project" (existence oracle). Agent and
+    # REST create/move both go through this helper.
     """
     if not parent_id:
         return None
@@ -734,8 +709,8 @@ async def effective_parent_id(parent_id: str | None, project_id: str) -> str | N
     # reference through this helper.
     # ORDER (scope wall): callers validate the ORIGINAL id first
     # (assert_parent_valid / require_doc_in_scope) and normalise only the
-    # stored value afterwards. Why: resolving to None BEFORE validation once
-    # let a scoped key park its target outside the wall — the destination
+    # stored value afterwards. Why: resolving to None BEFORE validation lets a
+    # scoped key park its target outside the wall — the destination
     # checks only run for a non-null parent (INVARIANT(security) at
     # documents/move.py move_document_command).
     """
@@ -854,20 +829,18 @@ async def create_reference_row(
     """Create a reference-document row + emit reference_created (single chokepoint).
 
     Every reference-creation entry point (REST /api/references, file upload, agent
-    collab write) delegates the canonical dict build + create_record + emit here so
-    the four near-verbatim shapes cannot drift. The caller OWNS host resolution +
-    error-wrapping; this takes a RESOLVED host_id verbatim and never calls
+    collab write) delegates the dict build + create_record + emit here. The caller
+    OWNS host resolution + error-wrapping; this takes a RESOLVED host_id verbatim and never calls
     resolve_reference_host (the agent collab path requires a real host). Optional
     fields are written ONLY when non-None; content defaults to "".
 
     created_by / created_by_name: the reference author, shown on the RefCard meta row
     for someone ELSE's reference. The name is denormalized to avoid an N+1 users join
-    on LIST (WHY in schema.surql `created_by_name`). Unset for impersonal/legacy
-    paths → the UI renders no author segment (no "System" label).
+    on LIST (WHY in schema.surql `created_by_name`). Unset → the UI renders no
+    author segment.
 
-    # WHY: exactly one reference_created emit per creation. Why: a missed
-    # caller-side emit delete after delegating here double-emits → the project collab
-    # bridge inserts the ref twice in the panel.
+    # WHY: exactly one reference_created emit per creation — a caller that also
+    # emits makes the project collab bridge insert the ref twice in the panel.
     """
 
     # Refs get a key at birth like every live row — the TOP key of the host's
@@ -888,12 +861,12 @@ async def create_reference_row(
         row["file_path"] = file_path
     if file_meta is not None:
         row["file_meta"] = file_meta
-    # Upload idempotency (SYSTEM: recording-cache): the recording cache's session
-    # id — written only when the caller sent one; keyless uploads stay legacy.
+    # Upload idempotency (see SYSTEM: recording-cache): written only when the
+    # caller sent a key.
     if idempotency_key is not None:
         row["idempotency_key"] = idempotency_key
     # Written independently (not as a pair): a caller with a name but no id must not
-    # silently drop the name — though every current caller passes both or neither.
+    # silently drop the name.
     if created_by is not None:
         row["created_by"] = created_by
     if created_by_name is not None:
@@ -905,14 +878,9 @@ async def create_reference_row(
         created_by=created_by, created_by_name=created_by_name,
     )
     # WHY: same creation-primitive contract as create_document — emit
-    # content_flushed iff the row is born with non-empty content. Why: reference
-    # creation funnels here from four callers (REST references, upload-markdown,
-    # save_upload, agent collab write), and none of them emitted; 24 unembedded
-    # markdown refs + the unembedded share of the 57 audio transcripts in the
-    # coverage audit trace to exactly this gap. The agent caller
-    # (create_reference_via_collab) delegates here, so it now emits once via the
-    # primitive. save_upload creates with EMPTY content on purpose (binary
-    # upload, markdown backfilled later by files_mcp_upload._store_markdown) —
+    # content_flushed iff the row is born with non-empty content. Why: every
+    # reference creation funnels here, so one emit covers them all. save_upload
+    # creates with EMPTY content on purpose (binary upload, markdown backfilled later by files_mcp_upload._store_markdown) —
     # that backfill caller owns its own emit (the post-create class).
     if (content or "").strip():
         await event_bus.emit("content_flushed", entity_type="doc", entity_id=ref_id,
@@ -926,12 +894,10 @@ async def create_with_unique_path(
 ) -> None:
     """Create a non-reference document, re-deriving `path` on a UNIQUE collision.
 
-    # WHY: agent + REST create share this path-derivation+retry so the  Why: two concurrent same-title creates both read 'no existing path' (TOCTOU in generate_path_for_title); the shared retry makes the loser derive the next free path instead of 500-ing on the unique constraint.
-    # TOCTOU in generate_path_for_title's read-then-decide loop (two concurrent
-    # same-title creates both observe no existing path) resolves deterministically
-    # instead of 500-ing on the second writer. After the first insert commits, a
-    # re-run of generate_path_for_title sees the taken path and yields a suffixed
-    # slug, so a bounded retry converges.
+    # WHY: two concurrent same-title creates both read "no existing path"
+    # (TOCTOU in generate_path_for_title); the retry makes the loser derive the
+    # next free path instead of 500-ing on the unique constraint. After the first
+    # insert commits, a re-run sees the taken path, so a bounded retry converges.
     """
     attempts = 0
     while True:

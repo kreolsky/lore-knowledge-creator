@@ -13,9 +13,10 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { register } from 'node:module'
 
-import { createLoreConversation } from '../dist/lore-conversation.js'
-
 register('./smoke-hooks.mjs', import.meta.url)
+// Both bundles import Lore's externals (lore-conversation: react for dsh's
+// useScrollFollow), so both load only after the hooks are registered.
+const { createLoreConversation } = await import('../dist/lore-conversation.js')
 const { MarkdownText } = await import('../dist/lore-markdown.js')
 
 const dist = join(import.meta.dirname, '..', 'dist')

@@ -33,7 +33,11 @@ async function ensureInit(): Promise<void> {
   mermaid.initialize({
     startOnLoad: false,
     theme: isDark() ? 'dark' : 'default',
-    securityLevel: 'loose',
+    // INVARIANT(security): diagrams render with securityLevel 'strict'.
+    // Why: 'loose' skips sanitizeUrl, so a `click X href "javascript:…"` in a shared
+    // document runs in every reader's session (public share included); the SVG lands
+    // via innerHTML and only the prod CSP stood between it and execution.
+    securityLevel: 'strict',
   });
 }
 

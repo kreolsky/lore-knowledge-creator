@@ -33,10 +33,10 @@ import { fitColumnWidths } from '../editor/live-preview/table-widths';
 import { tableAnchor, normalizeTableLabel } from '../editor/live-preview/table-document-ops';
 import { documentTextWidth } from '../editor/live-preview/document-width';
 import { importGfmTables } from '../editor/live-preview/gfm-table-import';
-import { readCsvForImport, MAX_TABLE_IMPORT_ROWS, MAX_TABLE_IMPORT_COLS, MAX_TABLE_IMPORT_CELLS } from '../editor/live-preview/csv-table';
-import { createTempRef, isImageFile, isTableFile, MAX_IMAGE_SIZE_MB, MAX_MARKDOWN_SIZE_MB } from '../references/ref-utils';
+import { readCsvMatrixOrToast } from '../editor/live-preview/csv-table';
+import { createTempRef, isImageFile, isTableFile, MAX_IMAGE_SIZE_MB } from '../references/ref-utils';
 
-export interface DropGuard {
+interface DropGuard {
   isReadonly: boolean;
   editable: boolean;
 }
@@ -86,20 +86,9 @@ export function useEditorFileDrop({
       useAppStore.getState().showToast(t('csvImportFailed'), 'error');
       return;
     }
-    if (file.size > MAX_MARKDOWN_SIZE_MB * 1024 * 1024) {
-      useAppStore.getState().showToast(t('fileTooLargeMarkdown', { limit: String(MAX_MARKDOWN_SIZE_MB) }));
-      return;
-    }
     try {
-      const read = await readCsvForImport(file);
-      if ('refusal' in read) {
-        useAppStore.getState().showToast(
-          t('csvTooLarge', { rows: String(MAX_TABLE_IMPORT_ROWS), cols: String(MAX_TABLE_IMPORT_COLS), cells: String(MAX_TABLE_IMPORT_CELLS) }),
-          'error',
-        );
-        return;
-      }
-      const { matrix } = read;
+      const matrix = await readCsvMatrixOrToast(file);
+      if (!matrix) return;
       const label = normalizeTableLabel(file.name.replace(/\.(csv|tsv)$/i, ''));
       const fitWidth = documentTextWidth(view);
       const id = fitWidth ? createTable(ydoc, matrix, fitWidth, fitColumnWidths) : createTable(ydoc, matrix);

@@ -150,8 +150,8 @@ async def _build_current_document_section(
     # NEVER target_doc_id. target_doc_id is the agent's editable target and is
     # shown separately ONLY when it differs from document_id AND is a genuine
     # descendant of document_id (a child reference the agent may edit this turn).
-    # Why: a poisoned target_doc_id (forwarded from an unrelated active session
-    # by the old "+ Add chat" path) must never become the primary "current
+    # Why: a poisoned target_doc_id (forwarded from an unrelated active session)
+    # must never become the primary "current
     # document" the agent believes it is working in.
     #
     # Returns None when document_id is absent or the working doc is
@@ -298,9 +298,8 @@ def _prompt_text(last, message_id: str | None = None, n_images: int = 0) -> str:
     # the turn they were sent with — the files are working material for THAT
     # request, and the image address is importable material of the SAME request.
     # WHY the marker only with a message_id: the id is the send's
-    # `user_msg_id` (the id the persisted row takes); without one (older
-    # callers, no-id stubs) the text is byte-identical to the pre-marker
-    # prompt. The count is the ATTACHED count — import reads the stored images
+    # `user_msg_id` (the id the persisted row takes); without one (no-id
+    # stubs) the text carries no marker. The count is the ATTACHED count — import reads the stored images
     # array, so an image normalization later drops from vision stays counted
     # (and addressable).
     """

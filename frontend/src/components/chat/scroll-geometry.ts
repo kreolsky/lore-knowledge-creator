@@ -8,7 +8,7 @@ export function anchorContentTop(el: HTMLElement, anchor: HTMLElement): number {
 }
 
 // Gap left above a user message a rail jump lands on (the list's own py-3).
-export const USER_JUMP_GAP = 12;
+const USER_JUMP_GAP = 12;
 
 // The branch's user-message rows, top-down.
 export function userRows(el: HTMLElement, userIds: Set<string>): HTMLElement[] {

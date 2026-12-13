@@ -24,7 +24,8 @@ function makeStore(sessions = [{ session_id: 's1', model: 'deepseek/flash' }] as
     messages: [],
     streaming: null,
     conversation: [],
-    turnRanges: {},
+    turnRows: {},
+    sessionRows: {},
     turnStartSeq: null,
   } as unknown as ChatState;
   const get = () => state;

@@ -9,7 +9,7 @@
  * //       to the ring buffer + the next pagehide sendBeacon.
  */
 
-export type TelemetryCategory = 'collab' | 'perf' | 'client' | 'access';
+type TelemetryCategory = 'collab' | 'perf' | 'client' | 'access';
 
 export interface TelemetryEventInput {
   category: TelemetryCategory;
@@ -109,7 +109,7 @@ export function sendTelemetry(ev: TelemetryEventInput): void {
 }
 
 /** Force-ship the current queue in one batched POST. Swallows upload errors. */
-export async function flushTelemetry(): Promise<void> {
+async function flushTelemetry(): Promise<void> {
   if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null; }
   if (queue.length === 0) return;
   const batch = queue.slice(0, MAX_BATCH);
@@ -148,7 +148,7 @@ export function flushBeacon(): void {
 }
 
 /** Read-only snapshot of the recent-events ring buffer (dev/test affordance). */
-export function getTelemetryBuffer(): TelemetryRecord[] {
+function getTelemetryBuffer(): TelemetryRecord[] {
   return [...ring];
 }
 
@@ -158,4 +158,4 @@ if (typeof window !== 'undefined') {
   (window as unknown as { __telemetry?: () => TelemetryRecord[] }).__telemetry = getTelemetryBuffer;
 }
 
-export { SESSION_ID };
+{ SESSION_ID };

@@ -1,7 +1,7 @@
 /** ChatState interface and Set/Get aliases for slice creators. */
 import type { PressedImageMeta } from '../../chat/attach-image';
 import type { ChatUIMode, ChatSession, ChatMessage, ChatFile, Reference, ReasoningCapability } from '../../types';
-import type { ConversationVM, SubagentCatalogEntry, TodoItem, TurnRange } from './conversation-feed';
+import type { ConversationVM, SubagentCatalogEntry, TodoItem } from './conversation-feed';
 import type { QueuedMessage } from '../../chat/inbox-queue';
 
 /** A composer file chip: a dropped file on its way into the sandbox
@@ -24,7 +24,7 @@ export interface PendingFile {
  * the session that opens it (server-shaped, GET /sessions/{id}/forks). The
  * server lists the active session's own continuation too (`current`) and
  * orders the options identically for every branch of the thread. */
-export interface ForkOption {
+interface ForkOption {
   session_id: string;
   next_origin: string | null;
   created_at: string | null;
@@ -34,7 +34,7 @@ export interface ForkOption {
 /** One fork point of the active branch: the origin P the options fork after
  * (null = the virtual "before the first message" of a migrated legacy
  * chat with several first messages). */
-export interface ForkEntry {
+interface ForkEntry {
   after_origin: string | null;
   options: ForkOption[];
 }
@@ -67,15 +67,11 @@ export interface ChildViewState {
  * `unavailable` — the child ran but its log is gone (dsh retention), a
  * distinct answer from an empty run and from a failed load; `error` — the
  * read failed (driver down, network), retryable. */
-export type ChildViewStatus = 'loading' | 'ready' | 'unavailable' | 'error';
+type ChildViewStatus = 'loading' | 'ready' | 'unavailable' | 'error';
 
 /**
- * The single streaming state machine object.
- *
- * It stands in for the former flat fields (isStreaming/streamingContent/
- * streamingMessageId/abortController). `ChatState.streaming`
- * is this object while a turn is in flight, or `null` when idle.
- * `streaming === null` ⟺ the former `isStreaming === false`.
+ * The single streaming state machine object. `ChatState.streaming` is this
+ * object while a turn is in flight, or `null` when idle.
  */
 export interface StreamingState {
   // The chat whose turn this slot shows. The slot belongs to the ACTIVE
@@ -83,11 +79,9 @@ export interface StreamingState {
   // facts live on the harness registration), so leaving a streaming chat
   // drops the slot and never the turn.
   sessionId: string;
-  /** The assistant message id deltas accumulate onto (former streamingMessageId). */
+  /** The in-flight turn's assistant message id. */
   messageId: string | null;
-  /** Accumulated assistant text (former streamingContent). */
-  content: string;
-  /** The in-flight AbortController (former abortController). */
+  /** The in-flight AbortController. */
   controller: AbortController | null;
 }
 
@@ -161,12 +155,10 @@ export interface ChatState {
   // narrows the landing to the passage inside the message.
   pendingScroll: { sessionId: string; messageId: string; snippet?: string } | null;
 
-  // Streaming: the tightly-coupled streaming state machine lives in ONE object so
-  // it is manipulated as a unit — split across flat fields, a reset could clear
-  // `streamingMessageId` but leave `streamingContent`, etc.
-  // `streaming === null` means "not streaming".
-  // WHY: streaming.messageId + content + controller
-  // are set together and cleared together; never partially.  Why: a partial clear leaves zombie streaming state (controller dropped while content lingers, or a stuck streaming flag), so they are set/cleared as one atomic unit.
+  // Streaming: the streaming state machine lives in ONE object, set and
+  // cleared as a unit; `streaming === null` means "not streaming".
+  // WHY: a partial clear leaves zombie streaming state (a controller dropped
+  // while the message id lingers, or a stuck streaming flag).
   // INVARIANT(corruption): streaming === null || streaming.sessionId === activeSessionId.
   // Why: the slot renders the ACTIVE chat's turn; a slot owned by another chat
   // would make the composer/Stop of the shown chat drive a turn it cannot see,
@@ -180,13 +172,16 @@ export interface ChatState {
   // Zustand state. Published per the assembler's own cadence (animation-frame
   // batches streaming chunks; immediate on boundaries).
   conversation: ConversationVM[];
-  // Assistant message id → the [min, max] seq window of that turn's fed
-  // frames. Ownership is inclusive on both ends (turn windows are disjoint);
-  // rebuilt wholesale by replaceWindowFromRows on every reload.
-  turnRanges: Record<string, TurnRange>;
+  // dsh turn number → the assistant message id that turn belongs to; a node
+  // renders in `turnRows[node.turn]`. Rebuilt wholesale by replaceWindowFromRows
+  // on every reload, bound per live turn at endTurn.
+  turnRows: Record<number, string>;
+  // A session-level node's (`turn: null`) anchor seq → the row its frame was
+  // stamped with — the owner of a halt minted before dsh started the turn.
+  sessionRows: Record<number, string>;
   // The live turn's boundary: the engine tail when the turn was seated (ids).
-  // Nodes anchored above it render in the streaming message; null between
-  // turns.
+  // An unbound node anchored above it renders in the streaming message; null
+  // between turns.
   turnStartSeq: number | null;
   // The driving session's standing task list — dsh's `todos` projection
   // restated in the feed (foldTodos); null when the agent wrote none this turn.

@@ -46,10 +46,6 @@ payload builder.
 # channel.py, its connection worker in connection.py, its per-session frame
 # state machine in subscription.py and the whole-turn deadline in deadline.py — every consumer imports the owning
 # module.
-#
-# This module keeps the single `# SYSTEM: driver-client` marker; the sibling
-# modules carry plain docstrings (systems-index.py --check enforces ONE
-# entry per stack side).
 """
 import logging
 from dataclasses import dataclass
@@ -65,8 +61,7 @@ logger = logging.getLogger(__name__)
 
 
 # ─── The ONE line ────────────────────────────────────────────────────────────
-# driver_lines and driver_health are deleted: with a single line there is
-# nothing to choose between, so the address reads straight from config HERE —
+# With a single line there is nothing to choose between, so the address reads straight from config HERE —
 # the module that makes every driver RPC. No liveness probe: availability is
 # CONFIGURED-or-not, and a down driver surfaces at turn time as the explicit
 # line-unavailable refusal (no silent degradation either way).
@@ -170,12 +165,11 @@ async def agent_capability(model: str | None = None) -> dict:
 
     # ARCH: with a `model`,
     # the answer is the driver's reply (GET /capability, resolved by the
-    # plugin off the gateway /v1/models — the ONE capability source; the
-    # Python resolvers that re-read the gateway for the gates are deleted).
+    # plugin off the gateway /v1/models — the ONE capability source).
     # The gates that read this become read-dependents of the driver: an
     # outage raises DriverLineUnreachable (explicit, never a silently-unarmed
     # gate), while a GATEWAY the driver cannot read degrades driver-side to
-    # vision=false — strip + warn, the preserved behavior.
+    # vision=false — strip + warn.
     """
     line = await resolve_driver_line()
     if line is None:

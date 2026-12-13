@@ -9,7 +9,8 @@
  *      one would 401+toast and waste a handshake).
  *   2. Table widgets read from a preview-local Y.Doc seeded by
  *      `currentDocument.tables_json` (captured server-side by /api/public/{token}/documents/{id})
- *      — mirrors the snapshot-preview path in Editor.tsx. Null/missing tables_json
+ *      — mirrors the snapshot-preview path in Editor.tsx; a re-read (a member's
+ *      edit) is applied onto the same doc in place. Null/missing tables_json
  *      → empty tables map → the widget's readonly missing-model state.
  *
  * Transclusions render inline because `usePublicTransclusionSync` seeds the
@@ -76,7 +77,7 @@ function seedPublicTablesDoc(tablesJson: string | null | undefined): Y.Doc {
  *  (PublicEditor.test.ts). Mirrors the snapshot-preview render branch of
  *  Editor.tsx but with no collab/autosave/file-drop. */
 export function buildPublicEditorExtensions(
-  { tablesJson, showsDocument = true }: { tablesJson: string | null | undefined; showsDocument?: boolean },
+  { tablesDoc, showsDocument = true }: { tablesDoc: Y.Doc; showsDocument?: boolean },
 ): Extension[] {
   const renderExt = renderExtensions();
   return [
@@ -101,8 +102,9 @@ export function buildPublicEditorExtensions(
     // Appended last at default precedence so this `false` is the final value.
     revealAtCursor.of(false),
     // see SYSTEM: table-block — render the captured table state, not a live
-    // handle. The public viewer has no collab Yjs doc; seed from tables_json.
-    tableDocSource.of(seedPublicTablesDoc(tablesJson)),
+    // handle. The public viewer has no collab Yjs doc; the component seeds one
+    // per item from tables_json and re-applies each re-read onto it.
+    tableDocSource.of(tablesDoc),
     // Notes (comments on a public link). The state stays readOnly; this facet only
     // says the text shown IS the live payload, so a selection may take a note.
     publicNoteSurface.of(true),
@@ -148,6 +150,34 @@ export function PublicEditor() {
   // see the hook for the lazy-doc fetch and clear-on-unmount.
   usePublicTransclusionSync({ editorViewRef: viewRef });
 
+  // Active item: an open reference takes precedence over the doc (mirrors the
+  // authed Editor). Its content seeds the CM6 viewer; `key` forces a remount on
+  // switch. Refs carry no tables — seed the empty tables map for them.
+  const activeRef = currentReference;
+  const activeId = activeRef?.reference_id ?? currentDocument?.document_id ?? '';
+  const tablesJson = activeRef ? null : (currentDocument?.tables_json ?? null);
+  const content = activeRef?.content ?? currentDocument?.content ?? '';
+  const isImageRef = activeRef?.media_type === 'image';
+
+  // ONE tables doc per item, seeded at creation; the string it last applied.
+  const appliedTablesRef = useRef<string | null>(null);
+  const tablesDoc = useMemo(() => {
+    appliedTablesRef.current = tablesJson;
+    return seedPublicTablesDoc(tablesJson);
+    // WHY [activeId]: the doc lives as long as the viewer (key={activeId});
+    // a re-read on the same item is applied onto it below, not reseeded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId]);
+
+  // The tables re-read in place (a member edited a cell): rebuilt onto the item's
+  // doc, which the table widget observes — no remount, scroll kept. Declared
+  // before the text splice so a new table's model exists before its anchor lands.
+  useEffect(() => {
+    if (tablesJson === null || tablesJson === appliedTablesRef.current) return;
+    appliedTablesRef.current = tablesJson;
+    applyTablesJson(tablesDoc, tablesJson);
+  }, [tablesDoc, tablesJson]);
+
   // The document's text re-read in place (PublicSharePage, after a member's edit): the
   // view is created once per item, so the new text is spliced in as ONE change over
   // the differing middle — the reader's scroll stays where it was. Runs before the
@@ -177,18 +207,11 @@ export function PublicEditor() {
     return () => unmountView(ref.current ?? undefined);
   }, []);
 
-  // Active item: an open reference takes precedence over the doc (mirrors the
-  // authed Editor). Its content seeds the CM6 viewer; `key` forces a remount on
-  // switch. Refs carry no tables — seed the empty tables map for them.
-  const activeRef = currentReference;
-  const activeId = activeRef?.reference_id ?? currentDocument?.document_id ?? '';
-  const tablesJson = activeRef ? null : (currentDocument?.tables_json ?? null);
-  const content = activeRef?.content ?? currentDocument?.content ?? '';
-  const isImageRef = activeRef?.media_type === 'image';
-
   const extensions = useMemo<Extension[]>(
-    () => buildPublicEditorExtensions({ tablesJson, showsDocument: !activeRef }),
-    // Re-seed only when the active item switches (tablesJson is captured per-doc).
+    () => buildPublicEditorExtensions({ tablesDoc, showsDocument: !activeRef }),
+    // WHY: the viewer is created once per item (key={activeId}) and CodeMirrorEditor
+    // reads extensions only at creation; a new extensions array on the same item
+    // would be a no-op rebuild.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [activeId],
   );

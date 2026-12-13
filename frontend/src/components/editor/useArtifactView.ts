@@ -74,8 +74,7 @@ export function useArtifactView({
       () => useAppStore.getState().currentUser?.artifact_max_bytes ?? null,
       onOversize,
     ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
+    [yjsCompartment, onOversize],
   );
 
   const artifactChangeSeq = useYtextChangeSeq(

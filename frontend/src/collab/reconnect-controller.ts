@@ -2,9 +2,9 @@
 // ARCH: Composition, not inheritance. Both ProjectCollabConnection and ProjectConnection
 // hold a ReconnectController field. No abstract base class leaking lifecycle hooks.
 
-export const MAX_RECONNECT_DELAY = 30_000;
+const MAX_RECONNECT_DELAY = 30_000;
 export const MAX_RECONNECT_ATTEMPTS = 50;
-export const INITIAL_RECONNECT_DELAY = 1000;
+const INITIAL_RECONNECT_DELAY = 1000;
 const JITTER_MAX_MS = 500;
 
 function jitteredDelay(baseDelay: number): number {

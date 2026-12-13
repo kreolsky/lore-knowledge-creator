@@ -4,11 +4,9 @@
 
 read_document lives here; the search_materials and get_project_structure families
 live in sibling modules (`search_exec` / `structure_exec`) and are re-exported below
-(the public `*_tool` wrappers AND the internal `*_exec` helpers) so every existing
-importer — Tool-API, MCP gateway, and the search unit tests — keeps its
-`readonly_executors` import path. There is no `execute_readonly_tool` dispatcher:
-`mode` coercion lives at the
-dispatch site that needs it: mcp_gateway.dispatch.dispatch_tool).
+(the public `*_tool` wrappers AND the internal `*_exec` helpers) for the Tool-API,
+MCP gateway and search unit tests. `mode` coercion lives at the dispatch site that
+needs it: mcp_gateway.dispatch.dispatch_tool.
 
 This module also hosts the read_document executor core: the id-only target
 resolve, the RBAC + scope gate chain, and the sidecar attach.
@@ -25,8 +23,6 @@ from fastapi import HTTPException
 # Boundary-stability re-exports: external importers (Tool-API, MCP gateway) reach the
 # public *_tool wrappers via this module's path, and the search unit tests reach
 # _search_materials_exec directly — hence that one private helper is re-exported too.
-# _get_project_structure_exec is NOT re-exported: its only caller was the deleted
-# execute_readonly_tool; structure tests reach it via get_project_structure_tool.
 import config
 from access import get_document_access
 from agent import doc_state
@@ -90,7 +86,7 @@ async def _read_gate_error(
     access = await get_document_access(resolved, user)
     if not access:
         return "No access to this document"
-    # Scope ceiling (subtree-scoped agent keys): RBAC passed, now narrow to subtree.
+    # Scope ceiling (subtree-scoped agent keys): runs after RBAC, narrows to subtree.
     from scope import require_doc_in_scope
 
     try:
@@ -98,9 +94,8 @@ async def _read_gate_error(
     except HTTPException as exc:
         # Map the scope 403 to the executor's soft-error shape (parity with the
         # access-denied branch) — the Tool-API/MCP callers translate to HTTP 403.
-        # Narrows a blanket `except Exception` to HTTPException: the detail now comes
-        # from the single producer (scope.out_of_scope_detail), so it is no longer
-        # hand-copied here; and a NON-HTTP failure inside in_subtree→get_ancestor_ids
+        # Catches HTTPException only (the detail comes from
+        # scope.out_of_scope_detail): a NON-HTTP failure inside in_subtree→get_ancestor_ids
         # (a DB outage) propagates as a 500 via server.call_tool's catch-all instead of
         # being swallowed into a fake scope-403 — no silent degradation of an access
         # decision (a DB error must never masquerade as an access denial).
@@ -412,7 +407,7 @@ async def _build_references_field(doc_id: str) -> list[dict]:
     """The `references[]` sibling for read_document: a node's attached leaf/file
     nodes (documents with is_reference=true whose parent_id is this node).
 
-    D6: this closes three holes at once — the
+    It serves three needs at once — the
     terminal signal for the audio flow (poll processing_status), reusing an
     existing image (the `ref:` anchor resolves to a row here), and reading a doc
     that already embeds `![|WxH](ref:abc)`. `created_at` is carried because titles
@@ -452,7 +447,7 @@ async def _build_tables_field(
     byte-for-byte. Does NOT reach for `_tables_json` (the discarded second return
     of resolve_live_doc_state): that is an incomplete projection.
 
-    # WHY (carried from _read_table_exec): index_only=True (the default
+    # WHY: index_only=True (the default
     # read_document path) returns table_id + label + n_cols ONLY — no rows. Why: a
     # weak agent that gets every full grid dumped into context on a multi-table doc
     # burns its budget discovering one table; the index lets it pick one table to
@@ -470,7 +465,7 @@ async def _build_tables_field(
 
     # Short-circuit: no table anchors in content AND no explicit table_id requested
     # → there is nothing to index, so return [] WITHOUT resolving the live Y.Doc.
-    # Why: the read_table fold made this run on EVERY read_document; without this
+    # Why: this runs on EVERY read_document; without this
     # guard a tableless doc (the common case) paid a SECOND load_ydoc (2 DB
     # round-trips + snapshot replay) just to discover an empty tables Map. A doc
     # with anchors, or an explicit table_id, still resolves the Map (the genuine
@@ -579,7 +574,7 @@ async def get_links_tool(
     scope_root: str | None = None,
 ) -> dict:
     """Public get_links: the typed-edges read, served by the SAME service as the
-    /edges route (one function, one default kinds set — plan typed-edges).
+    /edges route (one function, one default kinds set).
 
     Anchor gates mirror read_document (same-project + per-doc RBAC + scope
     ceiling + page lock); the PEER walls (project equality, scope ceiling

@@ -3,6 +3,7 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { Toast } from './components/Toast';
+import { RouteLoading } from './components/ui';
 import { SessionRoute } from './pages/SessionRoute';
 import { useColorOverrides } from './hooks/useColorOverrides';
 // ARCH: the pages reachable without a session are route-split via React.lazy.
@@ -19,16 +20,6 @@ const RegisterPage = lazy(() => import('./pages/RegisterPage').then(m => ({ defa
 // ARCH: /s/:token is a one-shot resolver that <Navigate replace>s to
 // /docs/<root_id> (TokenRedirect).
 const TokenRedirect = lazy(() => import('./pages/TokenRedirect').then(m => ({ default: m.TokenRedirect })));
-
-/** Non-null route Suspense fallback. Why: React.lazy needs an explicit frame so a
- *  chunk load doesn't blank the viewport. Mirrors the EditorOfflineOverlay spinner. */
-function RouteLoading() {
-  return (
-    <div className="flex h-full items-center justify-center">
-      <div className="w-6 h-6 border-2 border-text-dim border-t-transparent animate-spin" />
-    </div>
-  );
-}
 
 export default function App() {
   useColorOverrides();

@@ -406,7 +406,7 @@ async def _build_apply_result(
         # the id of what it just wrote; bare ids make the mapping ambiguous as soon as
         # a batch touches two facts, which pushes the agent into re-creating instead of
         # continuing — the duplication the duplicate gate exists to prevent.
-        "facts": [{"id": doc_id} for doc_id in written],
+        "facts": [{"fact_id": doc_id} for doc_id in written],
         "created": created,
         "touched": touched,
         "actions": actions,

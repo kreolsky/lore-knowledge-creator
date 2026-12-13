@@ -10,7 +10,7 @@ import {
 
 /** WHY: per-device mirror read by public/theme-boot.js before first paint (same key there).
  * Shape `{ uid, overrides, applied }`; removed on logout so another account never inherits it. */
-export const COLORS_CACHE_KEY = 'lore.colors';
+const COLORS_CACHE_KEY = 'lore.colors';
 
 /** Strip every managed property, then set derived shades first and explicit overrides after.
  * INVARIANT(security): values are filtered here, not trusted from the caller.
@@ -72,8 +72,8 @@ export function readDefaultColor(token: string): string {
   return value;
 }
 
-export const BACKUP_FORMAT = 'lore-colors';
-export const BACKUP_VERSION = 1;
+const BACKUP_FORMAT = 'lore-colors';
+const BACKUP_VERSION = 1;
 
 export function buildColorBackup(overrides: ColorOverrides): string {
   return JSON.stringify({ format: BACKUP_FORMAT, version: BACKUP_VERSION, colors: sanitizeOverrides(overrides) }, null, 2);

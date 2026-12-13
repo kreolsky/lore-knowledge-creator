@@ -540,7 +540,7 @@ function MoveDocumentSection({ projectId, docId, docTitle }: {
 
 const INBOX_TOGGLE_DEFAULTS: InboxToggles = { notes: true, refs: false };
 
-export function InboxTogglesSection({ projectId, docId, first }: { projectId: string; docId: string; first?: boolean }) {
+function InboxTogglesSection({ projectId, docId, first }: { projectId: string; docId: string; first?: boolean }) {
   const { t } = useTranslation();
   const toggles = useInboxStore(s => s.toggles[`${projectId}:${docId}`]) ?? null;
   // i18n rule: `t` is a NEW function every render — read it in effects/handlers

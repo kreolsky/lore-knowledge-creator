@@ -38,7 +38,7 @@ function sameValue(a: unknown, b: unknown): boolean {
   return false;
 }
 
-export function buildDocumentTree(documents: Document[]): DocumentTreeNode[] {
+function buildDocumentTree(documents: Document[]): DocumentTreeNode[] {
   const byId = new Map<string, DocumentTreeNode>();
   for (const d of documents) {
     byId.set(d.document_id, { ...d, children: [] });

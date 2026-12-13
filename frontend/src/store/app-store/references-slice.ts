@@ -88,7 +88,7 @@ export function mergeRefLists(incoming: Reference[], existing: Reference[]): Ref
 // ref is prepended (today's stale-until-reload for unrelated hosts). An
 // archived ref keeps its slot — archived refs are not hand-sortable, the
 // archived sink owns their display order.
-export function placeInGroup(list: Reference[], ref: Reference): Reference[] {
+function placeInGroup(list: Reference[], ref: Reference): Reference[] {
   if (ref.archived === true) {
     const idx = list.findIndex(r => r.reference_id === ref.reference_id);
     return idx === -1 ? [...list, ref] : list.map(r => r.reference_id === ref.reference_id ? ref : r);

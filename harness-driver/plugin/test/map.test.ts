@@ -5,7 +5,8 @@
  * frame — the event's transport to the browser's assembler, not a view of it
  * — and the ONE lore mint anchored inside a dsh session event
  * (`lore/verdict-ask` on `approval/asked`) rides beside it. Visibility is the
- * assembler's node definitions' decision; the relay has no hide list.
+ * assembler's node definitions' decision; the relay's only drop is the
+ * declared one in map.ts's header (`session/title-llm-request`).
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'

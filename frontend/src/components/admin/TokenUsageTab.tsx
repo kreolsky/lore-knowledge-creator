@@ -25,6 +25,8 @@ import { KpiRow } from './token-usage/KpiRow';
 import { DailyChart } from './token-usage/DailyChart';
 import { RankPanel } from './token-usage/RankPanel';
 import { SourceBar } from './token-usage/SourceBar';
+import { downloadBlob } from '../../utils/download';
+import { BOM } from '../editor/live-preview/csv-table';
 
 const MAX_RANGE_DAYS = 366;
 type Preset = '7' | '30' | '90' | 'this' | 'last' | 'custom';
@@ -75,12 +77,9 @@ function csvCell(v: string | number): string {
 }
 
 function downloadCsv(name: string, lines: (string | number)[][]): void {
-  const url = URL.createObjectURL(new Blob([lines.map(l => l.map(csvCell).join(',')).join('\n')], { type: 'text/csv' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(url);
+  // WHY: the BOM in the body is what makes Excel read the CSV as UTF-8 (Cyrillic model/user names).
+  const body = BOM + lines.map(l => l.map(csvCell).join(',')).join('\n');
+  downloadBlob(new Blob([body], { type: 'text/csv;charset=utf-8' }), name);
 }
 
 interface Loaded { cube: TokenUsageCube; prev: TokenUsageCube; prevFrom: string }

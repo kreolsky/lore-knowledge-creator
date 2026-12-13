@@ -36,18 +36,18 @@ export function clearAllCheckpointDedup() {
 registerEditorHostReset('user', clearAllCheckpointDedup);
 
 /** Read content from CM6 view. Returns null if view is gone. */
-export function readEditorContent(
+function readEditorContent(
   editorViewRef: React.RefObject<EditorView | null>,
 ): string | null {
   return editorViewRef.current?.state.doc.toString() ?? null;
 }
 
 /** Merge new content into a Document, matching by document_id. Pure function. */
-export function mergeContentIntoDoc(d: Document, id: string, content: string): Document {
+function mergeContentIntoDoc(d: Document, id: string, content: string): Document {
   return d.document_id === id ? { ...d, content } : d;
 }
 
-export function syncToStore(item: Item | null, content: string): void {
+function syncToStore(item: Item | null, content: string): void {
   if (!item) return;
   const store = useAppStore.getState();
 
@@ -78,7 +78,7 @@ export function syncToStore(item: Item | null, content: string): void {
  * Not connected → no-op: the view is non-editable unless collab is connected
  * (Editor.tsx INVARIANT), and the IndexedDB mirror holds unflushed edits until
  * resync. */
-export async function persist(item: Item, options: PersistOptions): Promise<void> {
+async function persist(item: Item, options: PersistOptions): Promise<void> {
   if (options.collabStatus !== 'connected' || !options.projectCollab) return;
   const entityId = 'reference_id' in item ? item.reference_id : item.document_id;
   try {

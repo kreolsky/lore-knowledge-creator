@@ -79,7 +79,7 @@ import { uploadReferenceFile } from '../api/reference-upload';
  * inside FindReplacePanel, not by tab visibility — search is available to all roles.
  * It must NOT be allowedTabs[0] (the fallback), so it is appended last.
  */
-export function allowedRightTabs(accessLevel: AccessLevel, canAi = true): RightTab[] {
+function allowedRightTabs(accessLevel: AccessLevel, canAi = true): RightTab[] {
   const withTier = (tabs: RightTab[]): RightTab[] =>
     canAi ? tabs : tabs.filter(tab => tab !== 'chat');
   switch (accessLevel) {

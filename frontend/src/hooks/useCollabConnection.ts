@@ -217,4 +217,4 @@ export function useCollabConnection({
   return { handleRef, connEpoch };
 }
 
-export { createYjsExtension };
+{ createYjsExtension };

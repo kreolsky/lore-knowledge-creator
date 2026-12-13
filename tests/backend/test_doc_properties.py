@@ -165,8 +165,8 @@ async def test_find_documents_visibility_and_equality(client, test_db, collab_pr
     resp = await _tool(client, "find_documents", key, where={"type": "task"})
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert [r["id"] for r in body["results"]] == [t1, t2]  # oldest first
-    assert [e["id"] for e in body["header_errors"]] == [broken]
+    assert [r["document_id"] for r in body["results"]] == [t1, t2]  # oldest first
+    assert [e["document_id"] for e in body["header_errors"]] == [broken]
     assert body["header_errors"][0]["error"].startswith("malformed header YAML")
 
     # Typed equality: exact on the JSON value, dates as ISO strings.
@@ -181,7 +181,7 @@ async def test_find_documents_visibility_and_equality(client, test_db, collab_pr
         ({}, [t1, t2]),                   # absent where = every headed doc
     ):
         resp = await _tool(client, "find_documents", key, where=where)
-        assert [r["id"] for r in resp.json()["results"]] == expected, where
+        assert [r["document_id"] for r in resp.json()["results"]] == expected, where
 
     # A bad key/value shape is a 422 the caller's loop self-corrects from.
     for where in ({"тип": "task"}, {"status": {}}, {"status": []}):
@@ -191,11 +191,11 @@ async def test_find_documents_visibility_and_equality(client, test_db, collab_pr
     # The subtree key: only its subtree, same broken-header reporting.
     key_sub = await _key(admin_uid, pid, scope_root=sub_root)
     resp = await _tool(client, "find_documents", key_sub, where={"type": "task"})
-    assert [r["id"] for r in resp.json()["results"]] == [t1]
+    assert [r["document_id"] for r in resp.json()["results"]] == [t1]
     # `under` narrows a whole-project key; out-of-scope is a 403 naming the wall.
     resp = await _tool(client, "find_documents", key,
                        where={"type": "task"}, under=sub_root)
-    assert [r["id"] for r in resp.json()["results"]] == [t1]
+    assert [r["document_id"] for r in resp.json()["results"]] == [t1]
 
     # The key owner's PIN-locked page is absent, not refused.
     assert (await client.patch("/api/cabinet/pin", json={"pin": "4321"},
@@ -203,7 +203,7 @@ async def test_find_documents_visibility_and_equality(client, test_db, collab_pr
     assert (await client.post(f"/api/cabinet/locked-docs/{t2}",
                               cookies={"lore_session": admin_token})).status_code == 200
     resp = await _tool(client, "find_documents", key, where={"type": "task"})
-    assert [r["id"] for r in resp.json()["results"]] == [t1]
+    assert [r["document_id"] for r in resp.json()["results"]] == [t1]
 
     # The admin's tombstone closes the tool before any other answer (the row
     # is written directly; the admin PUT path is driven in

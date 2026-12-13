@@ -38,8 +38,8 @@ class TestPageFactsByBudget:
             ["f1", "f2"], {"f1": _fact("f1", "x" * 60), "f2": _fact("f2", "y" * 500, title="T2")},
             budget_chars=100,
         )
-        assert [f["id"] for f in res["facts"]] == ["f1"]
-        assert res["deferred"] == [{"id": "f2", "title": "T2"}]
+        assert [f["fact_id"] for f in res["facts"]] == ["f1"]
+        assert res["deferred"] == [{"fact_id": "f2", "title": "T2"}]
 
 
 class TestAttachCandidateBodies:
@@ -57,7 +57,7 @@ class TestAttachCandidateBodies:
         assert out[0]["text"] == "x" * 60
         assert out[1]["text"] == ""
         assert out[1]["body_deferred"] is True
-        # never silently hidden: id + title + score survive the deferral
-        assert out[1]["id"] == "c2"
+        # never silently hidden: fact_id + title + score survive the deferral
+        assert out[1]["fact_id"] == "c2"
         assert out[1]["title"] == "T2"
         assert out[1]["score"] == 0.8

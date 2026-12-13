@@ -59,7 +59,7 @@ import { atomicObjectField } from './fields';
 
 // ─── Guarded ranges ───────────────────────────────────────────────────────────
 
-export type AtomicKind = 'image' | 'table';
+type AtomicKind = 'image' | 'table';
 
 export interface GuardedRange {
   from: number;

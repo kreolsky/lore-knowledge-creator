@@ -93,7 +93,7 @@ export const ALL_MANAGED_PROPERTIES: readonly string[] = [...new Set([
 /** A value the user may set. INVARIANT(security): `var(`, `calc(` and `url(` are refused.
  * Why: CSS.supports accepts any var()/calc() at parse time, and url() would let an
  * imported backup or a tampered prefs blob (the server does not validate it) make requests. */
-export function isSafeColor(value: unknown): value is string {
+function isSafeColor(value: unknown): value is string {
   if (typeof value !== 'string' || value.length > 64) return false;
   if (/var\(|calc\(|url\(/i.test(value)) return false;
   return typeof CSS !== 'undefined' && CSS.supports('color', value);

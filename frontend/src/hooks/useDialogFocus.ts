@@ -30,7 +30,7 @@ export function useDialogFocus(
     return () => {
       (previousFocus as HTMLElement)?.focus?.();
     };
-    // focusRef is intentionally excluded: a stable ref's .current updates without
+    // WHY: dialogRef/focusRef are intentionally excluded: a stable ref's .current updates without
     // re-running this effect; the dialog re-mounts via the `open` toggle.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);

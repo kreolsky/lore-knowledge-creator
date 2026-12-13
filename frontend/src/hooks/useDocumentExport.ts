@@ -8,6 +8,7 @@ import { useState, useCallback } from 'react';
 import { useAppStore } from '../store/app-store';
 import { useTranslation } from '../i18n';
 import { parseContentDispositionFilename } from '../utils/content-disposition';
+import { downloadBlob } from '../utils/download';
 
 export type ExportFormat = 'pdf' | 'docx' | 'md' | 'html';
 
@@ -15,20 +16,12 @@ export type ExportFormat = 'pdf' | 'docx' | 'md' | 'html';
  *  (a different endpoint — hence NOT in ExportFormat, which feeds ?format=). */
 export type ExportingKind = ExportFormat | 'zip';
 
-/** Shared download tail: blob → Content-Disposition filename → anchor click.
+/** Shared download tail: blob → Content-Disposition filename → download.
  *  Module-level: uses no hook state, so the callbacks need no extra deps. */
-async function downloadBlob(resp: Response, fallbackFilename: string) {
+async function downloadResponse(resp: Response, fallbackFilename: string) {
   const blob = await resp.blob();
   const cd = resp.headers.get('content-disposition') || '';
-  const filename = parseContentDispositionFilename(cd, fallbackFilename);
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  downloadBlob(blob, parseContentDispositionFilename(cd, fallbackFilename));
 }
 
 export function useDocumentExport() {
@@ -43,7 +36,7 @@ export function useDocumentExport() {
       if (checkpointId) qs.set("checkpoint_id", checkpointId);
       const resp = await fetch(`/api/documents/${documentId}/export?${qs.toString()}`, { credentials: 'include' });
       if (!resp.ok) throw new Error('Export failed');
-      await downloadBlob(resp, `document.${format}`);
+      await downloadResponse(resp, `document.${format}`);
     } catch {
       showToast(t('infoExportFailed'), 'error');
     } finally {
@@ -58,7 +51,7 @@ export function useDocumentExport() {
     try {
       const resp = await fetch(`/api/documents/${documentId}/export/subtree`, { credentials: 'include' });
       if (!resp.ok) throw new Error('Export failed');
-      await downloadBlob(resp, 'subtree.zip');
+      await downloadResponse(resp, 'subtree.zip');
     } catch {
       showToast(t('infoExportFailed'), 'error');
     } finally {

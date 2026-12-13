@@ -15,7 +15,7 @@ import { memo } from 'react';
 import type React from 'react';
 import styles from './ListPill.module.css';
 
-export type ListPillVariant = 'plain' | 'anchored' | 'highlight' | 'anchorless' | 'backlink';
+type ListPillVariant = 'plain' | 'anchored' | 'highlight' | 'anchorless' | 'backlink';
 export type ListPillActiveColor = 'accent' | 'blue' | 'tree';
 
 interface ListPillProps {

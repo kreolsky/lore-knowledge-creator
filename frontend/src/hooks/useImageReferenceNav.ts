@@ -26,7 +26,7 @@ let lastBrowseDir: -1 | 1 = -1;
 /**
  * Pure index/wrap math. Returns -1 if there is nothing to cycle.
  */
-export function nextImageIndex(currentIdx: number, count: number, dir: -1 | 1): number {
+function nextImageIndex(currentIdx: number, count: number, dir: -1 | 1): number {
   if (count <= 1) return -1;
   return (currentIdx + dir + count) % count;
 }
@@ -35,7 +35,7 @@ export function nextImageIndex(currentIdx: number, count: number, dir: -1 | 1): 
  * True when focus is in a zone that owns arrow keys (editor text, inputs,
  * contenteditable, or the document tree). Pure + testable.
  */
-export function isFocusInEditableZone(activeEl: Element | null): boolean {
+function isFocusInEditableZone(activeEl: Element | null): boolean {
   if (!activeEl) return false;
   if (activeEl.closest('.cm-content')) return true;
   const tag = activeEl.tagName;

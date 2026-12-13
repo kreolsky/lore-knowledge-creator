@@ -9,7 +9,7 @@ import { registerChatResetHandler } from './reset-registry';
  * cannot silently orphan root messages (a mismatched key would miss its bucket
  * and the message would never resolve onto the active path).
  */
-export const ROOT_KEY = '__root__';
+const ROOT_KEY = '__root__';
 
 // ─── Children map cache ──────────────────────────────────────────────────────
 
@@ -17,7 +17,7 @@ export const ROOT_KEY = '__root__';
 let _cachedMessages: ChatMessage[] | null = null;
 let _cachedChildrenMap: Record<string, ChatMessage[]> = {};
 
-export function buildChildrenMap(messages: ChatMessage[]): Record<string, ChatMessage[]> {
+function buildChildrenMap(messages: ChatMessage[]): Record<string, ChatMessage[]> {
   if (messages === _cachedMessages) return _cachedChildrenMap;
   const map: Record<string, ChatMessage[]> = {};
   for (const m of messages) {
@@ -158,7 +158,7 @@ export function selectBranchPath(
 }
 
 /** Reset memoization caches — called from store reset(). */
-export function resetTreeCache(): void {
+function resetTreeCache(): void {
   _cachedMessages = null;
   _cachedChildrenMap = {};
   _memoBranchMessages = null;

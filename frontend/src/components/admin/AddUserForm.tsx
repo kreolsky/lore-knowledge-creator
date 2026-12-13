@@ -14,7 +14,7 @@ import { useAppStore } from '../../store/app-store';
 import { Role, Tier, User } from '../../types';
 import { generatePassword } from '../../utils/generate-password';
 
-export interface AddUserData {
+interface AddUserData {
   name: string;
   email: string;
   password: string;

@@ -23,7 +23,7 @@ const ICON_PATHS = {
   deleteTable: '<path d="M3 6h18"/><path d="M5 6v15h14V6"/><path d="M9 6V3h6v3"/><path d="M10 11v6"/><path d="M14 11v6"/>',
 } as const;
 
-export type CellMenuIcon = keyof typeof ICON_PATHS;
+type CellMenuIcon = keyof typeof ICON_PATHS;
 
 function iconSvg(icon: CellMenuIcon): string {
   return '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24"'
@@ -31,7 +31,7 @@ function iconSvg(icon: CellMenuIcon): string {
     + ` stroke-linejoin="round" aria-hidden="true" class="shrink-0">${ICON_PATHS[icon]}</svg>`;
 }
 
-export interface CellMenuItem {
+interface CellMenuItem {
   label: string;
   icon: CellMenuIcon;
   run: () => void;

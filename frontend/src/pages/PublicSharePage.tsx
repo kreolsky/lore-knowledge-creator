@@ -278,18 +278,18 @@ export function PublicSharePage(
     shellRef.current?.openRightPanel('notes');
   }, []));
 
-  // ── Live notes/text: one anonymous change-ping socket per viewed document ──
-  // The server sends {"type":"changed"} the moment a note or the text of THIS
-  // document changes (members' and other guests' notes, REST/agent writes at
-  // the next flush); the hook answers with the refetch the old 5 s poll ran.
-  // The socket opens only while comments are on: the channel exists for notes.
+  // ── Live document/notes: one anonymous change-ping socket per viewed document ──
+  // Open for as long as the share resolves, comments on or off: the server pings
+  // when the text/tables or the notes of THIS document change, and the hook
+  // re-reads just that part in place (see usePublicDocSocket).
   const allowComments = usePublicNotesStore(s => s.allowComments);
-  // An artifact (no Yjs here) reloads its frame off the same ping, comments or not.
+  const liveLost = usePublicNotesStore(s => s.liveLost);
+  // An artifact (no Yjs here) reloads its frame off the same document ping.
   const isArtifact = useAppStore(s => s.currentDocument?.document_id === documentId
     && isArtifactDoc(s.currentDocument));
   const [artifactChangeSeq, setArtifactChangeSeq] = useState(0);
   const bumpArtifact = useCallback(() => setArtifactChangeSeq(n => n + 1), []);
-  usePublicDocSocket(documentId, allowComments || isArtifact, bumpArtifact);
+  usePublicDocSocket(documentId, bumpArtifact);
   const fetchArtifactUrl = useCallback(() => publicArtifactUrlByDoc(documentId), [documentId]);
 
   // An artifact that declares its own scheme is shown in it; leaving the page (or
@@ -375,8 +375,12 @@ export function PublicSharePage(
       ref={shellRef}
       leftTabs={leftTabs}
       rightTabs={rightTabs}
-      renderCenter={() => (docFailed ? (
-        <div className="h-full flex items-center justify-center bg-bg text-text">
+      renderCenter={() => (<>
+        {/* The share's liveness is gone (revoked, or reconnect gave up): said above
+            the document, comments on or off — no silent staleness. */}
+        {liveLost && <p className="shrink-0 px-3 py-2 text-ui-xs text-text-dim border-b border-border">{t('publicLiveLost')}</p>}
+        {docFailed ? (
+        <div className="flex-1 min-h-0 flex items-center justify-center bg-bg text-text">
           <div className="flex flex-col items-center gap-3 max-w-md text-center px-4 py-6 border border-border">
             <AlertCircle size={24} className="text-text-dim" />
             <p className="text-ui-base">{t('publicDocUnavailable')}</p>
@@ -384,7 +388,8 @@ export function PublicSharePage(
         </div>
       ) : isArtifact
         ? <ArtifactFrame key={documentId} fetchUrl={fetchArtifactUrl} changeSeq={artifactChangeSeq} />
-        : <PublicEditor />)}
+        : <PublicEditor />}
+      </>)}
       userControlsVariant="minimal"
       rightPanelDocId={null}
       rightPanelReady={true}

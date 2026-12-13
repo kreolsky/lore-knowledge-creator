@@ -103,7 +103,7 @@ const selectedMark = Decoration.mark({ class: 'cm-searchMatch cm-searchMatch-sel
  * selection), so a bare cursor move never triggers a full-document `getCursor` walk.
  * Both the decoration plugin and the Find-panel count read this field instead of
  * re-walking — one scan per query/doc change, shared by both consumers. */
-export const searchMatchesField = StateField.define<CollectResult>({
+const searchMatchesField = StateField.define<CollectResult>({
   create(state) {
     return collectMatches(state, getSearchQuery(state));
   },
@@ -137,7 +137,7 @@ function buildDecorations(view: EditorView): DecorationSet {
  * lives in the field, run once per query/doc change (never on a bare cursor move).
  * Unlike the stock highlighter it covers the WHOLE doc (capped), not `visibleRanges`,
  * so off-screen matches are highlighted too. */
-export const searchHighlightPlugin = ViewPlugin.fromClass(class {
+const searchHighlightPlugin = ViewPlugin.fromClass(class {
   decorations: DecorationSet;
   constructor(view: EditorView) { this.decorations = buildDecorations(view); }
   update(u: ViewUpdate) {

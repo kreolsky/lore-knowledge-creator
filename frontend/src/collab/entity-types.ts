@@ -6,7 +6,7 @@
  * literal (the provider stores the type per entity and rejoins from the stored
  * value — see yjs-provider EntityYjsState.entityType).
  */
-export const ENTITY_TYPES = ['doc'] as const;
+const ENTITY_TYPES = ['doc'] as const;
 
 export type EntityType = (typeof ENTITY_TYPES)[number];
 

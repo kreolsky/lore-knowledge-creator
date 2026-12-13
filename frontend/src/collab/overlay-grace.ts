@@ -12,8 +12,8 @@
  * that window by the editor's own `editable` gate, not by this overlay.
  */
 
-export const OVERLAY_GRACE_MS = 1500;
-export const INITIAL_OVERLAY_DELAY_MS = 300;
+const OVERLAY_GRACE_MS = 1500;
+const INITIAL_OVERLAY_DELAY_MS = 300;
 
 export interface OverlayGraceController {
   /**

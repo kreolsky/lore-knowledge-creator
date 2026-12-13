@@ -29,9 +29,9 @@ type UISet = (
 ) => void;
 type UIGet = () => UIState;
 
-export const SPLIT_RATIO_DEFAULT = 0.5;
-export const SPLIT_RATIO_MIN = 0.2;
-export const SPLIT_RATIO_MAX = 0.8;
+const SPLIT_RATIO_DEFAULT = 0.5;
+const SPLIT_RATIO_MIN = 0.2;
+const SPLIT_RATIO_MAX = 0.8;
 
 /** The admin panel's left-aside sections. Lives here (not in AdminPage) so the
  * persisted GlobalPrefs field and the page share one union — the store stays

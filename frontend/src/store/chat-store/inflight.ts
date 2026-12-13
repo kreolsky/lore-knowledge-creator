@@ -29,7 +29,7 @@ export function setPendingSessionPatch(p: Promise<unknown> | null): void {
 // stuck on docB.
 export const loadInFlight = new Map<string, Promise<void>>();
 
-export function clearInflight(): void {
+function clearInflight(): void {
   loadInFlight.clear();
   _pendingSessionPatch = null;
 }

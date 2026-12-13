@@ -1,6 +1,6 @@
 ---
 name: structure
-description: Use when the user wants to switch the persona a chat runs under (a persona is a document in the Personas folder — switching it is this skill's tool, never role-play), move or reorder documents in the tree, turn a document into a reference or back, see what links to or from a document, re-run the import of a reference whose text is wrong or empty, or move a chat under another document. «переключи чат на персону», «смени персону», «поставь персону», «перенеси», «перемести в папку», «поменяй порядок», «сделай референсом», «что ссылается на этот документ», «битые ссылки», «переобработай референс», «перераспознай запись», «перенеси этот чат под документ»; switch this chat's persona, move this document, move this chat, what links here, reprocess this reference.
+description: Use to switch the chat's persona (a document in the Personas folder; switching is this skill's tool, never role-play), move or reorder documents, turn a document into a reference or back, see links to or from a document, re-import a reference with wrong or empty text, or move a chat under a document. «смени персону», «перенеси в папку», «сделай референсом», «что ссылается на документ», «переобработай референс», «перенеси чат под документ»; switch persona, move this document, what links here.
 tools:
   - move_document
   - get_links

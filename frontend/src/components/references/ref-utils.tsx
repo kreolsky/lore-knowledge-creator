@@ -79,12 +79,12 @@ export function hueForId(id: string) {
 // other toolbar button keeps the gray hover.
 export const ACTIVE_TOGGLE_CLS = 'bg-accent! text-white! hover:bg-accent! hover:text-white!';
 
-export const AUDIO_EXTS = ['.webm', '.ogg', '.opus', '.mp3', '.wav', '.m4a', '.mp4', '.aac', '.3gp'];
-export const IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.gif', '.webp'];
-export const MEDIA_EXTS = [...AUDIO_EXTS, ...IMAGE_EXTS];
+const AUDIO_EXTS = ['.webm', '.ogg', '.opus', '.mp3', '.wav', '.m4a', '.mp4', '.aac', '.3gp'];
+const IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.gif', '.webp'];
+const MEDIA_EXTS = [...AUDIO_EXTS, ...IMAGE_EXTS];
 // Delimited-text tables — imported into a native Lore table (see csv-table.ts). No file is
 // stored: the data is fully absorbed into the table model (a "virtual reference" badge).
-export const TABLE_EXTS = ['.csv', '.tsv'];
+const TABLE_EXTS = ['.csv', '.tsv'];
 
 export const MAX_AUDIO_SIZE_MB = 500;
 export const MAX_IMAGE_SIZE_MB = 50;

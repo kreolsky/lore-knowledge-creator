@@ -26,7 +26,8 @@ const chatState: Record<string, unknown> = {
   // The assembler's published timeline (SYSTEM: dsh-conversation) — empty in
   // these tests, so the bubbles render through the legacy segment branches.
   conversation: [],
-  turnRanges: {},
+  turnRows: {},
+  sessionRows: {},
   turnStartSeq: null,
   dshRunning: false,
   subagentCatalog: [],
@@ -181,16 +182,17 @@ describe('MessageList — the assembled turn (SYSTEM: dsh-conversation)', () => 
     key: 'assistant-step:0:0',
     kind: 'assistant-step',
     anchorSeq: 10,
+    turn: 0,
     data: { blocks: [{ kind: 'text', text }] },
   });
 
   function streamingTurn(nodes: unknown[]) {
     chatState.activePath = [assistantMessage()];
     chatState.streaming = {
-      messageId: 'a1', content: '', controller: null,
+      messageId: 'a1', controller: null,
     };
     chatState.conversation = nodes;
-    chatState.turnRanges = {};
+    chatState.turnRows = {};
     chatState.turnStartSeq = 5;
   }
 
@@ -209,11 +211,11 @@ describe('MessageList — the assembled turn (SYSTEM: dsh-conversation)', () => 
     chatState.turnStartSeq = null;
   });
 
-  it('renders the settled row from its turn window, not from content', () => {
+  it('renders the settled row from its bound dsh turn, not from content', () => {
     chatState.activePath = [{ ...assistantMessage(), content: 'the row copy' }];
     chatState.streaming = null;
     chatState.conversation = [step('the assembled reply')];
-    chatState.turnRanges = { a1: { min: 1, max: 20 } };
+    chatState.turnRows = { 0: 'a1' };
     chatState.turnStartSeq = null;
     const { host, root } = mount();
     expect(host.textContent).toContain('the assembled reply');
@@ -221,7 +223,7 @@ describe('MessageList — the assembled turn (SYSTEM: dsh-conversation)', () => 
     act(() => root.unmount());
     host.remove();
     chatState.conversation = [];
-    chatState.turnRanges = {};
+    chatState.turnRows = {};
   });
 });
 
@@ -270,7 +272,9 @@ describe('MessageList — the one-shot scroll target (a chat search hit)', () =>
     vi.mocked(chatState.clearPendingScroll as ReturnType<typeof vi.fn>).mockClear();
     const { host, root } = mount();
     const el = scrollContainer(host);
-    stubScrollMetrics(el, 2000, 400);
+    // A range tall enough to hold every landing below (2500–2800): the follow
+    // controller clamps a jump to the scroll floor, as a browser does.
+    stubScrollMetrics(el, 4000, 400);
     trackScrollTop(el);
     stubBox(el, { top: 0, bottom: 400 });
     const target = el.querySelector('[data-message-id="m2"]') as HTMLElement;
@@ -298,7 +302,7 @@ describe('MessageList — the one-shot scroll target (a chat search hit)', () =>
 
   it('a passage rendered after the landing is still landed on', async () => {
     const { host, root, el, target } = mountWithRows();
-    stubBox(target, { top: 500, bottom: 600 });
+    stubContentBox(el, target, 2500);
     chatState.pendingScroll = { sessionId: 's1', messageId: 'm2', snippet: 'late passage words here' };
     act(() => root.render(createElement(MessageList)));
     expect(el.scrollTop).toBe(2500);
@@ -315,7 +319,7 @@ describe('MessageList — the one-shot scroll target (a chat search hit)', () =>
 
   it('a hand scroll ends the landing window', async () => {
     const { host, root, el, target } = mountWithRows();
-    stubBox(target, { top: 500, bottom: 600 });
+    stubContentBox(el, target, 2500);
     chatState.pendingScroll = { sessionId: 's1', messageId: 'm2', snippet: 'late passage words here' };
     act(() => root.render(createElement(MessageList)));
     el.dispatchEvent(new Event('wheel'));
@@ -332,7 +336,7 @@ describe('MessageList — the one-shot scroll target (a chat search hit)', () =>
 
   it('a snippet not found in the message falls back to the message top', () => {
     const { host, root, el, target } = mountWithRows();
-    stubBox(target, { top: 500, bottom: 600 });
+    stubContentBox(el, target, 2500);
     chatState.pendingScroll = { sessionId: 's1', messageId: 'm2', snippet: 'words that are nowhere in it' };
     act(() => root.render(createElement(MessageList)));
     expect(el.scrollTop).toBe(2500);

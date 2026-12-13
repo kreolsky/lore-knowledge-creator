@@ -29,6 +29,10 @@ export interface ChatConversationViewNode {
   readonly id: string
   readonly target: 'chat'
   readonly anchorSeq: number
+  /** dsh's resolved placement (ConversationLocation), narrowed to the turn number. */
+  readonly location:
+    | { readonly kind: 'session' | 'unresolved' }
+    | { readonly kind: 'turn' | 'step'; readonly turn: { readonly turn: number } }
   readonly visibility: 'visible' | 'hidden'
   readonly data: unknown
 }
@@ -102,3 +106,39 @@ export interface LoreConversation {
 }
 
 export declare function createLoreConversation(): LoreConversation
+
+/** Scroll position, caller-supplied floor, and viewport height (dsh ViewportMetrics). */
+export interface ViewportMetrics {
+  readonly top: number
+  readonly floor: number
+  readonly height: number
+}
+
+/** Read one scrollport's position and range without measuring its children. */
+export declare function scrollMetrics(element: HTMLElement): ViewportMetrics
+
+/**
+ * dsh's bottom-follow intent for one scrollport. Native smooth-scroll progress
+ * does not count as reader movement: `sample` keeps intent while an animation
+ * it started is outstanding, and `settle` (at `scrollend`) releases it only
+ * when the animation stopped off target.
+ */
+declare class ScrollFollow {
+  constructor(following: boolean, threshold: number)
+  readonly active: boolean
+  readonly animating: boolean
+  nearBottom(metrics: ViewportMetrics): boolean
+  setFollowing(active: boolean): void
+  reset(): void
+  sample(metrics: ViewportMetrics, movedByReader?: boolean): boolean
+  settle(metrics: ViewportMetrics): boolean
+  jump(element: HTMLElement, metrics: ViewportMetrics, top: number): ViewportMetrics
+  toBottom(element: HTMLElement, metrics: ViewportMetrics, behavior: 'instant' | 'smooth'): ViewportMetrics
+  interrupt(element: HTMLElement, metrics: ViewportMetrics): void
+}
+
+/** One stable `ScrollFollow` per component, with no React update per scroll sample. */
+export declare function useScrollFollow(initial: boolean, threshold: number): ScrollFollow
+
+/** dsh's delegation-name rule: the `subagent` tool and its `subagent_*` variants. */
+export declare function isSubagentDelegationTool(name: string): boolean

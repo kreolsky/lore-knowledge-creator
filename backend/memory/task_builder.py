@@ -148,7 +148,7 @@ async def _assemble_portion(
     if complete:
         reference_shape = await _closing_reference_shape(db, project_id, host_id, run_id)
     payload = {
-        "target": {"id": host_id, "title": host.get("title") or ""},
+        "target": {"document_id": host_id, "title": host.get("title") or ""},
         "reference": portion["reference"],
         "memory_index": index,
         "merge_candidates": merge_candidates,

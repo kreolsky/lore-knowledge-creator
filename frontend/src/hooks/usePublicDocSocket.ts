@@ -2,11 +2,14 @@
  * usePublicDocSocket — the public share's liveness channel (see SYSTEM:
  * public-share, backend routes/public_ws.py).
  *
- * One anonymous change-ping WebSocket per viewed document: the server sends
- * {"type":"changed"} the moment a note or the text of THAT document changes,
- * and this hook answers with the SAME refetch the old 5 s poll ran (load, then
- * refreshText when the list was resolved against newer text). No timer: an
- * idle tab costs one heartbeat per 30 s.
+ * One anonymous change-ping WebSocket per viewed document, open whether or not
+ * the share allows comments: the server sends {"type":"changed","what":"document"}
+ * when the text or tables of THAT document change, and {…,"what":"notes"} when
+ * its notes (or the share's settings) change. This hook re-reads just that part:
+ * a document run re-reads text + tables in place (refreshText), plus the notes
+ * when comments are on; a notes run reloads the list, then the text if the list
+ * was resolved against newer text. No timer: an idle tab costs one heartbeat
+ * per 30 s.
  *
  * ARCH: a per-document socket, deliberately NOT a multiplexed one (unlike the
  * member collab socket). Why: the guest already pays a full document GET per
@@ -14,18 +17,18 @@
  * socket keeps the server's access re-proof per document.
  *
  * Coalescing is the client's (the server sends every flush): at most one
- * refetch in flight and ONE trailing run queued. A hidden tab defers — a ping
- * while hidden only sets a dirty flag; one visibilitychange listener runs a
- * single refetch on return, only if dirty. Without it a member typing would
+ * refetch in flight and ONE trailing run queued, the pings in between merged
+ * into a pending set. A hidden tab defers — a ping while hidden only adds to
+ * the set; one visibilitychange listener runs a single refetch on return. Without it a member typing would
  * make every background guest tab GET per flush — more than the old poll.
  *
  * Catch-up on (re)open and on every non-intentional, non-permanent close:
  * events during the gap are not replayed, and a network that refuses
  * WebSockets (or a guest held off by the 4029 cap) still refreshes at the
  * reconnect rate instead of freezing until give-up. A permanent close
- * (4001/4003/4004 — isAuthCloseCode) runs one last refetch (the REST 404 path
- * already marks the list stale) and never reconnects; give-up sets the store's
- * liveLost flag, which the notes panel renders as a banner.
+ * (4001/4003/4004 — isAuthCloseCode: the share is gone) runs one last refetch,
+ * never reconnects and sets the store's liveLost flag; give-up sets it too. The
+ * page renders it as a banner above the document, comments on or off.
  *
  * Store access (`usePublicNotesStore.getState()`, `publicDocIsBehind`) happens
  * ONLY inside effects/callbacks, never at render time — PublicSharePage.test
@@ -38,7 +41,27 @@ import { publicDocIsBehind, usePublicNotesStore } from '../store/public-notes-st
 
 const HEARTBEAT_INTERVAL_MS = 30_000;
 
-export class PublicDocSocket {
+/** What a ping says changed; a catch-up marks both (events in a gap are lost). */
+type Changed = 'document' | 'notes';
+const BOTH: readonly Changed[] = ['document', 'notes'];
+
+/** One coalesced run: re-read what changed, for THIS socket's document. */
+async function rereadPublicDoc(docId: string, what: ReadonlySet<Changed>): Promise<void> {
+  const store = usePublicNotesStore.getState;
+  if (store().documentId !== docId) return;
+  if (what.has('document')) {
+    await store().refreshText(docId);
+    // Anchors re-resolve against the new text; a comments-off page has no list.
+    if (store().allowComments) await store().load(docId);
+    return;
+  }
+  await store().load(docId);
+  // The list came back resolved against newer text (a member edited):
+  // re-read the text in place so the highlights land on the right words.
+  if (publicDocIsBehind()) await store().refreshText(docId);
+}
+
+class PublicDocSocket {
   private ws: WebSocket | null = null;
   private documentId: string;
   private onLost: () => void;
@@ -46,10 +69,9 @@ export class PublicDocSocket {
   private reconnect = new ReconnectController();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private running = false;
-  // One trailing refetch queued while a run is in flight.
-  private trailing = false;
-  // A ping (or catch-up) seen while the tab was hidden.
-  private deferred = false;
+  // What changed since the last run started: queued while a run is in flight
+  // or the tab is hidden, drained by the next run.
+  private pending = new Set<Changed>();
   private firstOpen = true;
 
   constructor(documentId: string, onLost: () => void, onChanged: () => void = () => {}) {
@@ -75,13 +97,13 @@ export class PublicDocSocket {
       // outage are gone for this client.
       const reopened = !this.firstOpen;
       this.firstOpen = false;
-      if (reopened) this.refetch();
+      if (reopened) this.refetch(BOTH);
     };
 
     this.ws.onmessage = (event: MessageEvent) => {
       try {
         const msg = JSON.parse(event.data);
-        if (msg?.type === 'changed') this.refetch();
+        if (msg?.type === 'changed') this.refetch(msg.what === 'notes' ? ['notes'] : ['document']);
       } catch {
         // A malformed frame refreshes nothing; the next ping re-triggers.
       }
@@ -90,15 +112,15 @@ export class PublicDocSocket {
     this.ws.onclose = (event: CloseEvent) => {
       this.clearHeartbeat();
       if (this.reconnect.intentional) return;
-      // Permanent (auth/lifecycle) closes cannot be reconnected out of: one
-      // last refetch — the REST 404 path marks the list stale via
-      // refreshFailed — and stop.
+      // Permanent (auth/lifecycle) closes cannot be reconnected out of: the
+      // share is gone — one last refetch, say so, and stop.
       if (isAuthCloseCode(event.code)) {
-        this.refetch();
+        this.refetch(BOTH);
+        this.onLost();
         return;
       }
       // Transient drop: catch up now, reconnect on the shared backoff.
-      this.refetch();
+      this.refetch(BOTH);
       const result = this.reconnect.schedule(() => this.connect());
       if (result === 'gave_up') this.onLost();
     };
@@ -117,44 +139,28 @@ export class PublicDocSocket {
     }
   }
 
-  /** The old poll's refetch, coalesced: one in flight, one trailing, hidden defers. */
-  refetch() {
-    if (document.visibilityState !== 'visible') {
-      this.deferred = true;
-      return;
-    }
-    if (this.running) {
-      this.trailing = true;
-      return;
-    }
+  /** Coalesced re-read: one in flight, one trailing, hidden defers. */
+  refetch(what: readonly Changed[] = []) {
+    what.forEach(w => this.pending.add(w));
+    if (this.running || this.pending.size === 0 || document.visibilityState !== 'visible') return;
+    const run = this.pending;
+    this.pending = new Set();
     this.running = true;
-    // An html page refreshes its frame off the same coalesced refetch.
-    this.onChanged();
+    // An html page refreshes its frame off the same coalesced document run.
+    if (run.has('document')) this.onChanged();
     void (async () => {
       try {
-        const docId = usePublicNotesStore.getState().documentId;
-        if (docId) {
-          await usePublicNotesStore.getState().load(docId);
-          // The list came back resolved against newer text (a member edited):
-          // re-read the text in place so the highlights land on the right words.
-          if (publicDocIsBehind()) await usePublicNotesStore.getState().refreshText(docId);
-        }
+        await rereadPublicDoc(this.documentId, run);
       } finally {
         this.running = false;
-        if (this.trailing) {
-          this.trailing = false;
-          this.refetch();
-        }
+        this.refetch();
       }
     })();
   }
 
-  /** One visibilitychange → visible: run the deferred refetch, if any. */
+  /** One visibilitychange → visible: run what was deferred, if anything. */
   onVisible() {
-    if (this.deferred) {
-      this.deferred = false;
-      this.refetch();
-    }
+    this.refetch();
   }
 
   private startHeartbeat() {
@@ -175,20 +181,16 @@ export class PublicDocSocket {
 }
 
 /**
- * Open the change-ping socket for `documentId`. A no-op while `enabled` is
- * false (comments off on a non-page document — the channel exists for notes
- * and html pages, and the server refuses anything else with 4003). `onChanged`
- * runs on every coalesced refetch (the html frame's reload signal). Re-runs on a documentId change: a close + open per
- * in-subtree click, and never before the first list (allowComments turns true
- * only when the first load() returns). StrictMode-safe: the re-entry guard in
- * connect() plus the intentional disconnect in cleanup leave exactly one open
- * socket after a double mount.
+ * Open the change-ping socket for `documentId`, for as long as it is viewed.
+ * `onChanged` runs on every coalesced document run (the html frame's reload
+ * signal). Re-runs on a documentId change: a close + open per in-subtree click.
+ * StrictMode-safe: the re-entry guard in connect() plus the intentional
+ * disconnect in cleanup leave exactly one open socket after a double mount.
  */
-export function usePublicDocSocket(documentId: string, enabled: boolean, onChanged?: () => void): void {
+export function usePublicDocSocket(documentId: string, onChanged?: () => void): void {
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
   useEffect(() => {
-    if (!enabled) return;
     const sock = new PublicDocSocket(documentId, () => {
       usePublicNotesStore.getState().setLiveLost(true);
     }, () => onChangedRef.current?.());
@@ -203,5 +205,5 @@ export function usePublicDocSocket(documentId: string, enabled: boolean, onChang
       document.removeEventListener('visibilitychange', onVisibility);
       sock.disconnect();
     };
-  }, [documentId, enabled]);
+  }, [documentId]);
 }

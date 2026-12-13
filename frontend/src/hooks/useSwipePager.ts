@@ -15,12 +15,12 @@ import { useEffect, useRef, type RefObject } from 'react';
 
 /** Minimum |deltaY| to START a gesture; filters micro-jitter. Kept small: a swipe is
  *  meant to flip from the first real motion, not wait for a fast flick. */
-export const TRIGGER_DELTA = 8;
+const TRIGGER_DELTA = 8;
 
 /** Silence window that ENDS a gesture and unlocks. Long enough to swallow the
  *  trackpad-inertia tail of a single swipe, short enough that two deliberate swipes
  *  (~300 ms apart) each count as their own page flip. */
-export const QUIET_MS = 280;
+const QUIET_MS = 280;
 
 export function useSwipePager(
   targetRef: RefObject<HTMLElement | null>,

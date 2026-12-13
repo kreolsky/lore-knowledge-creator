@@ -14,8 +14,8 @@ import { useAppStore } from '../../store/app-store';
 import { openDocument } from '../../navigation/open-document';
 import { useTranslation } from '../../i18n';
 
-export interface PresentationRef { id: string; title: string }
-export type PresentationBlock =
+interface PresentationRef { id: string; title: string }
+type PresentationBlock =
   | { type: 'text'; text: string; ref: PresentationRef | null }
   | { type: 'ref'; label: string; ref: PresentationRef | null };
 export interface LorePresentation { card: 'lore'; summary: string; blocks: PresentationBlock[] }

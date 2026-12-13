@@ -10,6 +10,7 @@ export { SectionHeader } from './SectionHeader';
 export { CenterHeading } from './CenterHeading';
 export { DownloadMenu } from './DownloadMenu';
 export { PanelLoading } from './PanelLoading';
+export { RouteLoading } from './RouteLoading';
 export { Popover } from './Popover';
 export { Dropdown } from './Dropdown';
 export { ListPill, type ListPillActiveColor } from './ListPill';

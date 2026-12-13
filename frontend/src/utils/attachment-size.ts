@@ -24,7 +24,7 @@ export function totalAttachmentBytes(dataUrls: string[]): number {
 }
 
 /** Convert a megabyte budget to bytes (1024² base, matching the backend cap). */
-export function attachmentBudgetBytes(maxMb: number): number {
+function attachmentBudgetBytes(maxMb: number): number {
   return maxMb * 1024 * 1024;
 }
 

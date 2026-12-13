@@ -59,7 +59,7 @@ export function findAnchorCoords(noteId: string, getView: () => EditorView | nul
  * is not in the editor's text (a table-cell note, painted by the cell editor or its
  * static placeholder).
  */
-export function findMarkCoords(noteId: string, root: HTMLElement | null | undefined): { x: number; y: number } | null {
+function findMarkCoords(noteId: string, root: HTMLElement | null | undefined): { x: number; y: number } | null {
   const mark = root?.querySelector(`.cm-note-anchor[data-note-id="${CSS.escape(noteId)}"]`);
   if (!mark) return null;
   const rect = mark.getClientRects()[0] ?? mark.getBoundingClientRect();
@@ -182,7 +182,6 @@ export function NoteConnector() {
     };
     // owningRole + roleViewTick restart the listeners when the owning
     // column/role view changes; compute re-queries the live view each event.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connectedNoteId, visible, getEditorView, owningRole, roleViewTick]);
 
   // Subscribe to role-view changes — bumps roleViewTick so the compute effect

@@ -140,11 +140,11 @@ async def test_clearing_mid_stack_keeps_the_queue_in_order(project_with_doc, tes
 
     run = await mint_memory_run_key(user_id=uid, project_id=pid)
     p1 = await build_consolidation_task(project_id=pid, target_doc_id=host, run_id=run.run_id)
-    assert p1["reference"]["id"] == ref_a
+    assert p1["reference"]["reference_id"] == ref_a
     p2 = await next_reference(project_id=pid, run_id=run.run_id, completed_reference_id=ref_a)
-    assert p2["reference"]["id"] == ref_b
+    assert p2["reference"]["reference_id"] == ref_b
     p3 = await next_reference(project_id=pid, run_id=run.run_id, completed_reference_id=ref_b)
-    assert p3["reference"]["id"] == ref_c
+    assert p3["reference"]["reference_id"] == ref_c
     closing = await next_reference(project_id=pid, run_id=run.run_id, completed_reference_id=ref_c)
     assert closing["complete"] is True
     assert closing["reference"] is None

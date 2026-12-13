@@ -53,7 +53,7 @@ export function clipboardImages(data: DataTransfer): File[] {
  * INVARIANT: a dropped image data URL never lands in the document as text.
  * Why: CM6's built-in drop would insert megabytes of base64 where a picture was meant.
  */
-export function droppedDataImage(data: DataTransfer): File | null {
+function droppedDataImage(data: DataTransfer): File | null {
   const url = (data.getData('text/uri-list') || data.getData('text/plain')).trim();
   const head = /^data:image\/([a-z0-9.+-]+);base64,/i.exec(url.slice(0, 64));
   if (!head) return null;

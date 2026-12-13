@@ -226,6 +226,7 @@ export const ProjectShell = forwardRef<ProjectShellHandle, ProjectShellProps>(fu
     if (compact) return;
     if (initialSidebarOpen && !sidebarOpenStored) setSidebarOpen(true);
     if (initialRightOpen && rightPanelOpenStored === undefined) setRightPanelOpen(rightPanelDocId, true);
+  // WHY: one-shot on first mount — the initial* props seed the store once; later the store owns open state.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

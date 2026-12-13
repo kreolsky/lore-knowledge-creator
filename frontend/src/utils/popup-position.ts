@@ -35,7 +35,7 @@ export function computePopupPosition(
   return { top, bottom, maxH };
 }
 
-export function clampPopupLeft(anchorLeft: number): number {
+function clampPopupLeft(anchorLeft: number): number {
   return Math.max(4, Math.min(anchorLeft, window.innerWidth - PREVIEW_WIDTH - 12));
 }
 

@@ -7,7 +7,9 @@
  *   emits VERBATIM as a
  *   neutral `{type:'dsh_event', kind, seq, time, data, surfaceOp?,
  *   sourceEventSeqs?}` frame — the whole event, no truncation, no hide list,
- *   with exactly TWO declared exceptions: a VALID `approval/asked` emits only
+ *   with exactly THREE declared exceptions: `session/title-llm-request` emits
+ *   nothing (the titler's request record — prompt, message, answer — has no
+ *   node and no reader; it stays in the dsh log), a VALID `approval/asked` emits only
  *   the `lore/verdict-ask` mint (the raw event does not ride — the mint carries
  *   the ask's coordinates and the raw one would render a second time), and the
  *   backend's `_session_title_arm` (backend/driver/frames.py) consumes
@@ -153,6 +155,8 @@ export function mapEvent(
   // assembler. The replay passes no origin — a child's own log replays
   // through /child-entries into its own frame list.
   if (origin?.isChild) return []
+  // The titler's request record: a declared exception (module header).
+  if (ev.type === 'session/title-llm-request') return []
   if (ev.type === 'turn/start') {
     const turn = ev.data?.turn
     state.turn = typeof turn === 'number' ? turn : state.turn

@@ -81,6 +81,7 @@ export function ChatPanel() {
     if (!activeSessionId) {
       useChatStore.setState({ pendingInputFocus: true });
     }
+    // WHY: mount-only — focus the input when the panel opens with no chat; a later chat change is no reason to steal focus.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

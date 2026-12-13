@@ -29,7 +29,7 @@ export function deriveKeyIndicator(flags: KeyDocFlags | undefined | null): KeyIn
 }
 
 /** CSS class applied to the `.doc-icon` span. '' = no key configured. */
-export function deriveKeyIconClass(flags: KeyDocFlags | undefined | null): string {
+function deriveKeyIconClass(flags: KeyDocFlags | undefined | null): string {
   const ind = deriveKeyIndicator(flags);
   if (ind === 'agent') return 'key-agent';
   if (ind === 'public') return 'key-public';

@@ -160,7 +160,8 @@ export function createMiscSlice(set: Set, get: Get): MiscSlice {
         // The assembler's published timeline — the registry handler above
         // cleared the engine/feed state itself (conversation-feed.ts).
         conversation: [],
-        turnRanges: {},
+        turnRows: {},
+        sessionRows: {},
         turnStartSeq: null,
         todos: null,
         subagentCatalog: [],

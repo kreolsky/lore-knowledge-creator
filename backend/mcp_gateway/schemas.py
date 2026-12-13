@@ -160,7 +160,7 @@ _READ_TOOL_OUTPUT_SCHEMAS: dict[str, dict] = {
                             "items": {
                                 "type": "object",
                                 "properties": {
-                                    "id": {"type": "string"},
+                                    "reference_id": {"type": "string"},
                                     "title": {"type": "string"},
                                 },
                             },
@@ -372,17 +372,15 @@ _GATEWAY_OUTPUT_SCHEMAS: dict[str, dict] = {
 # let the next second name (`node_id`, `page_id`) through; a name outside this
 # list fails the import-time assert below until it is added here by a deliberate
 # edit. A role of its own (a host, a target, a checkpoint) earns its qualified
-# name; a plain document or reference never does. `id` is OUTPUT-only (the
-# listing rows of search `sources`), never an argument.
+# name; a plain document or reference never does.
 _ID_PROPERTIES: frozenset[str] = frozenset({
     "document_id", "document_ids", "parent_id", "reference_id",
     "completed_reference_id", "config_doc_id", "target_doc_id",
     "source_doc_id", "under_document_id", "start_id", "after_id", "fact_id",
-    "absorb_id", "ids", "table_id", "message_id", "chat_id", "run_id",
+    "absorb_id", "fact_ids", "table_id", "message_id", "chat_id", "run_id",
     "config_id", "staged_id", "checkpoint_id", "from_checkpoint_id",
     "before_checkpoint_id", "subject_user_ids", "project_id", "persona_id",
 })
-_OUTPUT_ONLY_ID_PROPERTIES: frozenset[str] = frozenset({"id"})
 
 
 def _is_id_property(name: str) -> bool:
@@ -427,9 +425,8 @@ def _second_name_defects() -> list[str]:
         ("_READ_TOOL_OUTPUT_SCHEMAS", _READ_TOOL_OUTPUT_SCHEMAS),
         ("_GATEWAY_OUTPUT_SCHEMAS", _GATEWAY_OUTPUT_SCHEMAS),
     ):
-        allowed = _ID_PROPERTIES | _OUTPUT_ONLY_ID_PROPERTIES
         for where, name in _declared_id_properties(table, table_name):
-            if name not in allowed:
+            if name not in _ID_PROPERTIES:
                 defects.append(f"output {where}")
     return defects
 

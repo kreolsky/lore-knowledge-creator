@@ -18,7 +18,7 @@
 
 import { useRef, useReducer, useCallback, useMemo } from 'react';
 
-export type EditorSwitchPhase = 'idle' | 'leaving' | 'binding' | 'live';
+type EditorSwitchPhase = 'idle' | 'leaving' | 'binding' | 'live';
 
 export interface SwitchState {
   phase: EditorSwitchPhase;
@@ -32,7 +32,7 @@ export type SwitchEvent =
   | { type: 'bound'; id: string }
   | { type: 'lost' };
 
-export interface SwitchRecord {
+interface SwitchRecord {
   event: SwitchEvent;
   accepted: boolean;
   reason?: string;
@@ -54,7 +54,7 @@ export function initialSwitchState(): SwitchState {
  * useEditorCollab) read THIS function; a re-derivation at a call site is how the
  * two drifted apart before.
  */
-export function isLiveFor(state: SwitchState, entityId: string | undefined | null): boolean {
+function isLiveFor(state: SwitchState, entityId: string | undefined | null): boolean {
   if (!entityId) return false;
   return state.phase === 'live' && state.entityId === entityId;
 }

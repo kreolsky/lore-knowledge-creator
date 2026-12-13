@@ -55,7 +55,7 @@ import { apiClient } from '../api/client';
 import type { User } from '../types';
 import { AuthGuard } from '../components/AuthGuard';
 import { Layout } from '../components/Layout';
-import { Button } from '../components/ui';
+import { Button, RouteLoading as RouteFrame } from '../components/ui';
 import { useTranslation } from '../i18n';
 import { isEditorShell } from '../utils/routing';
 
@@ -95,11 +95,7 @@ const PROBE_TIMEOUT_MS = 8000;
 // fallbacks, so the cross-branch e2e frame probe has to be able to count THIS one
 // specifically.
 function RouteLoading() {
-  return (
-    <div data-testid="route-loading" className="flex h-dvh items-center justify-center bg-bg text-text">
-      <div className="w-6 h-6 border-2 border-text-dim border-t-transparent animate-spin" />
-    </div>
-  );
+  return <RouteFrame className="h-dvh bg-bg text-text" testId="route-loading" />;
 }
 
 /** The probe's verdict. `authed` CARRIES the user rather than pairing with a

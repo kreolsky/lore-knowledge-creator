@@ -96,7 +96,7 @@ async def test_chat_sourced_fact_serves_no_chat_title_through_sources(test_db, p
         f"a chat-sourced fact rode its chat title out: {chat_hit.sources!r}"
     )
     assert secret_title not in repr(chat_hit.sources)
-    assert ref_hit.sources == [{"id": "cf-ref", "title": "Ref Titled"}], (
+    assert ref_hit.sources == [{"reference_id": "cf-ref", "title": "Ref Titled"}], (
         "the reference arm lost its titled source"
     )
 
@@ -129,7 +129,7 @@ async def test_memory_switch_gates_writes_not_chat_recall_switch(client, test_db
         assert resp.status_code == 403, resp.text
         assert "memory is disabled" in resp.json()["detail"]
         resp = await client.post(
-            "/api/tool/get_memory_facts", json={"ids": ["any"]},
+            "/api/tool/get_memory_facts", json={"fact_ids": ["any"]},
             headers={"Authorization": f"Bearer {user_key}"})
         assert resp.status_code == 403, resp.text
 

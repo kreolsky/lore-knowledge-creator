@@ -260,8 +260,8 @@ export function ImageLightbox({
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-    // goNext/goPrev/requestDelete close over index + srcs.length + onDelete;
-    // re-subscribe when they change.
+    // WHY: goNext/goPrev/requestDelete are re-created every render and close over
+    // index + srcs.length + onDelete — re-subscribe on those, not on each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index, srcs.length, onDelete, wake]);
 

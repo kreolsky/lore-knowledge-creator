@@ -74,7 +74,7 @@ async def test_a_retired_fact_leaves_the_index_but_resolves_by_id(project_with_d
 
     db = await get_db()
     index = await _load_memory_index(db, pid)
-    index_ids = {f["id"] for f in index}
+    index_ids = {f["fact_id"] for f in index}
     assert live_id in index_ids
     assert retired_id not in index_ids  # retired → out of the index
     # But the retired doc row still exists (link target survives) — soft-deleted,

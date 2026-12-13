@@ -78,7 +78,7 @@ describe('the shown slot belongs to the active chat — leaving drops only the s
   ): void {
     store.setState({
       activeSessionId: sessionId,
-      streaming: { sessionId, messageId: null, content: '', controller: null },
+      streaming: { sessionId, messageId: null, controller: null },
     } as unknown as Partial<ChatState>);
   }
 

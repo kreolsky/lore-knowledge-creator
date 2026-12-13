@@ -142,7 +142,7 @@ export async function readAdminSkillFile(name: string, path: string): Promise<st
  *  label them as an estimate and show the disk number separately. The deleted
  *  and in-deleted-projects buckets are disjoint (a row both soft-deleted and
  *  in a dead project counts once, in `deleted`). */
-export interface AdminStorageTableStats {
+interface AdminStorageTableStats {
   name: string;
   live_rows: number;
   live_bytes: number;

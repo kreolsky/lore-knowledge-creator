@@ -47,7 +47,7 @@ describe('every editor context carries the feed', () => {
   const CONTEXTS: Record<string, () => Extension> = {
     document: () => editorExperience({ mode: 'document' }),
     'editable cell': () => editableCellExtensions(),
-    'public page': () => buildPublicEditorExtensions({ tablesJson: null }),
+    'public page': () => buildPublicEditorExtensions({ tablesDoc: new Y.Doc() }),
   };
   for (const [name, build] of Object.entries(CONTEXTS)) {
     it(`${name}: activates through every mutator`, () => {

@@ -3,7 +3,7 @@
 import { apiClient } from './client';
 import type { Project } from '../types';
 
-export type ProjectScope = 'all' | 'own' | 'shared';
+type ProjectScope = 'all' | 'own' | 'shared';
 
 export interface ProjectsQuery {
   scope?: ProjectScope;

@@ -267,6 +267,14 @@ export default function SelectionToolbar() {
       <MessageSquareQuote size={ICON_SIZE} />
     </button>
   );
+  /** The portal shell every bar variant shares: anchored, and never steals the editor's focus. */
+  const bar = (className: string, body: React.ReactNode, testId?: string) => createPortal(
+    <div ref={toolbarRef} data-testid={testId} onMouseDown={(e: React.MouseEvent) => e.preventDefault()} className={className}>
+      {body}
+    </div>,
+    document.body
+  );
+  const addNote = () => { markdownActionRegistry.createNote(view); hide(); };
 
   // WHY: formatting writes through the view, so it is offered only on a view that takes
   // input — a full member's editor that is not editable yet (collab joining) or any more
@@ -275,35 +283,22 @@ export default function SelectionToolbar() {
     // Panel quick preview: no notes on the previewed reference (decision A).
     if (isPanelPreviewView(view)) return null;
     if (guestBar) {
-      return createPortal(
-        <div
-          ref={toolbarRef}
-          data-testid="guest-note-bar"
-          onMouseDown={(e: React.MouseEvent) => e.preventDefault()}
-          className="fixed left-0 top-0 -translate-x-1/2 z-[45] shadow-lg"
-        >
-          <Button variant="yellow-strong" onClick={() => { markdownActionRegistry.createNote(view); hide(); }} title={t('noteTitle')}>
-            <StickyNote size={ICON_SIZE} />
-            {t('addNote')}
-          </Button>
-        </div>,
-        document.body
-      );
+      return bar('fixed left-0 top-0 -translate-x-1/2 z-[45] shadow-lg', (
+        <Button variant="yellow-strong" onClick={addNote} title={t('noteTitle')}>
+          <StickyNote size={ICON_SIZE} />
+          {t('addNote')}
+        </Button>
+      ), 'guest-note-bar');
     }
-    return createPortal(
-      <div
-        ref={toolbarRef}
-        onMouseDown={(e: React.MouseEvent) => e.preventDefault()}
-        className="selection-toolbar left-0 top-0 -translate-x-1/2"
-      >
-        <button className="sel-toolbar-btn gap-1.5 px-3" onClick={() => { markdownActionRegistry.createNote(view); hide(); }} title={t('noteTitle')}>
+    return bar('selection-toolbar left-0 top-0 -translate-x-1/2', (
+      <>
+        <button className="sel-toolbar-btn gap-1.5 px-3" onClick={addNote} title={t('noteTitle')}>
           <StickyNote size={ICON_SIZE} />
           <span>{t('addNote')}</span>
         </button>
         {quoteButton}
-      </div>,
-      document.body
-    );
+      </>
+    ));
   }
 
   // WHY: the docked bar carries the same buttons; a second copy under the selection is noise.
@@ -318,14 +313,7 @@ export default function SelectionToolbar() {
     if (a) setAnchor(a);
   };
 
-  return createPortal(
-    <div
-      ref={toolbarRef}
-      onMouseDown={(e: React.MouseEvent) => e.preventDefault()}
-      className="selection-toolbar left-0 top-0 -translate-x-1/2"
-    >
-      <FormattingButtons view={view} styles={styles} onAfterAction={afterAction} onSelectionAction={hide} onPopupChange={setPopupOpen} />
-    </div>,
-    document.body
+  return bar('selection-toolbar left-0 top-0 -translate-x-1/2',
+    <FormattingButtons view={view} styles={styles} onAfterAction={afterAction} onSelectionAction={hide} onPopupChange={setPopupOpen} />
   );
 }

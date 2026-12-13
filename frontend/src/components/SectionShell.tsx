@@ -37,7 +37,7 @@ import { useTranslation } from '../i18n';
 import s from './Sidebar.module.css';
 
 /** A renderable section-tab entry. */
-export interface SectionTabEntry<T extends string = string> {
+interface SectionTabEntry<T extends string = string> {
   tab: T;
   icon: React.ReactNode;
   title: string;

@@ -29,6 +29,7 @@ import { tierRefusal } from './server-refusal-detail';
 import { createTempRef } from '../components/references/ref-utils';
 import { t } from '../i18n';
 import { registerLogoutHandler } from '../store/logout-handlers';
+import { hasIndexedDb } from './indexed-db';
 import type { Project, Document } from '../types';
 
 const DB_NAME = 'lore-recording-cache';
@@ -120,10 +121,6 @@ let activeId: string | null = null;
 const tabSessionIds = new Set<string>();
 
 // ── IndexedDB plumbing ───────────────────────────────────────────────────────
-
-function hasIndexedDb(): boolean {
-  return typeof indexedDB !== 'undefined' && indexedDB !== null;
-}
 
 function reportMemoryOnly(err: unknown): void {
   memoryOnly = true;

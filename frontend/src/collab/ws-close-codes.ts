@@ -17,7 +17,7 @@
  */
 // SYSTEM: ws-close-codes — permanent WS close codes shared across collab + project clients
 
-export const AUTH_CLOSE_CODES: readonly number[] = [4001, 4003, 4004];
+const AUTH_CLOSE_CODES: readonly number[] = [4001, 4003, 4004];
 
 export function isAuthCloseCode(code: number): boolean {
   return AUTH_CLOSE_CODES.includes(code);
@@ -25,7 +25,7 @@ export function isAuthCloseCode(code: number): boolean {
 
 /** The server's "client outdated" close code (see the header). Mirror of the backend
  * `CLIENT_OUTDATED_CLOSE_CODE` in backend/routes/collab_project_ws.py — bump both together. */
-export const CLIENT_OUTDATED_CLOSE_CODE = 4010;
+const CLIENT_OUTDATED_CLOSE_CODE = 4010;
 
 export function isClientOutdatedCloseCode(code: number): boolean {
   return code === CLIENT_OUTDATED_CLOSE_CODE;

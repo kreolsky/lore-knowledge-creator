@@ -3766,18 +3766,18 @@
       "ToolGetMemoryFacts": {
         "description": "`get_memory_facts` body — the fact bodies for the ids being adjudicated.",
         "properties": {
-          "ids": {
+          "fact_ids": {
             "items": {
               "type": "string"
             },
             "maxItems": 100,
             "minItems": 1,
-            "title": "Ids",
+            "title": "Fact Ids",
             "type": "array"
           }
         },
         "required": [
-          "ids"
+          "fact_ids"
         ],
         "title": "ToolGetMemoryFacts",
         "type": "object"
@@ -3935,7 +3935,7 @@
         "type": "object"
       },
       "ToolImportFile": {
-        "description": "import_file body — import a FILE as a new document or reference.\n\n# Plain `content` (authored text) is REMOVED from this surface. Authored\n# text goes to create_document (which may propose); importing bytes applies\n# immediately. The boundary the model observes: \"text I authored\" →\n# create_document; \"bytes I am importing\" → import_file. `_import_document`'s\n# internal `content` parameter is retained — `_resolve_sandbox_path` produces\n# it for a text/.md file read from the workspace (a FILE import, not authored\n# text), so sandbox .md files still flow through the shared text gate +\n# conditional normalize_markdown.\n\n# Exactly one input form: `sandbox_path` (a workspace file, console-only) OR\n# `message_id` + `attachment_index` (a stored chat image, in-chat agent\n# only). The former \"latest message\" default of `attachment_index` is\n# REMOVED (operator ruling: old calls are not needed) — an image is\n# ADDRESSED by its message id (the prompt's `[attached images: …]` marker,\n# an `images: N` recall read, or `view_chat_image`), so an\n# `attachment_index` without `message_id` is a 422 that names the fix.\n# Binary image/audio/archive (.zip) requires node_type=\"reference\" (a\n# binary is never a document).\n\n# `content_base64` LEAVES the\n# agent surface — zero calls in all of telemetry, and unreachable in practice\n# (the agent can only produce bytes via the sandbox, where sandbox_path is\n# explicitly preferred by the tool's own description). It is removed from the\n# schema, the model, and the XOR validator. `_import_document`'s INTERNAL\n# `content_base64` parameter STAYS — `_resolve_sandbox_path` produces it for\n# binary/.docx workspace files. A model cannot emit multi-MB base64 into a tool\n# call; the byte channels are sandbox_path (produced) and attachment_index\n# (persisted), neither of which the model authors.\n\n# Auto-only on BOTH surfaces (no ProposalKind): the bytes are user-supplied\n# data, not a text edit to confirm. Console-only props (`sandbox_path`,\n# `message_id`, `attachment_index`) are agent-only (import_file is off the\n# MCP surface).",
+        "description": "import_file body — import a FILE as a new document or reference.\n\n# Exactly one input form: `sandbox_path` (a workspace file, console-only) OR\n# `message_id` + `attachment_index` (a stored chat image, in-chat agent\n# only). An image is ADDRESSED by its message id (the prompt's\n# `[attached images: …]` marker, an `images: N` recall read, or\n# `view_chat_image`). Binary image/audio/archive requires\n# node_type=\"reference\" (a binary is never a document).\n\n# Auto-only (no ProposalKind): the bytes are user-supplied data, not a text\n# edit to confirm. Off the MCP surface.",
         "properties": {
           "attachment_index": {
             "anyOf": [
@@ -19604,7 +19604,7 @@
     },
     "/api/tool/import_file": {
       "post": {
-        "description": "Import a FILE as a new document (node_type=\"document\", the default) or\nreference (node_type=\"reference\", attached to parent_id = the host).\n\nAuto-only (applies directly on both surfaces — no ProposalKind): the bytes are\nuser-supplied data, not a text edit to confirm. Binary image/audio/archive\nrequires node_type=\"reference\" (a binary is never a document); the error names\nthe fix.\nReversible in the Lore History panel for a document body / markdown reference;\nbinary references are deleted separately.\n\nPlan tool-surface-consolidation Step 2b: merges upload_document +\nupload_reference. D2: authored text is NOT an input (use create_document) —\nonly `content_base64` / `sandbox_path` / `message_id` + `attachment_index`\nreach the pipeline.",
+        "description": "Import a FILE as a new document (node_type=\"document\", the default) or\nreference (node_type=\"reference\", attached to parent_id = the host).\n\nAuto-only (applies directly on both surfaces — no ProposalKind): the bytes are\nuser-supplied data, not a text edit to confirm. Binary image/audio/archive\nrequires node_type=\"reference\" (a binary is never a document); the error names\nthe fix.\nReversible in the Lore History panel for a document body / markdown reference;\nbinary references are deleted separately. Authored text is NOT an input\n(use create_document).",
         "operationId": "tool_import_file_api_tool_import_file_post",
         "parameters": [
           {
@@ -21821,7 +21821,7 @@
     },
     "/api/tool/reprocess_reference": {
       "post": {
-        "description": "Re-run a reference's import pipeline (audio → re-transcribe, .docx →\nre-convert). The sanctioned alternative to re-deriving a reference's text from\nits binary in the sandbox.\n\nAgent-only (never on MCP): the wipe of `content` is not History-recoverable for a\nreference, so confirmation is the gate. The dsh driver builds the request URL\ngenerically from the tool name, so this route IS the wiring (parity with\nimport_file). Delegates to the shared `_reprocess_reference` core (routes.files),\nreused by the REST retry endpoint; project access is checked here (the tool's\nedge), the access check is deliberately NOT unified with the REST edge.",
+        "description": "Re-run a reference's import pipeline (audio → re-transcribe, .docx →\nre-convert). The sanctioned alternative to re-deriving a reference's text from\nits binary in the sandbox.\n\nAgent-only (never on MCP): the wipe of `content` is not History-recoverable for a\nreference, so confirmation is the gate. Delegates to the shared `_reprocess_reference` core (routes.files),\nreused by the REST retry endpoint; project access is checked here (the tool's\nedge), the access check is deliberately NOT unified with the REST edge.",
         "operationId": "tool_reprocess_reference_api_tool_reprocess_reference_post",
         "parameters": [
           {

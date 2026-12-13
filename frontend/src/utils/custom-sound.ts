@@ -5,7 +5,7 @@ import { registerEditorHostReset } from '../components/editor/editor-host';
 // WHY its own prefs row, not a `_global` field: the global blob is re-PUT on every
 // resize/theme change, and a few hundred KB of audio must not ride along each time.
 const SOUND_PREFS_KEY = '_sound';
-export const CUSTOM_SOUND_MAX_BYTES = 500 * 1024;
+const CUSTOM_SOUND_MAX_BYTES = 500 * 1024;
 
 export interface CustomSound { name: string; dataUrl: string }
 export type CustomSoundError = 'notAudio' | 'tooLarge' | 'readFailed';

@@ -37,7 +37,8 @@ function makeStore(sessionId = 's1') {
     messages: [],
     streaming: null,
     conversation: [],
-    turnRanges: {},
+    turnRows: {},
+    sessionRows: {},
     turnStartSeq: null,
   } as unknown as ChatState;
   const get = () => state;
@@ -101,6 +102,6 @@ describe('adoptOpenTurn — the reload seats the open turn', () => {
     dispatchChatFrame(get, set, 's-back', { type: 'turn_closed' });
     await p;
     expect(get().streaming).toBeNull();
-    expect(get().turnRanges['am']).toEqual({ min: 4, max: 7 });
+    expect(get().turnRows).toEqual({ 1: 'am' });
   });
 });

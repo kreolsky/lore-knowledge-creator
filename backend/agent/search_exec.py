@@ -1,9 +1,7 @@
 """Agent read-only search executor (auto-run inside the loop / Tool-API).
 
-Part of the chat-agent-mode read-only tool surface. Extracted from
-readonly_executors — internal helper module: the public wrapper
-`search_materials_tool` is re-exported from there so every existing importer keeps
-its path. The live surfaces (Tool-API reads.py, MCP dispatch.py) call this wrapper
+Part of the chat-agent-mode read-only tool surface. The public wrapper
+`search_materials_tool` is re-exported from readonly_executors. The live surfaces (Tool-API reads.py, MCP dispatch.py) call this wrapper
 directly and forward `mode` themselves.
 """
 import logging
@@ -115,8 +113,8 @@ async def _union_candidate_rows(
     """
     # `$qfts` is the stop-word-stripped query — the FULLTEXT disjunct matches ANY
     # token (fts_any_token_pred), so a natural-language query fan-outs to every doc sharing a
-    # function word. Stripping cuts `'что…владельца'` 111→6 on the dev project
-    # (S1.0). Falls back to the raw query when stripping empties it, so a query
+    # function word. Stripping cuts `'что…владельца'` 111→6 on the dev project.
+    # Falls back to the raw query when stripping empties it, so a query
     # of only stop words still searches.
     qfts = _strip_stop_words(query) or query
     try:
@@ -152,8 +150,8 @@ _CANDIDATE_COLS = (
 def _candidate_sql(
     allowed: set[str] | None, cols: str = _CANDIDATE_COLS,
 ) -> tuple[str, dict]:
-    """The candidate-pool SELECT + its subtree-scope params (T5: scope the pool
-    to the subtree when scoped). Content rides along — the snippet and the
+    """The candidate-pool SELECT + its subtree-scope params (the pool is
+    scoped to the subtree when scoped). Content rides along — the snippet and the
     content-tier scoring need it."""
     scope_clause = (
         "AND meta::id(id) IN $allowed " if allowed is not None else ""
@@ -171,7 +169,7 @@ def _contains_pred() -> str:
     """The CONTAINS disjunct — the exact path AND the union's fallback. `?? ''`
     guards the NONE-content row: content is option<string>, and
     string::lowercase(NONE) raises InternalError; the layer-wide except would
-    then disable the whole lexical layer for one empty doc (F7 — a live
+    then disable the whole lexical layer for one empty doc (a live
     failure, not a hypothesis). The html gate rides the content arm: a page's
     source is not searchable text (title still matches)."""
     return (
@@ -187,12 +185,12 @@ async def _exact_candidate_rows(
     """exact = the literal-substring scan alone. Cheaper than the union (no FTS)
     and gives full literal recall: every doc containing the string is a
     candidate, ranked by rank_rows. It is a strict subset of semantic at the
-    MATCHER level (CONTAINS ⊆ CONTAINS∪FTS) — the property the D9a contract
-    rests on. (Top-k slices can differ when literal matches outnumber k; that
+    MATCHER level (CONTAINS ⊆ CONTAINS∪FTS) — the property the INVARIANT
+    below rests on. (Top-k slices can differ when literal matches outnumber k; that
     is a slicing artifact, not a recall-surface the agent can grind on — empty
     exact still means the string is absent from the project.)
 
-    # INVARIANT: `exact` may never gain a matcher the union lacks (D9a). Why:
+    # INVARIANT: `exact` may never gain a matcher the union lacks. Why:
     # it is the whole reason re-running a failed `exact` search in other words
     # is a provable waste rather than a plausible one, which is what the tool
     # description and the zero-hit warning tell the agent.
@@ -207,14 +205,9 @@ async def _exact_candidate_rows(
 # model (references = raw stock, documents = compiled artifact, memory =
 # distilled knowledge). Threaded as the single `corpus` value through the
 # executor and both layers; marshalled to the retrieval-layer flags
-# (include_documents / include_references / include_memory — themselves
-# unchanged) at the ONE retrieve_context boundary. Replaces the old
-# include_docs/include_refs booleans whose all-off residue was "memory only".
-# Memory gating changed WITH the switch: the old gate passed a memory fact
-# regardless of the booleans ("narrowing the raw corpus is not a request to
-# forget"), but corpus:"documents"/"references" IS a request for one raw kind
-# alone — memory drops with the other kinds, and `all` keeps today's behavior
-# by construction instead of by comment.
+# (include_documents / include_references / include_memory) at the ONE
+# retrieve_context boundary. corpus:"documents"/"references" IS a request for
+# one raw kind alone — memory drops with the other kinds; `all` keeps memory.
 CORPUS_VALUES: tuple[str, ...] = ("all", "memory", "documents", "references")
 _CORPUS_FLAGS: dict[str, tuple[bool, bool, bool]] = {
     # corpus: (include_documents, include_references, include_memory)
@@ -292,7 +285,7 @@ def _build_direct_hits(ranked: list[dict], *, qlower: str) -> list[dict]:
     direct: list[dict] = []
     for r in ranked:
         body = r.get("content") or ""
-        # S1.2: the match may be a stem/prefix form whose query string is not
+        # The match may be a stem/prefix form whose query string is not
         # verbatim in the body — window around the best available anchor instead
         # of always falling back to the document head (which reads as a wrong hit).
         pos = _snippet_pos(body.lower(), qlower)
@@ -338,7 +331,7 @@ async def _direct_lexical_layer(
         # WHY: rank_rows tiers by substring (name_match_tier), which is
         # intentionally STRICTER than the candidate query — a stem-only hit
         # (matched by FTS but not by any literal substring) lands in the default
-        # tier (0.5) while a literal title match keeps 1.0 (D3). Do not "fix" the
+        # tier (0.5) while a literal title match keeps 1.0. Do not "fix" the
         # tiering to match the FTS result set — that would flatten the only
         # signal that orders the head. The budget cap keeps the access-check
         # fan-out bounded on a broad/empty-ish query.
@@ -363,9 +356,8 @@ def _build_semantic_hit(h) -> dict:
         # WHY(journal): a memory hit rides with the references it
         # was distilled from.
         # Why: the model is the consumer that has to judge the fact,
-        # and it cannot check an origin it was never shown. (The
-        # `unverified` marker is retired, DEC1 — a fact carries no
-        # verification state; see `_create_fact`.)
+        # and it cannot check an origin it was never shown. A fact carries
+        # no verification state (see `_create_fact`).
         "sources": h.sources,
     }
 
@@ -380,11 +372,11 @@ def _dedupe_semantic_hits(hits, allowed: set[str] | None) -> list[dict]:
     INTENTIONALLY kept — a doc in both direct and semantic is the strongest
     signal and earns source="both" in RRF.
 
-    T5: drop doc/reference hits outside the subtree (no body leak). KIND-AWARE:
+    Drop doc/reference hits outside the subtree (no body leak). KIND-AWARE:
     a `memory` hit is exempt — its fact-doc is never inside `allowed` by tree
     position, and the provenance filter already ran inside retrieve_context,
     so a blanket `parent_id not in allowed` here would re-drop every memory hit
-    the narrow just rescued (the one-line bug of the provenance plan).
+    the narrow just rescued.
     """
     semantic: list[dict] = []
     sem_seen: set[str] = set()
@@ -396,8 +388,7 @@ def _dedupe_semantic_hits(hits, allowed: set[str] | None) -> list[dict]:
         sem_seen.add(h.parent_id)
         # NOTE: do NOT skip docs the direct layer already found — RRF merges
         # the two by rank, and a doc found by BOTH is the strongest signal (it
-        # gets source="both" in _rrf_merge). The old concat put every direct
-        # hit first and buried this signal.
+        # gets source="both" in _rrf_merge).
         semantic.append(_build_semantic_hit(h))
     return semantic
 
@@ -411,8 +402,7 @@ async def _retrieve_semantic_result(
 
     # INVARIANT(security): under a narrow, memory is filtered by PLACEMENT (provenance
     # or anchors), never by tree position. Why: fact-docs live flat under the project's
-    # memory space, outside every user subtree, so a tree-position filter (the old
-    # blanket post-filter) kills EVERY memory hit under any narrow while a
+    # memory space, outside every user subtree, so a tree-position filter kills EVERY memory hit under any narrow while a
     # provenance filter keeps exactly the facts the subtree's own material
     # produced — retrieve_context applies it in SQL (allowed_doc_ids +
     # _allowed_fact_ids), so a memory hit reaching the merge is in-scope by
@@ -483,7 +473,7 @@ async def _assemble_search_result(
     accessible = await _filter_accessible(db, project_id, fused, user)
     merged = accessible[: max(k, await settings.get("AGENT_SEARCH_DIRECT_K"))]
     if exact and not merged and qlower:
-        # No-silent-degradation (S3.2): an empty `exact` result must not read as
+        # No-silent-degradation: an empty `exact` result must not read as
         # "nothing like this exists in the project". exact is a strict subset of
         # semantic, so an empty result means the literal string is absent — and
         # re-running it in other words cannot change that. Switching mode or
@@ -535,7 +525,7 @@ async def _assemble_search_result(
 # parented there, OR its `mem.anchors` name a document in it (anchors REPLACE
 # the provenance join for that fact) — the pushdown inside retrieve_context,
 # see _allowed_fact_ids. Facts with empty/unresolvable sources and no anchors
-# drop (a measured legacy shortfall stated in the tool description), and the
+# drop (a measured shortfall stated in the tool description), and the
 # direct layer's `IN $allowed` keeps excluding fact-docs by tree position —
 # under a narrow memory reaches the model via the semantic layer.
 #
@@ -577,7 +567,7 @@ async def _search_materials_exec(
     )
 
     # `exact` skips the semantic layer — the CONTAINS scan alone, a matcher-level
-    # subset of semantic (D9a). Top-k slices may differ; that is a slicing
+    # subset of semantic. Top-k slices may differ; that is a slicing
     # artifact, not a recall surface.
     semantic: list[dict] = []
     if not exact:
@@ -640,9 +630,8 @@ async def _filter_accessible(db, project_id: str, hits: list[dict], user: dict) 
     #   (backend/documents/move.py), so a semantic candidate's doc row may live
     #   in another project: no row → drop;
     # - a soft-deleted document.
-    # Both are stricter than the old per-doc check, which resolved the doc's
-    # CURRENT project (a moved-out doc stayed a hit for a user who can read
-    # the new project too) — accepted (plan perf-quick-wins, step 2).
+    # A doc moved to another project the user can also read is dropped —
+    # accepted.
     #
     # WHY the `$ids.map(|$x| type::record(...))` targeting (tombstone_many's
     # form, db/crud.py) and NOT `meta::id(id) IN $ids` (the _attach_outlines

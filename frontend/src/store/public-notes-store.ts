@@ -33,7 +33,7 @@ function readStoredName(): string {
 }
 
 /** A new note being composed: it exists on the server only once its first message is sent. */
-export interface PublicNoteDraft {
+interface PublicNoteDraft {
   selection: PublicNoteSelection | null;
   quote: string;
 }
@@ -140,7 +140,8 @@ export const usePublicNotesStore = create<PublicNotesState>((set, get) => ({
         // toasts once per failure streak — every change-ping and reconnect catch-up
         // refetches, so a toast per attempt would repeat, and dropping the list would
         // unmount an open thread with the guest's unsent reply.
-        if (!get().refreshFailed) toastError('failedToLoadNotes');
+        // A comments-off page shows no notes: a failed refetch there has nothing to say.
+        if (!get().refreshFailed && get().allowComments) toastError('failedToLoadNotes');
         set({ refreshFailed: true });
         return;
       }

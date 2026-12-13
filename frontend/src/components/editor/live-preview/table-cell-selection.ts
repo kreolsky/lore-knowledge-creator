@@ -38,7 +38,7 @@ const touches = (rect: CellRect, a: MergeArea): boolean =>
   a.r0 <= rect.r1 && rect.r0 <= a.r1 && a.c0 <= rect.c1 && rect.c0 <= a.c1;
 
 /** `rect` grown until it contains whole every merged area it touches. */
-export function growOverAreas(rect: CellRect, areas: readonly MergeArea[]): CellRect {
+function growOverAreas(rect: CellRect, areas: readonly MergeArea[]): CellRect {
   const out = { ...rect };
   for (let grown = true; grown;) {
     grown = false;

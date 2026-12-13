@@ -9,11 +9,8 @@ import { create } from 'zustand';
 // insertOptimisticUser BEFORE runCompletion awaits, so a no-op stream is enough.
 vi.mock('./streaming', () => ({
   streamCompletion: vi.fn().mockResolvedValue(undefined),
-  // The REAL reducer returns { streaming: null } — the conflict-retry path
-  // re-reads the slot after this flush, so a no-op return would wedge it.
-  flushStreaming: () => ({ streaming: null }),
   emptyStreaming: () => ({
-    messageId: null, content: '', controller: null,
+    messageId: null, controller: null,
   }),
   adoptOpenTurn: vi.fn(),
   hasOpenHarnessTurn: vi.fn(() => false),
@@ -106,7 +103,7 @@ describe('stopGeneration — cancel POST feedback', () => {
     const controller = { abort: vi.fn() } as unknown as AbortController;
     const store = buildStore([sess('active', null, '2026-01-01T00:00:00Z')], 'active');
     store.setState({
-      streaming: { sessionId: 'active', messageId: 'm1', content: '', controller },
+      streaming: { sessionId: 'active', messageId: 'm1', controller },
     } as unknown as Partial<ChatState>);
     const toast = vi.fn();
     appStoreState.showToast = toast;
@@ -141,7 +138,7 @@ describe('sendMessage — an idle send opens its turn, a busy one queues in dsh'
     .filter(c => c[0] === '/chat/sessions/active/completions');
 
   it.each([
-    ['an open slot', { streaming: { sessionId: 'active', messageId: 'm1', content: '', controller: null } }],
+    ['an open slot', { streaming: { sessionId: 'active', messageId: 'm1', controller: null } }],
     ['dsh running', { dshRunning: true }],
     ['messages already queued', { inboxQueue: [{ id: 'q1', text: 'earlier', images: 0 }] }],
   ])('busy (%s): POSTs the message with no optimistic row and no turn of its own', async (_label, patch) => {

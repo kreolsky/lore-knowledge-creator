@@ -51,7 +51,7 @@ def _dep_block_reason(
 
 def _task_view(row: dict, stale: bool = False) -> dict:
     out = {
-        "id": row.get("id"), "title": row.get("title"),
+        "document_id": row.get("id"), "title": row.get("title"),
         "parent_id": row.get("parent_id"), "props": row.get("props"),
     }
     if stale:
@@ -128,27 +128,27 @@ def _scan_rows(
         state, payload = _classify_task(row, schema, now, agent_name)
         rid, title = row.get("id"), row.get("title")
         if state == "invalid":
-            invalid.append({"id": rid, "title": title, "reason": payload})
+            invalid.append({"document_id": rid, "title": title, "reason": payload})
         elif state == "reserved":
             report["reserved"].append(
-                {"id": rid, "title": title, "assignee": payload})
+                {"document_id": rid, "title": title, "assignee": payload})
         elif state == "in_progress":
             props = row["props"]
             report["in_progress"].append({
-                "id": rid, "title": title,
+                "document_id": rid, "title": title,
                 "assignee": props.get("assignee"),
                 "claimed_until": props.get("claimed_until"),
             })
         elif state == "available":
             shape_error = _malformed_field(row["props"], schema["priority"])
             if shape_error is not None:
-                invalid.append({"id": rid, "title": title, "reason": shape_error})
+                invalid.append({"document_id": rid, "title": title, "reason": shape_error})
                 continue
             reason = _dep_block_reason(
                 row["props"], by_id, schema["closed"], closed_by_id,
             )
             if reason is not None:
-                blocked.append({"id": rid, "title": title, "reason": reason})
+                blocked.append({"document_id": rid, "title": title, "reason": reason})
             else:
                 available.append((row, payload))
     return report, available
@@ -314,7 +314,7 @@ def _list_view(schema: dict, container: str | None, tasks: list[dict]) -> dict:
         counts[str(status)] = counts.get(str(status), 0) + 1
         if status not in schema["closed"]:
             open_tasks.append({
-                "id": row.get("id"), "title": row.get("title"),
+                "document_id": row.get("id"), "title": row.get("title"),
                 "status": status, "priority": props.get("priority"),
                 "assignee": props.get("assignee"),
             })

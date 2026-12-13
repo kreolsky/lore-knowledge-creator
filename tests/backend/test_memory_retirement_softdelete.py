@@ -135,12 +135,12 @@ async def test_retired_fact_absent_from_memory_serve_surfaces(project_with_doc):
     live_id, retired_id = await _retire_one_of_two(pid, uid)
     db = await get_db()
 
-    index_ids = {f["id"] for f in await _load_memory_index(db, pid)}
+    index_ids = {f["fact_id"] for f in await _load_memory_index(db, pid)}
     assert live_id in index_ids
     assert retired_id not in index_ids
 
     served = await get_memory_facts(project_id=pid, ids=[live_id, retired_id])
-    assert {f["id"] for f in served["facts"]} == {live_id}
+    assert {f["fact_id"] for f in served["facts"]} == {live_id}
     assert retired_id in served["missing"]
 
     cands = await _attach_candidate_bodies(db, pid, [

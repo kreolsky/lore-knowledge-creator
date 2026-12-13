@@ -50,7 +50,7 @@ import {
  * Child node names whose ranges are replaced (hidden) when the cursor
  * is NOT within their PARENT node's range.
  */
-export const HIDDEN_MARKERS = new Set([
+const HIDDEN_MARKERS = new Set([
   'HeaderMark',
   'EmphasisMark',
   'StrikethroughMark',
@@ -58,7 +58,7 @@ export const HIDDEN_MARKERS = new Set([
   'QuoteMark',
 ]);
 
-export interface ReplaceRange {
+interface ReplaceRange {
   from: number;
   to: number;
   widget?: WidgetType;
@@ -68,7 +68,7 @@ export interface ReplaceRange {
   block?: boolean;
 }
 
-export interface MarkRange {
+interface MarkRange {
   from: number;
   to: number;
   cls: string;

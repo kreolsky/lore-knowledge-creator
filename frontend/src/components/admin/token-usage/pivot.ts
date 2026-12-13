@@ -20,11 +20,11 @@ export const OTHER_KEY = '__other__';
 export const SERIES_SLOTS = 6;
 export const DAY_MS = 86_400_000;
 
-export function metricOf(r: TokenUsageCubeRow, m: Metric): number {
+function metricOf(r: TokenUsageCubeRow, m: Metric): number {
   return m === 'total' ? r.input + r.output + r.cache_read + r.cache_write : r[m];
 }
 
-export function userKey(r: TokenUsageCubeRow): string {
+function userKey(r: TokenUsageCubeRow): string {
   return r.user_id ?? SYSTEM_KEY;
 }
 

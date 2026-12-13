@@ -73,7 +73,7 @@ export function getListItemContentColumn(node: { node: SyntaxNode; from: number 
  * Shared by build-line.ts (cm-list-line decorations) and build-structural.ts
  * (leading-space hiding) to prevent drift between the two.
  */
-export interface ListItemContentLine {
+interface ListItemContentLine {
   line: Line;
   leadingSpaces: number;
   isFirst: boolean;

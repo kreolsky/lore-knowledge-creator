@@ -3,7 +3,7 @@
  * every character is equally likely. */
 
 const CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$%&';
-export const PASSWORD_LENGTH = 12;
+const PASSWORD_LENGTH = 12;
 
 export function generatePassword(): string {
   const limit = 256 - (256 % CHARS.length);

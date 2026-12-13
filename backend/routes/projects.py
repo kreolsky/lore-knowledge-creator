@@ -103,7 +103,7 @@ async def _enrich_projects(db: AsyncSurreal, projects: list[dict], user: dict, m
             p["last_accessed_doc_id"] = last_doc_map[pid]
         else:
             # INVARIANT(security): non-members must not inherit the owner's last-accessed doc.  Why: last_accessed_doc_id is the owner's private nav state; leaking it to a non-member would expose which doc they last viewed, so it is stripped for non-members.
-            # Why: SELECT * now carries projects.last_accessed_doc_id (owner's value);
+            # Why: SELECT * carries projects.last_accessed_doc_id (owner's value);
             # a public-project viewer would otherwise be navigated to the owner's doc.
             p.pop("last_accessed_doc_id", None)
 
@@ -113,10 +113,9 @@ async def _enrich_projects(db: AsyncSurreal, projects: list[dict], user: dict, m
     live = await live_doc_ids(db, {pid for pid in pointers if pid})
     for p in projects:
         # INVARIANT: a last-accessed pointer is served only while its document is live.
-        # Why: deleting the doc you last opened left the pointer naming it, so entering
-        # the project navigated into GET /documents/open/<id>, which 404s on a
-        # soft-deleted row — the user was bounced back to the project list with
-        # "Couldn't open this document" and could not enter the project at all.
+        # Why: a pointer to a deleted doc navigates into GET /documents/open/<id>,
+        # which 404s on a soft-deleted row — the user is bounced back to the project
+        # list with "Couldn't open this document" and cannot enter the project at all.
         # Dropped here so the client's index_doc_id fallback wins.
         if p.get("last_accessed_doc_id") and p["last_accessed_doc_id"] not in live:
             p.pop("last_accessed_doc_id", None)
@@ -215,8 +214,7 @@ async def list_projects(
         # `audiences.subject CONTAINSANY $subjects` run over an EMPTY list (a
         # deleted user, user_subjects → []) must be omitted, not trusted to match
         # nothing — the operator semantics over an empty list are version-sensitive
-        # and an `IN`-shaped degeneration leaked every private project once (the
-        # pre-audiences trap). Same shape as the moderator scope_sql in
+        # and an `IN`-shaped degeneration leaked every private project once. Same shape as the moderator scope_sql in
         # list_all_projects, for the same reason.
         audience_sql = " OR audiences.subject CONTAINSANY $subjects" if subjects else ""
     if scope == "own":
@@ -303,10 +301,10 @@ async def create_project(body: CreateProject, user: dict = Depends(get_current_u
     project_id = str(uuid4())
     index_doc_id = str(uuid4())
     # INVARIANT: the index doc is a non-reference document, so it MUST get a sort_key at
-    # creation (same invariant as documents.service.create_document).  Why: without a sort_key the doc is born sort_key=NONE and is filtered out of the tree query; key_between(None,None) seeds a valid fractional key (the lone top-level doc). A brand-new project
-    # has no siblings yet, so the index doc is the lone top-level doc → key_between(None,
-    # None). Why: without it the doc is born sort_key=NONE, which is filtered out of
+    # creation (same invariant as documents.service.create_document).
+    # Why: without it the doc is born sort_key=NONE, which is filtered out of
     # the sibling list and breaks drag-reorder — there is no boot-time repair sweep.
+    # A brand-new project has no siblings, so key_between(None, None) seeds the lone top-level doc.
     index_sort_key = key_between(None, None)
 
     # INVARIANT: owner is never a project_members row; Why: owner access is
@@ -394,7 +392,7 @@ def _public_share_coverage(
     # WHY(perf): pure + in-process — builds the children map from the
     # already-loaded documents, adding ZERO DB round-trips regardless of tree
     # size. Why: a per-doc resolve_share call would be N round-trips on every
-    # tree load (plan "orange-tree-icon" Order 1).
+    # tree load.
     """
     # WHY(coverage): only keep edges between ALIVE docs — get_ancestor_ids
     # BREAKS at a soft-deleted ancestor. Why: a subtree share on a deleted root
@@ -436,7 +434,7 @@ async def get_project(project_id: str, user: dict = Depends(get_current_user), d
     # ORDER BY sort_key (fractional sibling order); document_id tie-breaks equal keys
     # from concurrent drags. is_index DESC keeps the index doc first.
     #
-    # WHY (plan "unify-agent-config" / "persona-by-folder-position"): system
+    # WHY: system
     # docs (is_system=true) are intentionally NOT filtered out here — they stay
     # VISIBLE in the tree. Why: the persona picker (ChatInput) selects personas by
     # parent_id — the direct children of the Personas folder (the doc with
@@ -453,7 +451,7 @@ async def get_project(project_id: str, user: dict = Depends(get_current_user), d
     )
     documents = [serialize_record(r, "document_id") for r in (doc_rows or [])]
 
-    # Doc-tree key indicator (plan "glimmering-knitting-pebble"): annotate each
+    # Doc-tree key indicator: annotate each
     # doc with the CALLER'S own non-internal key capabilities. One batched SELECT
     # (never per-doc); internal (agent-minted) keys and other users' keys never surface.
     key_rows = await db.query(
@@ -472,7 +470,7 @@ async def get_project(project_id: str, user: dict = Depends(get_current_user), d
         if caps:
             d["key_capabilities"] = sorted(caps)
 
-    # Doc-tree public-share indicator (plan "orange-tree-icon"): a document
+    # Doc-tree public-share indicator: a document
     # covered by a live anonymous public link (document_shares) paints its tree
     # icon ORANGE — owner-only.
     # INVARIANT(security): emitted only to projects.owner_id == caller. Why:
@@ -592,8 +590,7 @@ async def search_documents(
 
     # Subtree narrow via the single home (scope.resolve_search_subtree). The
     # title search is cookie `require_project_read` only, so scope_root=None:
-    # no key ceiling, just the uniform root 404 + the subtree enumeration —
-    # behaviour preserved (plan ruling).
+    # no key ceiling, just the uniform root 404 + the subtree enumeration.
     under_allowed = await resolve_search_subtree(under_document_id, project_id, None)
     scope_clause = ""
     scope_params: dict = {}
@@ -647,7 +644,7 @@ async def search_documents(
         if q_lower in blob:
             pattern: str | None = q_lower
         elif exact:
-            # D1: exact is literal-only — never the anchor ladder.
+            # exact is literal-only — never the anchor ladder.
             pattern = None
         else:
             pattern = (
@@ -729,8 +726,7 @@ async def _guard_audiences(project: dict, new_audiences: list[dict], user: dict)
     # INVARIANT(security): ADDED/CHANGED rows are authorized per subject, REMOVED
     # rows are always allowed for the writer. Why: narrowing a project's audience
     # never weakens it — the owner revoking the admin-set 'public' row is a
-    # deliberate ruling (the old is_public 403 for the owner is dropped;
-    # _audience_writer already refused everyone else, so a full non-owner member
+    # deliberate ruling (_audience_writer refuses everyone else, so a full non-owner member
     # removes nothing) — while every add/change WIDENS it:
     #   'public' — an instance-wide broadcast is an operator decision:
     #     admin-only, and readonly|commentator only (write for everyone is
@@ -790,9 +786,8 @@ async def patch_project(project_id: str, body: PatchProject, user: dict = Depend
         # INVARIANT(security): an audiences change reaches OPEN collab sessions
         # at once — a project-wide access_changed (user_id=None) makes every
         # connected client recompute from the just-written rows. Why: the grants
-        # are project-wide, so no single user can be named; and skipping this
-        # is the pre-existing gap where an audience removal reached nobody
-        # until reload.
+        # are project-wide, so no single user can be named; without it an
+        # audience removal reaches nobody until reload.
         if "audiences" in updates:
             await emit_access_changed_recomputed(project_id, None)
     updated = await fetch_one("projects", project_id)

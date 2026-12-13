@@ -26,7 +26,7 @@ export interface InheritedFrom {
   title: string;
 }
 
-export type ShareSummary = 'not-shared' | 'doc' | 'subtree' | 'inherited';
+type ShareSummary = 'not-shared' | 'doc' | 'subtree' | 'inherited';
 
 export interface ShareState {
   /** An own share row exists for this document. */

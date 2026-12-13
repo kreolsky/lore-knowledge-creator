@@ -145,7 +145,7 @@ export function windowLayout(
   return { centres, edges, thickness };
 }
 
-export function windowEdges(count: number, pitch: number, lens: Lens, start: number, focus?: number): number[] {
+function windowEdges(count: number, pitch: number, lens: Lens, start: number, focus?: number): number[] {
   return windowLayout(count, pitch, lens, start, focus).edges;
 }
 

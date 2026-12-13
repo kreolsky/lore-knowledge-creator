@@ -109,7 +109,7 @@ import { createPlaceholderPainter, type CellSlot, type PlaceholderPainter } from
  * large imported table rendered all at once delayed opening the document by seconds; the
  * top of the table (what is on screen first) is formatted immediately.
  */
-export const EAGER_MARKDOWN_RENDERS = 200;
+const EAGER_MARKDOWN_RENDERS = 200;
 
 export class TableBlockWidget extends WidgetType {
   private unobserve: (() => void) | null = null;

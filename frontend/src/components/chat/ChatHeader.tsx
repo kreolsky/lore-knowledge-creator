@@ -14,6 +14,7 @@ import { useTranslation } from '../../i18n';
 import { useArmedAction } from '../../hooks/useArmedAction';
 import { ChatBar } from './shared/ChatBar';
 import { personaTitle } from './chat-input-hooks';
+import { downloadBlob } from '../../utils/download';
 
 export function ChatHeader() {
   const sessions = useChatStore(s => s.sessions);
@@ -77,12 +78,7 @@ export function ChatHeader() {
       exported_at: new Date().toISOString(),
     };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `chat-${activeSession?.title || 'untitled'}-${Date.now()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(blob, `chat-${activeSession?.title || 'untitled'}-${Date.now()}.json`);
   }, [activeSession]);
 
   const handleExportMarkdown = useCallback(() => {
@@ -119,12 +115,7 @@ export function ChatHeader() {
 
     const md = parts.join('\n');
     const blob = new Blob([md], { type: 'text/markdown' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `chat-${activeSession?.title || 'untitled'}-${Date.now()}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(blob, `chat-${activeSession?.title || 'untitled'}-${Date.now()}.md`);
   }, [activeSession]);
 
   const handleStartRename = useCallback(() => {

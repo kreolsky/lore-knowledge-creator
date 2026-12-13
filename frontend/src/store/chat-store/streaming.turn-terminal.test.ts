@@ -36,7 +36,8 @@ function makeStore(sessionId = 's1') {
     messages: [],
     streaming: null,
     conversation: [],
-    turnRanges: {},
+    turnRows: {},
+    sessionRows: {},
     turnStartSeq: null,
   } as unknown as ChatState;
   const get = () => state;

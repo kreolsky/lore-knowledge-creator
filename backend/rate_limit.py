@@ -3,29 +3,23 @@
 # SYSTEM: rate-limiter — Redis-backed request rate limiting
 #
 # ARCH: UNCONDITIONALLY Redis — one impl, no selector between backends, no
-# in-memory fallback. Why: there is no deployment without Redis (REDIS_URL is
-# _require_env in config/; backplane pins "Redis down = service down"), so a
-# second impl would encode a state the deployment cannot be in. The in-process
-# predecessor doubled every tier's effective limit under a second replica and
-# silently reset on backend restart — both fixed by sharing one budget in
-# Redis, which is the entire point of this module.
+# in-memory fallback. Why: every deployment runs Redis (backplane pins "Redis
+# down = service down"), so a second impl would encode a state the deployment
+# cannot be in. One budget shared in Redis is the point of this module: a
+# per-process limit would multiply under replicas and reset on restart.
 #
 # INVARIANT(security): fails CLOSED on a Redis error — allow() returns False.
 # Why: these tiers guard auth surfaces (login, PIN brute-force); failing open
 # would drop protection exactly when the service is already unhealthy.
 #
-# The client itself lives in redis_pool (SYSTEM: redis-pool) — the shared
-# bounded string client, awaited per check; the async/event-loop INVARIANT and
-# the socket/health/retry options moved with it.
+# The client lives in redis_pool (see SYSTEM: redis-pool), awaited per check.
 #
 # INVARIANT(security): the window is evaluated with Redis TIME inside one Lua
-# script, not
-# with a per-process clock. Why: replicas share the limiter, so the clock must
-# be shared too — per-process monotonic clocks are not comparable across
-# replicas, and an INCR/EXPIRE fixed window would additionally allow a
-# boundary-straddling burst (2×max in ~1s) the deleted timestamp-list never
-# allowed. The sorted-set window below preserves the old implemented semantics:
-# an event stops counting once it ages out of the window.
+# script, not with a per-process clock. Why: replicas share the limiter, so the
+# clock must be shared too — per-process monotonic clocks are not comparable
+# across replicas, and an INCR/EXPIRE fixed window would allow a
+# boundary-straddling burst (2×max in ~1s). The sorted-set window below is a
+# sliding one: an event stops counting once it ages out of the window.
 
 import logging
 from typing import Protocol, runtime_checkable

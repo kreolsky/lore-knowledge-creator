@@ -25,7 +25,7 @@ import { tableDocSource } from './live-preview/table-doc-source';
  * `null` (legacy checkpoint, no tables captured) → empty tables map (the widget then
  * shows its readonly "not captured" state). Never the live editor's doc.
  */
-export function seedPreviewTablesDoc(tablesJson: string | null): Y.Doc {
+function seedPreviewTablesDoc(tablesJson: string | null): Y.Doc {
   const doc = new Y.Doc();
   applyTablesJson(doc, tablesJson);
   return doc;

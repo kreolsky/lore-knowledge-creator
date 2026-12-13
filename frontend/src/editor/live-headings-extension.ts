@@ -32,7 +32,7 @@ import type { HeadingItem } from '../types';
 import { useAppStore } from '../store/app-store';
 
 /** Exported for unit tests — the anti-churn diff that gates store writes. */
-export function headingsEqual(a: HeadingItem[], b: HeadingItem[]): boolean {
+function headingsEqual(a: HeadingItem[], b: HeadingItem[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
     if (a[i].level !== b[i].level || a[i].text !== b[i].text || a[i].line !== b[i].line) {

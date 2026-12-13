@@ -56,11 +56,10 @@ async def tool_search_materials(
     # executor; a parameter that is display-only is named here with its reason. Why:
     # the drop was invisible for as long as it existed because nothing tied the
     # advertised schema to the request model — `mode` was silently discarded by
-    # pydantic's extra=ignore and the chip's presentation layer (the plugin's
-    # presentation.ts now) rendered the dropped value back to the
-    # user as if it had been honoured. `intent` is display-only (the presentation
-    # reads it off the raw args, which never pass through ToolSearch), so it is
-    # correctly absent here.
+    # pydantic's extra=ignore and the chip's presentation layer rendered the
+    # dropped value back to the user as if it had been honoured. `intent` is
+    # display-only (the presentation reads it off the raw args, which never pass
+    # through ToolSearch), so it is correctly absent here.
     return await search_materials_tool(
         project_id=ctx["project_id"], user=user, query=body.query,
         corpus=body.corpus, k=body.k,

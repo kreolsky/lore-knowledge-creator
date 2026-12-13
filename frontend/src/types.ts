@@ -142,7 +142,7 @@ export interface GroupRosterEntry {
   email: string;
 }
 
-export interface SearchSnippet {
+interface SearchSnippet {
   before: string;
   match: string;
   after: string;
@@ -237,7 +237,7 @@ export interface DocumentHistoryEntry {
   created_at: string;
 }
 
-export interface FileMeta {
+interface FileMeta {
   mime_type?: string;
   file_size?: number;
   duration_sec?: number;

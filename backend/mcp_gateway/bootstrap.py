@@ -272,15 +272,15 @@ async def build_init_package(ctx: dict) -> dict:
         )
 
     def _index(folder_key: str, child_key: str) -> list[dict]:
-        """id+title pointers for read-on-demand. The FOLDER node leads (so a fresh
+        """document_id+title pointers for read-on-demand. The FOLDER node leads (so a fresh
         project still has a reachable node), followed by every descendant child."""
         entries: list[dict] = []
         folder = docs.get(folder_key)
         if isinstance(folder, dict) and folder.get("id"):
-            entries.append({"id": folder.get("id"), "title": folder.get("title") or ""})
+            entries.append({"document_id": folder.get("id"), "title": folder.get("title") or ""})
         for c in (docs.get(child_key) or []):
             if isinstance(c, dict):
-                entries.append({"id": c.get("id"), "title": c.get("title") or ""})
+                entries.append({"document_id": c.get("id"), "title": c.get("title") or ""})
         return entries
 
     def _shipped_skills() -> dict[str, str]:

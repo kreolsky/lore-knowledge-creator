@@ -26,7 +26,7 @@ READ_TOOLS: list[dict] = [
                 "even on well-known subjects — the project may hold its own position. "
                 "Only material already in this conversation outranks it.\n"
                 "Hits carry `kind`: `memory` = a distilled fact the project established "
-                "(prefer it over raw material), with `sources` = the reference ids it "
+                "(prefer it over raw material), with `sources` = [{reference_id, title}] it "
                 "came from; `document` / `reference` = a raw snippet, the first hit per "
                 "document with its `outline` — judge from it whether to open the "
                 "document. "
@@ -37,7 +37,7 @@ READ_TOOLS: list[dict] = [
                 # snippets — a memory hit is a claim, never the evidence for it.
                 "Snippets are not content: to quote verbatim, or for any answer you "
                 "present as detailed or grounded in the project, call `read_document` "
-                "on the `sources` ids and read the WHOLE reference — never search for "
+                "on each `sources[].reference_id` and read the WHOLE reference — never search for "
                 "the passage. "
                 # `corpus` names WHAT to search in the project's entity model:
                 # references are the raw working stock, documents the compiled
@@ -135,7 +135,7 @@ READ_TOOLS: list[dict] = [
                 "so old_string is byte-verbatim. Also returns `media_type`, `has_file`, "
                 "`processing_status` (`queued` | `processing` | `ready` | `error` | "
                 "null; the last three are terminal, null = no derived text expected, "
-                "not a missing file), `tables[]` and `references[]` (id, title, "
+                "not a missing file), `tables[]` and `references[]` (document_id, title, "
                 "media_type, processing_status, has_file, created_at — titles repeat, "
                 "`created_at` tells them apart). LONG CONTENT IS SLICED: re-call with "
                 "`offset` = `next_offset` until it is absent — only then do you hold "
@@ -209,7 +209,7 @@ READ_TOOLS: list[dict] = [
         "function": {
             "name": "get_project_structure",
             "description": (
-                "Flat tree rows (id, parent_id, title, flags), no content. Without "
+                "Flat tree rows (document_id, parent_id, title, flags), no content. Without "
                 "start_id: an ORIENTATION map — 2 layers, references omitted, the "
                 "agent-config and Memory subtrees as door rows; whatever is withheld "
                 "is counted on its parent row (child_count, n_references, "
@@ -416,19 +416,19 @@ GET_MEMORY_FACTS_TOOL: dict = {
             "fact with its body (the fact text) and revision marker, plus the ids that "
             "resolved to nothing. When the total payload would exceed the char "
             "ceiling, whole facts are deferred — they come back in `deferred` named by "
-            "title; re-call with just those ids to read them. Never judge a merge "
-            "against a partial read."
+            "`fact_id` and title; re-call with just those `fact_ids` to read "
+            "them. Never judge a merge against a partial read."
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "ids": {
+                "fact_ids": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Fact document ids from the memory_index.",
+                    "description": "`fact_id`s from the memory_index.",
                 },
             },
-            "required": ["ids"],
+            "required": ["fact_ids"],
         },
     },
 }

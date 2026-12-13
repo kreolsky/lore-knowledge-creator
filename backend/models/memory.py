@@ -69,7 +69,7 @@ class ToolGetMemoryFacts(BaseModel):
     # exactly as it uses `read_document` for a document.
     """
 
-    ids: list[str] = Field(min_length=1, max_length=100)
+    fact_ids: list[str] = Field(min_length=1, max_length=100)
 
 
 class ToolGetFactHistory(BaseModel):

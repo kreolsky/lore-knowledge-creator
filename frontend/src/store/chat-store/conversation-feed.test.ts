@@ -33,7 +33,7 @@ function drain(): FeedPublication[] {
 const last = (pubs: FeedPublication[]): Required<FeedPublication> => {
   const tail = pubs[pubs.length - 1];
   return {
-    conversation: [], turnRanges: {}, turnStartSeq: null, todos: null, ...tail,
+    conversation: [], turnRows: {}, sessionRows: {}, turnStartSeq: null, todos: null, ...tail,
     subagentCatalog: tail?.subagentCatalog ?? [],
   };
 };
@@ -138,7 +138,7 @@ describe('dsh process groups on the published nodes', () => {
 });
 
 describe('live turn placement', () => {
-  it('beginTurn/endTurn bind the turn window to the assistant row', () => {
+  it('beginTurn/endTurn bind the dsh turn to the assistant row', () => {
     const feed = (f: Record<string, unknown>) => feedFrame(f, 's1', vi.fn());
     const set = vi.fn();
     beginTurn('s1', set);
@@ -146,11 +146,35 @@ describe('live turn placement', () => {
     feed(ASSISTANT(3, 'Hi'));
     feed(DSH('turn/end', 4, { turn: 0, reason: { kind: 'completed' } }));
     endTurn('s1', 'a1', set);
-    const ranges = set.mock.calls.map(c => c[0]).filter(p => p.turnRanges)[0].turnRanges;
-    expect(ranges.a1).toEqual({ min: 2, max: 4 });
+    const rows = set.mock.calls.map(c => c[0]).filter(p => p.turnRows)[0].turnRows;
+    expect(rows).toEqual({ 0: 'a1' });
+    const conv = last(drain()).conversation;
+    expect(conv.find(n => n.kind === 'turn-process')?.turn).toBe(0);
   });
 
-  it('a reload window rebuilds the ranges and publishes the whole conversation', () => {
+  // TEST-WHY: pure-logic-edge — dsh starts the next queued turn before the previous Lore turn closes (measured on gray: turn/start 145 ahead of turn_closed 147); binding it to the closing row would show the queued reply in the previous bubble.
+  it('a queued turn that started before the closing row ended is handed to the next beginTurn', () => {
+    const feed = (f: Record<string, unknown>) => feedFrame(f, 's1', vi.fn());
+    const set = vi.fn();
+    beginTurn('s1', set);
+    feed(DSH('turn/start', 2, { turn: 0 }));
+    feed(ASSISTANT(3, 'One'));
+    feed(DSH('turn/end', 4, { turn: 0, reason: { kind: 'completed' } }));
+    feed(DSH('turn/start', 5, { turn: 1 }));
+    feed(ASSISTANT(6, 'Two', { turn: 1, step: 0 }));
+    endTurn('s1', 'a1', set);
+    expect(set.mock.calls.at(-1)?.[0].turnRows).toEqual({ 0: 'a1' });
+    const seat = vi.fn();
+    beginTurn('s1', seat);
+    // Seated below the handed-off turn's own turn/start, not at the tail.
+    expect(seat.mock.calls[0][0].turnStartSeq).toBe(4);
+    feed(DSH('turn/end', 7, { turn: 1, reason: { kind: 'completed' } }));
+    const end = vi.fn();
+    endTurn('s1', 'a2', end);
+    expect(end.mock.calls[0][0].turnRows).toEqual({ 0: 'a1', 1: 'a2' });
+  });
+
+  it('a reload window rebuilds the placement and publishes the whole conversation', () => {
     const rows = [
       { message_id: 'a1', frames: [
         DSH('turn/start', 2, { turn: 0 }),
@@ -164,8 +188,9 @@ describe('live turn placement', () => {
     const set = vi.fn();
     replaceWindowFromRows(rows as Array<Record<string, unknown>>, 's1', set);
     const pub: FeedPublication = set.mock.calls[0][0];
-    expect(pub.turnRanges?.a1).toEqual({ min: 2, max: 4.7 });
-    expect(pub.turnRanges?.a2).toEqual({ min: 9.7, max: 9.7 });
+    // Only dsh's own events bind a turn; the turn-less halt places by its stamp.
+    expect(pub.turnRows).toEqual({ 0: 'a1' });
+    expect(pub.sessionRows).toEqual({ 9.7: 'a2' });
     const conv = pub.conversation ?? [];
     expect(conv.some(n => n.kind === 'halt')).toBe(true);
     // Two halt facts at DISTINCT anchors survive (replaceWindow overwrites only
@@ -194,7 +219,7 @@ describe('rewindToLineage — the fork send rewinds the assembler to the lineage
     ] },
     { message_id: 'a2', frames: [
       DSH('turn/start', 6, { turn: 1 }),
-      ASSISTANT(7, 'Two'),
+      ASSISTANT(7, 'Two', { turn: 1, step: 0 }),
       DSH('turn/end', 8, { turn: 1, reason: { kind: 'completed' } }),
     ] },
   ];
@@ -206,7 +231,7 @@ describe('rewindToLineage — the fork send rewinds the assembler to the lineage
     rewindToLineage([], 's1', set);
     // The rewind itself publishes the emptied window...
     expect(set.mock.calls.length).toBe(1);
-    expect(set.mock.calls[0][0].turnRanges).toEqual({});
+    expect(set.mock.calls[0][0].turnRows).toEqual({});
     expect(set.mock.calls[0][0].conversation).toEqual([]);
     // ...and the boundary seats at the rewound tail (nothing held), so every
     // fork node renders in the streaming row.
@@ -234,7 +259,7 @@ describe('rewindToLineage — the fork send rewinds the assembler to the lineage
     const set = vi.fn();
     rewindToLineage(['a1'], 's1', set);
     const pub: FeedPublication = set.mock.calls[0][0];
-    expect(pub.turnRanges).toEqual({ a1: { min: 2, max: 4 } });
+    expect(pub.turnRows).toEqual({ 0: 'a1' });
     const conv = pub.conversation ?? [];
     expect(conv.some(n => n.kind === 'assistant-step' && n.anchorSeq === 3)).toBe(true);
     expect(conv.some(n => n.anchorSeq === 7)).toBe(false);

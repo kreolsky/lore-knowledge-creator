@@ -84,6 +84,13 @@ describe('handleResponse (via apiClient)', () => {
     await expect(apiClient.get('/test')).rejects.toThrow(ServiceUnavailableError);
   });
 
+  // TEST-WHY: data-loss — a 503 on a create must surface once, never re-POST a write the backend may have committed.
+  it('does not retry a POST on 503', async () => {
+    mockFetch(503);
+    await expect(apiClient.post('/documents', { title: 't' })).rejects.toThrow(ServiceUnavailableError);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('sends correct method and headers for POST', async () => {
     mockFetch(200, { created: true });
     await apiClient.post('/items', { name: 'test' });

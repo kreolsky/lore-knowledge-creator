@@ -12,23 +12,18 @@
  * INVARIANT: a bad/expired token surfaces the public not-found state (no blank,
  * no redirect loop). Why: publicTree 404s and we render NotFound — a uniform
  * anonymous 404 with no existence oracle, mirroring the public-share surface.
+ * Any other failure (network, 5xx) is an error state with Retry, never NotFound:
+ * telling a holder of a valid link that it is gone would be a false verdict.
  * The token never appears in the destination URL.
  */
 
 import { useEffect, useState } from 'react';
 import { useParams, Navigate, useNavigate } from 'react-router-dom';
 import { publicTree } from '../api/public-share';
+import { isAccessRefusal } from '../api/client';
 import { docUrl } from '../utils/routing';
 import { useTranslation } from '../i18n';
-import { Button } from '../components/ui';
-
-function RouteLoading() {
-  return (
-    <div className="flex h-dvh items-center justify-center bg-bg text-text">
-      <div className="w-6 h-6 border-2 border-text-dim border-t-transparent animate-spin" />
-    </div>
-  );
-}
+import { Button, RouteLoading } from '../components/ui';
 
 function NotFound() {
   const navigate = useNavigate();
@@ -41,20 +36,37 @@ function NotFound() {
   );
 }
 
+function LoadFailed({ onRetry }: { onRetry: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <div className="h-dvh flex flex-col items-center justify-center gap-4 bg-bg text-text">
+      <h1 className="text-lg font-medium text-text-dim">{t('publicShareFailed')}</h1>
+      <Button variant="primary" onClick={onRetry}>{t('retry')}</Button>
+    </div>
+  );
+}
+
+type Outcome = 'pending' | 'not-found' | 'failed';
+
 export function TokenRedirect() {
   const { token = '' } = useParams<{ token: string }>();
   const [rootId, setRootId] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [outcome, setOutcome] = useState<Outcome>('pending');
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    setOutcome('pending');
     publicTree(token)
       .then((tree) => { if (!cancelled) setRootId(tree.root_id); })
-      .catch(() => { if (!cancelled) setFailed(true); });
+      .catch((err: unknown) => {
+        if (!cancelled) setOutcome(isAccessRefusal(err) ? 'not-found' : 'failed');
+      });
     return () => { cancelled = true; };
-  }, [token]);
+  }, [token, attempt]);
 
-  if (failed) return <NotFound />;
+  if (outcome === 'not-found') return <NotFound />;
+  if (outcome === 'failed') return <LoadFailed onRetry={() => setAttempt(a => a + 1)} />;
   if (rootId) return <Navigate replace to={docUrl(rootId)} />;
-  return <RouteLoading />;
+  return <RouteLoading className="h-dvh bg-bg text-text" />;
 }

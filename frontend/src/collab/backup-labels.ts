@@ -10,15 +10,13 @@
 import type { TranslationKey } from '../i18n/en';
 
 /** Session-start safety backup on document open (content-hash dedup). */
-export const LABEL_SAFETY_OPEN = 'safety-open';
+const LABEL_SAFETY_OPEN = 'safety-open';
 /** Auto-backup before a new editor's first edit (editor handoff). */
-export const LABEL_EDITOR_HANDOFF = 'editor-handoff';
+const LABEL_EDITOR_HANDOFF = 'editor-handoff';
 /** Auto-backup on content loss (large delete/replace). */
-export const LABEL_AUTO_BACKUP = 'auto-backup';
+const LABEL_AUTO_BACKUP = 'auto-backup';
 /** Per-user "last session" snapshot — one upserted row per (doc, editor). */
 export const LABEL_LAST_SESSION = 'last-session';
-/** before-restore safety snapshot (exactly one per doc, refreshed on restore). */
-export const LABEL_BEFORE_RESTORE = '_backup';
 
 // INVARIANT: toast only on AUTOMATIC backups (content-loss + editor-handoff +
 // safety-open) — never manual checkpoints, '_backup'/'last-session', or agent-auto.

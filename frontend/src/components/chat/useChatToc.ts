@@ -3,13 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from '../../api/client';
 
-export interface ChatTocTopic {
+interface ChatTocTopic {
   title: string;
   synopsis: string;
   message_ids: string[];
 }
 
-export interface ChatToc {
+interface ChatToc {
   topics: ChatTocTopic[];
   labelled_ids: string[];
 }

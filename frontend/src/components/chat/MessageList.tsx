@@ -18,15 +18,13 @@ import { locateSnippet } from './locate-snippet';
 import { TurnStatusLine } from './TurnStatusLine';
 import { PromptRail, type PromptRailItem } from './PromptRail';
 import { anchorContentTop, userLanding, userRows } from './scroll-geometry';
+import { scrollMetrics, useScrollFollow } from '../../dsh/lore-conversation.js';
 
-// Distance from bottom (px) below which we consider the user "at bottom" and keep
-// auto-scrolling. Must be large enough to tolerate temporary scroll-height spikes
-// (mid-stream content renders faster than scrollTo catches up), but small enough
-// that a deliberate user scroll-up disengages the stick quickly.
-// NOTE(plan reasoning-growth-stops-shaking-tool-chips): the instant follow branch
-// removed the catch-up window this epsilon was tuned for; narrowing it is a
-// separate task.
+// Distance from bottom (px) within which the reader counts as "at bottom": follow
+// stays on and the scroll-to-bottom button stays hidden — one threshold for both.
 const STICK_EPSILON = 80;
+// Scroll-event silence that counts as a settled glide where `scrollend` is missing.
+const SCROLL_QUIET_MS = 150;
 
 // WHY the Web Animations API, not a class: a one-off fade on the landed
 // passage needs no stylesheet rule (jsdom has no `animate`, hence the guard).
@@ -111,15 +109,15 @@ export function MessageList() {
   const { t } = useTranslation();
   // The branch path: the freshest lineage over the session's rows (a branch
   // session's rows are a linear chain — the whole chain renders).
-  const basePath = useChatStore(selectBranchPath);
+  const activePath = useChatStore(selectBranchPath);
   const streaming = useChatStore(s => s.streaming);
   const isStreaming = streaming !== null;
   const streamingMessageId = streaming?.messageId ?? null;
-  const streamingContent = streaming?.content ?? '';
   // The assembler's published timeline (SYSTEM: dsh-conversation) + the
   // placement the renderer resolves against.
   const conversation = useChatStore(s => s.conversation);
-  const turnRanges = useChatStore(s => s.turnRanges);
+  const turnRows = useChatStore(s => s.turnRows);
+  const sessionRows = useChatStore(s => s.sessionRows);
   const turnStartSeq = useChatStore(s => s.turnStartSeq);
   // The detached image run's live facts ride the CHAT channel (chat_frame
   // lore/image-gen envelopes → dispatchChatFrame → the assembler's image-gen
@@ -195,19 +193,6 @@ export function MessageList() {
     onOpenRun: openChildView,
   }), [handleCopy, editMessage, forkAndResend, regenerate, handleCreateDocument, handleContinue, rewindTo, openChildView]);
 
-  // ARCH: Streaming substitution lives here (not in the selector) because
-  // useSyncExternalStore requires getSnapshot to return a stable reference.
-  // useMemo caches naturally per React's rules.
-  const activePath = useMemo(() => {
-    if (!streamingMessageId || !streamingContent) return basePath;
-    return basePath.map(m => {
-      if (m.message_id !== streamingMessageId) return m;
-      const next = { ...m };
-      if (streamingContent) next.content = streamingContent;
-      return next;
-    });
-  }, [basePath, streaming]);
-
   // The rail's stops: every user message of the branch, with the assistant
   // reply that follows it (before the next user message) as its preview.
   const railItems = useMemo<PromptRailItem[]>(() => {
@@ -254,8 +239,9 @@ export function MessageList() {
   }, [forks, messages, activeSessionId, openBranch]);
 
   // Slice the published nodes per assistant row (see SYSTEM: dsh-conversation).
-  // The live turn owns the nodes above `turnStartSeq`; a settled row owns the
-  // nodes inside its turn window (inclusive both ends — windows are disjoint).
+  // A node renders in the row its dsh turn is bound to (`turnRows[node.turn]`),
+  // a session-level one in the row its frame was stamped with (`sessionRows`);
+  // an unbound node above `turnStartSeq` belongs to the live turn.
   // A slice's array reference is REUSED when the slice did not change, so a
   // streaming publication re-renders only the streaming bubble (the memoized
   // MessageBubble compares props shallowly).
@@ -263,14 +249,10 @@ export function MessageList() {
   const nodesByMessage = useMemo(() => {
     const map = new Map<string, TurnNodeLike[]>();
     for (const node of conversation) {
-      let owner: string | null = null;
-      if (turnStartSeq !== null && streamingMessageId && node.anchorSeq > turnStartSeq) {
-        owner = streamingMessageId;
-      } else {
-        for (const [mid, range] of Object.entries(turnRanges)) {
-          if (node.anchorSeq >= range.min && node.anchorSeq <= range.max) { owner = mid; break; }
-        }
-      }
+      const bound = node.turn === null ? sessionRows[node.anchorSeq] : turnRows[node.turn];
+      const live = turnStartSeq !== null && streamingMessageId && node.anchorSeq > turnStartSeq
+        ? streamingMessageId : null;
+      const owner = bound ?? live;
       if (!owner) continue;
       const list = map.get(owner);
       if (list) list.push(node); else map.set(owner, [node]);
@@ -289,14 +271,15 @@ export function MessageList() {
     }
     prevSlicesRef.current = map;
     return map;
-  }, [conversation, turnRanges, turnStartSeq, streamingMessageId]);
+  }, [conversation, turnRows, sessionRows, turnStartSeq, streamingMessageId]);
 
   const containerRef = useRef<HTMLDivElement>(null);
-  // INVARIANT: stickToBottomRef is the single source of truth for "follow the stream" — it picks
-  // the scroll branch (stuck → instant snap; not stuck → element anchor) in the layout effect.
-  // Why: auto-scroll keys off this ref (user scroll disables it); reset to true on session
-  // switch / messages load so a new stream re-follows.
-  const stickToBottomRef = useRef(true);
+  // INVARIANT: `follow` (dsh's ScrollFollow) is the single source of truth for "follow the
+  // stream", and every scroll write that can run while following goes through it.
+  // Why: a raw scrollTop write beside it is sampled as reader movement and un-sticks the view
+  // mid-glide. It picks the layout effect's branch (stuck → instant snap; not stuck → element
+  // anchor); user scroll disables it, session switch / messages load reset it to following.
+  const follow = useScrollFollow(true, STICK_EPSILON);
   // Anchor for the not-stuck branch: the pinned element + its content-space top
   // from the previous layout pass (null = pick on the next pass).
   const anchorElRef = useRef<HTMLElement | null>(null);
@@ -323,12 +306,10 @@ export function MessageList() {
   const handleScroll = useCallback(() => {
     const el = containerRef.current;
     if (!el) return;
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    stickToBottomRef.current = distance < STICK_EPSILON;
     // WHY: the scroll-to-bottom button shows exactly when auto-follow is off — one
     // threshold for both, no separate button threshold (operator requirement).
-    setAway(!stickToBottomRef.current);
-  }, [setAway]);
+    setAway(!follow.sample(scrollMetrics(el)));
+  }, [follow, setAway]);
 
   useEffect(() => () => setAway(false), [setAway]);
 
@@ -336,17 +317,14 @@ export function MessageList() {
     const jump = () => {
       const el = containerRef.current;
       if (!el) return;
-      // WHY: instant, not smooth — a smooth glide emits mid-way scroll events above the
-      // threshold (re-unsticking) and is cancelled by the anchor branch's scrollTop writes.
-      el.scrollTop = el.scrollHeight;
-      stickToBottomRef.current = true;
+      follow.toBottom(el, scrollMetrics(el), 'instant');
       anchorElRef.current = null;
       anchorTopRef.current = null;
       setAway(false);
     };
     on('chat-scroll-to-bottom', jump);
     return () => off('chat-scroll-to-bottom', jump);
-  }, [setAway]);
+  }, [follow, setAway]);
 
   // INVARIANT: the rail jumps to the clicked user message; the down button always
   // goes to the very bottom.
@@ -357,14 +335,12 @@ export function MessageList() {
     if (!el) return;
     const row = userRows(el, new Set([id]))[0];
     if (!row) return;
-    // WHY: instant, not smooth — a smooth glide emits mid-way scroll events above the
-    // threshold (re-unsticking) and is cancelled by the anchor branch's scrollTop writes.
-    el.scrollTop = userLanding(el, row);
-    stickToBottomRef.current = false;
+    follow.jump(el, scrollMetrics(el), userLanding(el, row));
+    follow.setFollowing(false);
     anchorElRef.current = null;
     anchorTopRef.current = null;
     setAway(true);
-  }, [setAway]);
+  }, [follow, setAway]);
 
   // Instant snap to bottom on session switch or after messages finish loading.
   // useLayoutEffect runs synchronously before paint — user never sees a "starts at top, scrolls down" animation.
@@ -375,10 +351,12 @@ export function MessageList() {
     if (messagesLoading) return;
     const el = containerRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
-    stickToBottomRef.current = true;
+    // A glide started in the previous container never settles (its scrollend
+    // fires nowhere) — drop it so this snap is instant, not a retargeted glide.
+    follow.interrupt(el, scrollMetrics(el));
+    follow.toBottom(el, scrollMetrics(el), 'instant');
     settlingRef.current = true;
-  }, [activeSessionId, messagesLoading, setAway]);
+  }, [activeSessionId, messagesLoading, follow, setAway]);
 
   // ARCH: one layout effect owns scroll position, replacing the old smooth
   // follow (plan reasoning-growth-stops-shaking-tool-chips). No dep array — it
@@ -400,12 +378,13 @@ export function MessageList() {
     prevPathLenRef.current = activePath.length;
     const el = containerRef.current;
     if (!el) return;
-    if (stickToBottomRef.current) {
+    if (follow.active) {
       // WHY: a smooth follow here made the tool chips oscillate — reasoning
       // growth shifted layout down synchronously while the smooth scrollTo
       // pulled back up over the next few hundred ms, re-targeted from its
-      // middle by every delta. The instant write paints growth in place.
-      el.scrollTop = el.scrollHeight;
+      // middle by every delta. The instant write paints growth in place
+      // (dsh retargets an outstanding boundary glide instead of cutting it).
+      follow.toBottom(el, scrollMetrics(el), 'instant');
       anchorElRef.current = null;
       anchorTopRef.current = null;
       return;
@@ -428,7 +407,10 @@ export function MessageList() {
       return;
     }
     const delta = anchorContentTop(el, anchor) - stored;
-    if (delta !== 0) el.scrollTop += delta;
+    if (delta !== 0) {
+      const metrics = scrollMetrics(el);
+      follow.jump(el, metrics, metrics.top + delta);
+    }
     anchorTopRef.current = anchorContentTop(el, anchor);
   });
 
@@ -449,29 +431,29 @@ export function MessageList() {
     // A message gone by click time opens the chat unscrolled — the chat
     // itself is the content, so no error.
     if (target) {
-      el.scrollTop = anchorContentTop(el, target);
+      follow.jump(el, scrollMetrics(el), anchorContentTop(el, target));
       // A hit names a passage, not only a message (see landOnPassage).
       stopLandingRef.current?.();
       stopLandingRef.current = pendingScroll.snippet
         ? landOnPassage(el, target, pendingScroll.snippet)
         : null;
-      stickToBottomRef.current = false;
+      follow.setFollowing(false);
       anchorElRef.current = null;
       anchorTopRef.current = null;
       setAway(true);
     }
     clear();
-  }, [pendingScroll, activeSessionId, chatScopeLoading, messagesLoading, setAway]);
+  }, [pendingScroll, activeSessionId, chatScopeLoading, messagesLoading, follow, setAway]);
 
   // Smooth glide on a message boundary only (new entry in the active path — new
   // message, user turn). Intra-message stream growth is instant via the layout
   // effect above; only this per-boundary transition stays animated.
   useEffect(() => {
-    if (!stickToBottomRef.current) return;
+    if (!follow.active) return;
     const el = containerRef.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-  }, [activePath.length]);
+    follow.toBottom(el, scrollMetrics(el), 'smooth');
+  }, [activePath.length, follow]);
 
   // WHY: a viewport resize (the todo dock expanding, the composer growing)
   // shrinks the container without a publication or a scroll event, so the
@@ -486,17 +468,36 @@ export function MessageList() {
     if (!el || typeof ResizeObserver === 'undefined') return;
     const column = el.firstElementChild;
     const ro = new ResizeObserver(entries => {
-      if (!stickToBottomRef.current) return;
+      if (!follow.active) return;
       const containerResized = entries.some(entry => entry.target === el);
       if (!containerResized && !settlingRef.current) return;
-      el.scrollTop = el.scrollHeight;
+      follow.toBottom(el, scrollMetrics(el), 'instant');
     });
     ro.observe(el);
     if (column) ro.observe(column);
     resizeObserverRef.current = ro;
-    const stopSettling = () => { settlingRef.current = false; };
-    SETTLE_STOPPERS.forEach(type => el.addEventListener(type, stopSettling, { passive: true }));
-  }, []);
+    // A reading gesture also stops an outstanding boundary glide where it is,
+    // as dsh's own viewport does, so the reader's scroll is what gets sampled.
+    const onReadingIntent = () => {
+      settlingRef.current = false;
+      follow.interrupt(el, scrollMetrics(el));
+    };
+    SETTLE_STOPPERS.forEach(type => el.addEventListener(type, onReadingIntent, { passive: true }));
+    // WHY: scrollend is where a glide settles — stopped off target (the reader
+    // took over) releases follow; mid-way scroll events never do.
+    const settle = () => setAway(!follow.settle(scrollMetrics(el)));
+    el.addEventListener('scrollend', settle, { passive: true });
+    // WHY: without scrollend the glide target is never released, and every
+    // streamed growth becomes a retargeted glide (the tool-chip shake again) —
+    // settle once scroll events go quiet instead.
+    if (!('onscrollend' in window)) {
+      let quiet: ReturnType<typeof setTimeout> | undefined;
+      el.addEventListener('scroll', () => {
+        clearTimeout(quiet);
+        quiet = setTimeout(settle, SCROLL_QUIET_MS);
+      }, { passive: true });
+    }
+  }, [follow, setAway]);
 
   // INVARIANT: one continuous spinner across scope-change → messages-loaded. Gate
   // the empty ("start conversation") state behind BOTH flags so the "no chats"

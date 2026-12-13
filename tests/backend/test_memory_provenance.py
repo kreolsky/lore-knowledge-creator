@@ -48,5 +48,5 @@ async def test_a_served_fact_names_the_reference_it_came_from(project_with_doc):
         kind="memory", parent_id=res["created"][0], parent_title="Т: ф",
         heading=None, snippet="x", offset_start=None, offset_end=None, score=1.0,
     )])
-    assert [s["id"] for s in hits[0].sources] == [ref_id]
+    assert [s["reference_id"] for s in hits[0].sources] == [ref_id]
     assert hits[0].sources[0]["title"], "a source without a title is unreadable"

@@ -284,10 +284,21 @@ def fact_history(mem: dict) -> list[dict]:
             "superseded_at": c.get("superseded_at"),
             "supersede_reason": c.get("supersede_reason"),
             "run_id": c.get("run_id"),
-            "sources": list(c.get("sources") or []),
+            "sources": [_served_source(s) for s in c.get("sources") or []],
         }
         for c in (mem or {}).get("version_history") or []
     ]
+
+
+# WHY: provenance is STORED as `{kind, id}` and read that way internally; the answer
+# names the id the way the tool that takes it does (`reference_id`, `chat_id`).
+_SOURCE_ID_KEY = {"reference": "reference_id", "chat": "chat_id"}
+
+
+def _served_source(source: dict) -> dict:
+    """One stored provenance source as served: `{kind, <kind>_id}`."""
+    kind = source.get("kind")
+    return {"kind": kind, _SOURCE_ID_KEY[kind]: source.get("id")}
 
 
 __all__ = [

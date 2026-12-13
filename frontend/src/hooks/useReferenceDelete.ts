@@ -21,6 +21,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { apiClient } from '../api/client';
 import { useAppStore } from '../store/app-store';
+import { t } from '../i18n';
 import type { Reference } from '../types';
 
 const FLUSH_DELAY_MS = 800;
@@ -68,7 +69,7 @@ export function useReferenceDelete() {
         store.removeRefFromDeleting(id);
         store.addReference(ref);
       });
-      store.showToast('Failed to delete references', 'error');
+      store.showToast(t('referencesDeleteFailed'), 'error');
     } finally {
       inFlightRef.current = false;
       // Chain: anything accumulated while we were in flight goes out as the next batch.
@@ -124,9 +125,13 @@ export function useReferenceDelete() {
       if (pendingRef.current.size > 0) {
         const ids = Array.from(pendingRef.current.keys());
         pendingRef.current.clear();
-        // Fire-and-forget: hook is being torn down; backend's deleted_at filter keeps
-        // state consistent if this POST fails — the next list/fetch won't return them.
-        apiClient.post(BATCH_ENDPOINT, { reference_ids: ids }).catch(() => {});
+        // The hook is torn down, so there is no snapshot to restore: on failure release the
+        // ids from deletedRefIds so the next list load shows the references again, and say so.
+        apiClient.post(BATCH_ENDPOINT, { reference_ids: ids }).catch(() => {
+          const store = useAppStore.getState();
+          ids.forEach(id => store.removeRefFromDeleting(id));
+          store.showToast(t('referencesDeleteFailed'), 'error');
+        });
       }
     };
   }, []);

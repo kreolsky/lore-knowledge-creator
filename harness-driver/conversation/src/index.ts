@@ -5,7 +5,7 @@
  *   it. `ConversationNodeAssembler` plus dsh's conversation-node
  *   definitions (registerConversationNodes) run here on a BARE cordis
  *   context: no slots, no
- *   locale, no connection, no React. The output is plain data
+ *   locale, no connection, no React view. The output is plain data
  *   (`ChatConversationViewNode[]`), so the browser reads node data and never
  *   recomputes it.
  *
@@ -99,6 +99,11 @@ export interface ProcessGroups {
 }
 
 export { expandAssistantStream }
+// dsh's view-free chat pieces Lore renders with its own markup: bottom-follow
+// intent (React only for its `useState` hook) and the delegation-name rule.
+export { useScrollFollow, scrollMetrics } from '../../packages/client/ui-chat/src/client/chat/use-scroll-follow.ts'
+export type { ViewportMetrics } from '../../packages/client/ui-chat/src/client/chat/use-scroll-follow.ts'
+export { isSubagentDelegationTool } from '../../packages/client/ui-chat/src/client/contract/turn-process.ts'
 
 /** The whole surface Lore consumes: feed events, read ordered nodes. */
 export interface LoreConversation {

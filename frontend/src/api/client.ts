@@ -99,8 +99,23 @@ async function handleResponse(res: Response): Promise<any> {
   return res.json();
 }
 
-function isRetryable(err: unknown): boolean {
-  return err instanceof ServiceUnavailableError;
+// INVARIANT(data-loss): only idempotent methods are retried on 502/503.
+// Why: a 502 can arrive after the backend already committed the write — a retried
+// POST then creates a second document / invite / note; the caller's toast reports it instead.
+const RETRYABLE_METHODS = new Set(['GET', 'PUT', 'DELETE']);
+
+function isRetryable(err: unknown, method: string): boolean {
+  return err instanceof ServiceUnavailableError && RETRYABLE_METHODS.has(method);
+}
+
+/** Backoff sleep that rejects as soon as the request's signal aborts. */
+function backoff(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+    const onAbort = () => { clearTimeout(timer); reject(signal?.reason); };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 async function fetchWithRetry(
@@ -109,6 +124,7 @@ async function fetchWithRetry(
 ): Promise<any> {
   const fetchOpts: RequestInit = { ...init, credentials: 'include' };
   if (opts?.signal) fetchOpts.signal = opts.signal;
+  const method = init.method ?? 'GET';
 
   let lastErr: unknown;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
@@ -117,9 +133,9 @@ async function fetchWithRetry(
       return await handleResponse(res);
     } catch (err) {
       lastErr = err;
-      if (!isRetryable(err) || attempt === MAX_RETRIES) throw err;
+      if (!isRetryable(err, method) || attempt === MAX_RETRIES) throw err;
       // WHY: exponential backoff (1s, 2s) for transient 502/503 from load balancer or DB restart
-      await new Promise(r => setTimeout(r, RETRY_BASE_DELAY_MS * (attempt + 1)));
+      await backoff(RETRY_BASE_DELAY_MS * (attempt + 1), opts?.signal);
     }
   }
   throw lastErr;

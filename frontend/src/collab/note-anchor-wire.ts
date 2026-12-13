@@ -34,7 +34,7 @@ export interface NoteAnchorWire {
   relEnd: string;
 }
 
-export function relPosToWire(rpos: Y.RelativePosition): string {
+function relPosToWire(rpos: Y.RelativePosition): string {
   let binary = '';
   for (const byte of Y.encodeRelativePosition(rpos)) binary += String.fromCharCode(byte);
   return btoa(binary);

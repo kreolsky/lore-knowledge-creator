@@ -15,6 +15,7 @@
 import type * as Y from 'yjs';
 import { IndexeddbPersistence, clearDocument, storeState } from 'y-indexeddb';
 import { registerLogoutHandler } from '../store/logout-handlers';
+import { hasIndexedDb } from '../utils/indexed-db';
 
 const DB_PREFIX = 'lore-doc:';
 const PROBE_DB = `${DB_PREFIX}probe`;
@@ -24,7 +25,7 @@ const INDEX_KEY = 'lore-doc-mirrors';
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** Database name for one entity's mirror. The prefix is what clearAllLocalDocs matches. */
-export function localDocDbName(projectId: string, entityId: string): string {
+function localDocDbName(projectId: string, entityId: string): string {
   return `${DB_PREFIX}${projectId}:${entityId}`;
 }
 
@@ -51,10 +52,6 @@ export interface LocalDocHandle {
    * which detach first — see the invariant on liveMirrors.
    */
   detach: () => Promise<void>;
-}
-
-function hasIndexedDb(): boolean {
-  return typeof indexedDB !== 'undefined' && indexedDB !== null;
 }
 
 /** Report and swallow — every mirror operation is best-effort by the invariant above. */
@@ -148,7 +145,7 @@ let swept = false;
  * dropped the unload handler, a mirror written by a build that predates the ledger.
  * Runs once per session, on the first attach.
  */
-export async function sweepLocalDocs(): Promise<void> {
+async function sweepLocalDocs(): Promise<void> {
   if (!hasIndexedDb() || typeof indexedDB.databases !== 'function') return;
   const index = readIndex();
   const cutoff = Date.now() - MAX_AGE_MS;

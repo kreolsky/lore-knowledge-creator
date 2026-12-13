@@ -452,11 +452,14 @@ export async function callToolApiWithApproval(
     typeof envelope.grant_scope === 'string' ? envelope.grant_scope : undefined,
   )
   if (ask.outcome !== 'allowed-once') {
+    console.error(`[lore-approvals] ${tool} 409 -> ${ask.outcome}, no retry`)
     return JSON.stringify({ status: 'rejected', reason: ask.reason || '' })
   }
-  return await callToolApi(
+  const retried = await callToolApi(
     tctx, tool, { ...body, apply: 'auto' }, exec, dshId, true,
   )
+  console.error(`[lore-approvals] ${tool} 409 -> verdict retry status=${parseEnvelope(retried)?.status_code ?? 'ok'}`)
+  return retried
 }
 
 /** Parse a result envelope (the proxy's own JSON shapes) without throwing. */

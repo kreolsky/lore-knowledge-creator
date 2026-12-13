@@ -4,7 +4,7 @@ import type { TurnNodeLike } from './MessageBubble/internal/turn-nodes';
 import { toolCallName } from './MessageBubble/internal/turn-nodes';
 import type { SubagentCatalogEntry } from '../../store/chat-store/conversation-feed';
 
-export interface TurnPhaseChild { childId: string; name: string }
+interface TurnPhaseChild { childId: string; name: string }
 
 export type TurnPhase =
   | { kind: 'approval' }

@@ -207,7 +207,6 @@ export function PublicNotesPanel() {
   const notesSha = usePublicNotesStore(s => s.notesSha);
   const servedSha = usePublicNotesStore(s => s.servedSha);
   const refreshFailed = usePublicNotesStore(s => s.refreshFailed);
-  const liveLost = usePublicNotesStore(s => s.liveLost);
   const activeNoteId = usePublicNotesStore(s => s.activeNoteId);
   const draft = usePublicNotesStore(s => s.draft);
   const draftSeq = usePublicNotesStore(s => s.draftSeq);
@@ -268,7 +267,6 @@ export function PublicNotesPanel() {
       ) : (
         <div className="flex-1 min-h-0 flex flex-col">
           {refreshFailed && <p className="px-3 py-2 text-ui-xs text-text-dim border-b border-border">{t('publicNotesRefreshFailed')}</p>}
-          {liveLost && <p className="px-3 py-2 text-ui-xs text-text-dim border-b border-border">{t('publicNotesLiveLost')}</p>}
           {stale && <p className="px-3 py-2 text-ui-xs text-text-dim border-b border-border">{t('publicNotesStale')}</p>}
           <PillList className="min-h-0">
             {firstLoad ? (

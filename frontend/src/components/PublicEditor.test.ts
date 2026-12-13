@@ -13,6 +13,7 @@ import { EditorState } from '@codemirror/state';
 import { EditorView, type DecorationSet } from '@codemirror/view';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { ensureSyntaxTree } from '@codemirror/language';
+import * as Y from 'yjs';
 import { livePreviewField, revealAtCursor } from './editor/live-preview';
 import { buildPublicEditorExtensions } from './PublicEditor';
 import { differingSpan } from '../utils/differing-span';
@@ -23,7 +24,7 @@ function createPublicView(doc: string, selection: { anchor: number; head?: numbe
     selection,
     extensions: [
       markdown({ base: markdownLanguage }),
-      ...buildPublicEditorExtensions({ tablesJson: null }),
+      ...buildPublicEditorExtensions({ tablesDoc: new Y.Doc() }),
     ],
   });
   const view = new EditorView({ state, parent: document.createElement('div') });

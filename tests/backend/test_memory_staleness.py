@@ -68,7 +68,7 @@ async def test_a_stale_absorb_id_is_a_named_rejection(project_with_doc):
     assert "absorb_id" in reason
     assert "get_memory_facts" in reason
     # The live target was NOT touched (the verdict was refused whole).
-    assert res["facts"] == [{"id": res["created"][0]}]
+    assert res["facts"] == [{"fact_id": res["created"][0]}]
 
 
 # ─── the wall is NOT staleness (security exception) ───────────────────────────

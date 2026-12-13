@@ -32,7 +32,7 @@ export interface ResizeHost {
 type NextWidths = (base: ColumnWidth[], dx: number) => ColumnWidth[];
 
 /** The table's edge moved with no CM6 change: the document's caret must be redrawn. */
-export function redrawCaret(view: EditorView | null): void {
+function redrawCaret(view: EditorView | null): void {
   view?.dispatch({ effects: caretHold.of(false) });
 }
 

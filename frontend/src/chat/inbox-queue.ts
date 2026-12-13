@@ -44,7 +44,7 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** A dsh UserMessage → a chip; null when it carries no id. */
-export function toQueuedMessage(raw: unknown): QueuedMessage | null {
+function toQueuedMessage(raw: unknown): QueuedMessage | null {
   if (!isObj(raw) || typeof raw.id !== 'string' || !raw.id) return null;
   const blocks = Array.isArray(raw.content) ? raw.content.filter(isObj) : [];
   const text = blocks

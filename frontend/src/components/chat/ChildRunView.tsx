@@ -54,7 +54,7 @@ const SILENT_KINDS = new Set(['turn-process', 'turn-tail', 'context']);
  * user message (it opens a turn), so each segment folds exactly as it did
  * whole.
  */
-export function splitRun(conversation: readonly ConversationVM[]): RunSegment[] {
+function splitRun(conversation: readonly ConversationVM[]): RunSegment[] {
   const out: RunSegment[] = [];
   for (const node of conversation) {
     if (node.kind === 'user' || node.kind === 'steering') {
@@ -71,14 +71,14 @@ export function splitRun(conversation: readonly ConversationVM[]): RunSegment[] 
 /** Whether anything of the run would draw: a task row, or a node that is not
  * one of the silent kinds. An empty answer is the view's distinct empty
  * state — never a blank panel under a back button. */
-export function hasRunContent(segments: readonly RunSegment[]): boolean {
+function hasRunContent(segments: readonly RunSegment[]): boolean {
   return segments.some(s => s.task !== undefined || s.nodes.some(n => !SILENT_KINDS.has(n.kind)));
 }
 
 /** The text of a task row (the `user` node's data: dsh's message with its
  * ContentBlock[] `content` — the text blocks; an image block has no row
  * here). */
-export function taskText(data: unknown): string {
+function taskText(data: unknown): string {
   const content = (typeof data === 'object' && data !== null
     ? (data as { content?: unknown }).content
     : undefined);
@@ -95,7 +95,7 @@ export function taskText(data: unknown): string {
 /** A segment's answer: the text of its LAST assistant step that has text —
  * what the parent's reply row carries as its content. '' when the segment
  * ended without text (tool-only). */
-export function answerText(nodes: readonly TurnNodeLike[]): string {
+function answerText(nodes: readonly TurnNodeLike[]): string {
   for (let i = nodes.length - 1; i >= 0; i--) {
     const node = nodes[i];
     if (node.kind !== 'assistant-step') continue;
@@ -113,7 +113,7 @@ export function answerText(nodes: readonly TurnNodeLike[]): string {
 /** The time of a node: the latest replayed frame at or before its seq
  * (`frameTimes` ascending by seq); the log's first frame when none precedes
  * it; null only for a log with no timed frame. */
-export function timeAtSeq(frameTimes: ReadonlyArray<[number, number]>, seq: number): number | null {
+function timeAtSeq(frameTimes: ReadonlyArray<[number, number]>, seq: number): number | null {
   let time: number | null = frameTimes.length > 0 ? frameTimes[0][1] : null;
   for (const [s, t] of frameTimes) {
     if (s > seq) break;
@@ -142,7 +142,7 @@ function segmentMessages(childId: string, i: number, task: string, time: number 
  * settle notice — a node whose data is the notice message (its `source` is
  * dsh's `subagent-settled` source, naming the child by `senderSessionId`).
  */
-export function settledNoticeSeqs(conversation: readonly ConversationVM[], childId: string | null): number[] {
+function settledNoticeSeqs(conversation: readonly ConversationVM[], childId: string | null): number[] {
   if (!childId) return [];
   const out: number[] = [];
   for (const node of conversation) {

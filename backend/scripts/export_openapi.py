@@ -31,11 +31,11 @@ from pathlib import Path
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_BACKEND_DIR))
 
-# Config loads at `import main` time and _require_env-s a handful of vars
-# (MAX_*_SIZE_MB — see backend/config/storage.py, the canonical list; the infra
-# addresses are constants and the session key is generated at
-# $STORAGE_PATH/.lore/secret_key, so STORAGE_PATH is kept as a dummy to keep
-# that write inside /tmp). openapi export never starts the server or opens
+# Config loads at `import main` time. MAX_*_SIZE_MB are `setting()`s with
+# defaults (backend/config/storage.py), and `setting()` reads an unset or EMPTY
+# env value as unset, so their dummies are belt-and-braces. The session key is
+# generated at $STORAGE_PATH/.lore/secret_key, so STORAGE_PATH is a dummy to
+# keep that write inside /tmp. openapi export never starts the server or opens
 # DB/Redis (the FastAPI lifespan does not run on import), so load-bearing
 # dummies are enough to satisfy import; real env wins when present (dev/prod).
 for _k, _v in {
@@ -45,8 +45,7 @@ for _k, _v in {
     "MAX_MARKDOWN_SIZE_MB": "1",
 }.items():
     # Not setdefault: CI loads .env into the container where a key can be
-    # PRESENT but EMPTY — setdefault keeps the empty value and _require_env
-    # still raises. Treat empty the same as absent.
+    # PRESENT but EMPTY; treat empty the same as absent.
     if not os.environ.get(_k):
         os.environ[_k] = _v
 

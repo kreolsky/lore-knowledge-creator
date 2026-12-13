@@ -28,7 +28,7 @@ interface UseNoteCrudParams {
  * so the merged list shows every document note (reference_id === null) plus notes
  * attached to the OPEN reference, and excludes notes of any OTHER reference.
  */
-export function selectSplitNoteItems(items: ChatSession[], openRefId: string): ChatSession[] {
+function selectSplitNoteItems(items: ChatSession[], openRefId: string): ChatSession[] {
   return items.filter(s => s.reference_id == null || s.reference_id === openRefId);
 }
 
@@ -183,6 +183,7 @@ export function useNoteCrud({ highlightNote }: UseNoteCrudParams) {
     };
   }, [activeNoteThreadId]);
 
+  const currentReferenceId = currentReference?.reference_id ?? null;
   const noteItems = useMemo(() => {
     // M2: sort a COPY, not the store array the
     // selector returns — mutating it corrupts the store snapshot other selectors read.
@@ -193,20 +194,19 @@ export function useNoteCrud({ highlightNote }: UseNoteCrudParams) {
     // notes. This branch runs BEFORE the ref-mode filter because isSplitMode implies
     // isRefMode (currentReference set) — the ref-mode filter would otherwise drop
     // anchored doc notes and keep only reference notes.
-    if (isSplitMode && currentReference) {
-      return selectSplitNoteItems(items, currentReference.reference_id);
+    if (isSplitMode && currentReferenceId) {
+      return selectSplitNoteItems(items, currentReferenceId);
     }
     // A document note anchored to the document's text is hidden while the reference
     // is shown; the document-wide ones stay.
-    if (isRefMode && currentReference) {
+    if (isRefMode && currentReferenceId) {
       return items.filter(s =>
-        s.reference_id === currentReference.reference_id
+        s.reference_id === currentReferenceId
         || (s.reference_id === null && !s.anchor_rel_start),
       );
     }
     return items;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- currentReference is read by id
-  }, [noteSessions, isSplitMode, isRefMode, currentReference?.reference_id]);
+  }, [noteSessions, isSplitMode, isRefMode, currentReferenceId]);
 
   return {
     isRefMode,

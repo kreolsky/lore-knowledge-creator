@@ -29,7 +29,7 @@ CONSOLIDATE_MEMORY_TOOL: dict = {
             "document. Returns the FIRST portion: `reference` (the ONE attached "
             "reference text to read now — the material — and you cannot fetch "
             "anything else), `memory_index` (every fact already in the project's "
-            "memory, as an index: id + title — check these BEFORE creating a new "
+            "memory, as an index: fact_id + title — check these BEFORE creating a new "
             "fact; fetch the bodies of the ones you are about to adjudicate via "
             "get_memory_facts), `merge_candidates` (the memory facts semantically "
             "NEAREST to this reference's material, scored, each WITH its body — the "
@@ -152,7 +152,7 @@ APPLY_MEMORY_VERDICTS_TOOL: dict = {
                 "reference_id": {
                     "type": "string",
                     "description": (
-                        "The `reference.id` of the portion you are consolidating "
+                        "The `reference.reference_id` of the portion you are consolidating "
                         "right now. The server records it as the provenance of every "
                         "fact in this batch — provenance is never written by hand."
                     ),

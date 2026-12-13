@@ -166,7 +166,7 @@ async def _archived_references(db, host_id: str) -> list[dict]:
         "AND archived = true ORDER BY created_at ASC",
         {"pid": host_id},
     )
-    return [{"id": r["id"], "title": r.get("title") or ""} for r in (rows or [])]
+    return [{"reference_id": r["id"], "title": r.get("title") or ""} for r in (rows or [])]
 
 
 
@@ -254,7 +254,7 @@ async def _skip_unusable(db, ref: dict, run_id: str, skipped: list[dict]) -> Non
         ref.get("processing_status"), len((ref.get("content") or "").strip()),
     )
     skipped.append({
-        "id": ref["id"], "title": ref.get("title") or "",
+        "reference_id": ref["id"], "title": ref.get("title") or "",
         "status": ref.get("processing_status"),
     })
 
@@ -307,7 +307,7 @@ async def _next_portion(db, host_id: str, run_id: str) -> dict:
         content, window = _serve_window(ref)
         return _portion_result(
             reference={
-                "id": ref["id"], "title": ref.get("title") or "", "content": content,
+                "reference_id": ref["id"], "title": ref.get("title") or "", "content": content,
                 "window": window, "media_type": ref.get("media_type"),
                 "processing_status": ref.get("processing_status"),
             },

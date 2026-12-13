@@ -21,16 +21,23 @@
  * //   parent's assembler. The store carries the PUBLICATION (the ordered
  * //   node list as plain data) plus the turn→row placement the renderer
  * //   resolves against:
- * //   `conversation` (ChatConversationViewNode[] projected to plain objects),
- * //   `turnRanges` (assistant message id → the [min, max] seq window of that
- * //   turn's frames) and `turnStartSeq` (the live turn's boundary: nodes above
- * //   it render in the streaming message). Ownership test is inclusive on both
- * //   ends: turn windows are disjoint (the replay's per-turn frames carry the
- * //   turn's mint at anchor+offset INSIDE the window, and the next turn's
- * //   first seq is a whole integer above the previous turn/end), so a node
- * //   resolves to exactly one row. Session-level nodes between turns resolve
- * //   to no row and render nowhere — measured harmless (the plan's replay
- * //   note: only non-rendering kinds sit there).
+ * //   `conversation` (ChatConversationViewNode[] projected to plain objects,
+ * //   each carrying dsh's own turn placement `turn` — the node's
+ * //   `location`, never re-derived), `turnRows` (dsh turn number → the
+ * //   assistant message id that turn belongs to) and `turnStartSeq` (the live
+ * //   turn's boundary: an unbound node above it renders in the streaming
+ * //   message). A node resolves to `turnRows[node.turn]`; one row can own
+ * //   several dsh turns (a subagent settlement wakes the parent, an approval
+ * //   resumes it) and never the reverse. A reload binds a turn to the row whose
+ * //   replayed dsh events carry it; a live turn binds the dsh turns it saw at
+ * //   endTurn. A session-level node (`turn: null` — a halt minted before dsh
+ * //   started the turn) resolves through `sessionRows` (its anchor seq → the
+ * //   row its frame was stamped with), else to no row and renders nowhere.
+ * //   WHY a handoff: dsh starts the next queued turn BEFORE the plugin closes
+ * //   the previous Lore turn (`turn/start` of turn N+1 arrives ahead of turn
+ * //   N's `turn_closed` and of N+1's `ids` — measured on gray), so an open
+ * //   turn that began after this row's previous turn ENDED is not this row's:
+ * //   endTurn leaves it unbound and the next beginTurn takes it over.
  *
  * This module imports NOTHING from the store — slices hand in a `set`
  * callback (same dependency direction as reset-registry.ts).
@@ -61,6 +68,9 @@ export interface ConversationVM {
   /** dsh draws this assistant step's reply as its own row, outside any group
    * (`groupPart: 'response'`) — read from the engine, never recomputed. */
   response?: true;
+  /** The dsh turn the node belongs to (its `location`), null at session
+   * level — what places it in a row (`turnRows`). */
+  turn: number | null;
 }
 
 /** One entry of the agent's standing task list — dsh's `TodoItem`
@@ -70,7 +80,6 @@ export interface TodoItem {
   status: 'pending' | 'in_progress' | 'completed';
 }
 
-/** One assistant row's turn window: every node anchored inside renders there. */
 /** One `subagent/catalog` fact as the feed keeps it — see foldCatalog. */
 export interface SubagentCatalogEntry {
   name: string;
@@ -79,17 +88,13 @@ export interface SubagentCatalogEntry {
   seq: number;
 }
 
-export interface TurnRange {
-  min: number;
-  max: number;
-}
-
 /** The publication patch the feed writes through the caller's `set`. Each
  * field is written INDEPENDENTLY — a boundary publishes its placement patch,
  * a publication publishes the node list (partial patches, like Zustand's). */
 export interface FeedPublication {
   conversation?: ConversationVM[];
-  turnRanges?: Record<string, TurnRange>;
+  turnRows?: Record<number, string>;
+  sessionRows?: Record<number, string>;
   turnStartSeq?: number | null;
   /** The driving session's standing task list (latest `todo/write`), null
    * when there is none — see foldTodos. */
@@ -106,16 +111,30 @@ interface FeedState {
   engine: LoreConversation | null;
   /** Every relay frame fed this session — the lineage rewind's input. */
   fedFrames: Record<string, unknown>[];
-  /** Per-assistant-row turn windows, rebuilt wholesale by replaceWindow. */
-  turnRanges: Record<string, TurnRange>;
+  /** The assistant row each fed frame belongs to (parallel to fedFrames):
+   * the row on a reload, the live row at endTurn, a mint's bound turn's row
+   * at feed time; null until known. The lineage rewind keeps by it. */
+  fedOwners: (string | null)[];
+  /** dsh turn number → assistant message id; rebuilt wholesale by replaceWindow. */
+  turnRows: Record<number, string>;
+  /** A stamped turn-less frame's seq → its row (the session-level node's owner). */
+  sessionRows: Record<number, string>;
   /** The live turn's boundary (engine tail when the turn was seated). */
   turnStartSeq: number | null;
+  /** Index into fedFrames where the live turn's frames begin; null between turns. */
+  liveStart: number | null;
+  /** dsh turns seen since beginTurn — endTurn binds them. */
+  liveTurns: Set<number>;
+  /** dsh turns whose `turn/end` was fed since beginTurn → that frame's index. */
+  endedInLive: Map<number, number>;
+  /** The dsh turn whose `turn/start` was fed and whose `turn/end` was not. */
+  openTurn: TurnMark | null;
+  /** An open turn endTurn left for the next beginTurn (see WHY a handoff). */
+  handoff: TurnMark | null;
   /** Max seq fed — the engine tail from OUTSIDE the bundle. Durable frames
    * only: a transient chunk never advances it (its fraction sits below the
    * next durable seq by construction). */
   tailSeq: number;
-  /** First seq fed after beginTurn — the live range's min. */
-  turnMinSeq: number | null;
   /** The open dsh_stream attempt (start frame's turn/step — a chunk frame
    * carries neither; without a start the chunk lands nowhere honest). */
   streamAttempt: { attemptId: unknown; turn: number; step: number } | null;
@@ -128,6 +147,15 @@ interface FeedState {
   todos: TodoItem[] | null;
   /** The subagent catalog fold over the fed window (foldCatalog). */
   catalog: SubagentCatalogEntry[];
+}
+
+/** A dsh turn's `turn/start` as the feed saw it. */
+interface TurnMark {
+  turn: number;
+  /** The turn/start's seq. */
+  firstSeq: number;
+  /** Its index in fedFrames. */
+  index: number;
 }
 
 /** One feed: the assembler and its placement state. `set` is a per-call
@@ -164,19 +192,21 @@ export interface ConversationFeed {
   adoptStreamBaseline(baseline: unknown, sessionId: string | null, set: FeedSet): void;
   /**
    * Seat the live turn: record the engine tail as the streaming message's
-   * boundary (the `ids` handler calls this). Nodes anchored above it render in
-   * the streaming message; everything up to it belongs to earlier rows.
+   * boundary (the `ids` handler calls this). Unbound nodes anchored above it
+   * render in the streaming message; everything up to it belongs to earlier rows.
    *
-   * `boundary`: an ADOPTED turn
-   * (reload mid-turn) seats at the OPEN window's min seq instead of the tail —
-   * the whole open turn renders in the streaming slot, and
-   * endTurn's merge then spans replay + live frames.
+   * `adoptRowId`: an ADOPTED turn (reload mid-turn) seats just below the
+   * first frame the reload stamped with that row instead of the tail — the
+   * whole open turn renders in the streaming slot. A handoff turn (WHY a
+   * handoff, module header) seats just below its own `turn/start`.
    */
-  beginTurn(sessionId: string | null, set: FeedSet, boundary?: number): void;
+  beginTurn(sessionId: string | null, set: FeedSet, adoptRowId?: string): void;
   /**
-   * Close the live turn: bind the nodes fed since beginTurn to the assistant
-   * message id (the flush path calls this), so the settled row keeps rendering
-   * from the assembler without a reload.
+   * Close the live turn: bind the dsh turns seen since beginTurn (all but a
+   * handoff) and the frames fed since then to the assistant message id (the
+   * flush path calls this), so the settled row keeps rendering from the
+   * assembler without a reload. A resumed turn (the approve-resume chain) binds
+   * a second dsh turn onto the SAME row.
    */
   endTurn(sessionId: string | null, messageId: string | null, set: FeedSet): void;
   /**
@@ -188,13 +218,14 @@ export interface ConversationFeed {
    * prefix), so `append` drops them as already-held seqs and the streaming row
    * stays empty until a reload rebuilds the window — the fork repro.
    *
-   * Keeps only the fed frames whose seq falls inside the given chain's turn
-   * ranges (inclusive ownership, the renderer's own placement rule), re-windows
-   * the engine with them, and recomputes tailSeq / turnRanges. A rewound-away
+   * Keeps only the fed frames whose owner row is in the given chain (the
+   * frame's stamp, not its seq or turn: a frame with no `data.turn` still
+   * belongs to its row), re-windows the engine with them, and drops the
+   * rewound-away rows' turn bindings. A rewound-away
    * row renders from its own fields, without chips, until it is the active
    * lineage again — the same rule the reload path follows for abandoned rows.
    *
-   * No-op (no replaceWindow, no publish) when every bound range is already in
+   * No-op (no replaceWindow, no publish) when every owner row is already in
    * the chain: a linear send pays nothing.
    */
   rewindToLineage(messageIds: ReadonlyArray<string>, sessionId: string | null, set: FeedSet): void;
@@ -369,6 +400,12 @@ interface StreamBaseline {
   stream: readonly unknown[];
 }
 
+/** A frame's integer `data.turn` (dsh's own turn number), null when absent. */
+function frameTurn(frame: Record<string, unknown>): number | null {
+  const turn = (frame.data as { turn?: unknown } | null | undefined)?.turn;
+  return Number.isInteger(turn) ? turn as number : null;
+}
+
 /**
  * Build one feed — the assembler and every piece of placement state it
  * publishes. See ConversationFeed for the method contracts.
@@ -378,10 +415,16 @@ export function createFeed(): ConversationFeed {
     sessionId: null,
     engine: null,
     fedFrames: [],
-    turnRanges: {},
+    fedOwners: [],
+    turnRows: {},
+    sessionRows: {},
     turnStartSeq: null,
+    liveStart: null,
+    liveTurns: new Set(),
+    endedInLive: new Map(),
+    openTurn: null,
+    handoff: null,
     tailSeq: Number.NEGATIVE_INFINITY,
-    turnMinSeq: null,
     streamAttempt: null,
     transientInGap: 0,
     publishScheduled: null,
@@ -389,18 +432,63 @@ export function createFeed(): ConversationFeed {
     catalog: [],
   };
 
-  function clear(): void {
-    feed.sessionId = null;
-    feed.engine = null;
-    feed.fedFrames = [];
-    feed.turnRanges = {};
+  /** Forget the live turn's bookkeeping (between turns, after a rewind or a reload). */
+  function clearLive(): void {
     feed.turnStartSeq = null;
+    feed.liveStart = null;
+    feed.liveTurns = new Set();
+    feed.endedInLive = new Map();
+  }
+
+  /** Reset everything a window rebuild replaces (clear, rewind, reload). */
+  function clearWindow(): void {
+    feed.fedFrames = [];
+    feed.fedOwners = [];
+    feed.turnRows = {};
+    feed.sessionRows = {};
+    clearLive();
+    feed.openTurn = null;
+    feed.handoff = null;
     feed.tailSeq = Number.NEGATIVE_INFINITY;
-    feed.turnMinSeq = null;
     feed.streamAttempt = null;
     feed.transientInGap = 0;
     feed.todos = null;
     feed.catalog = [];
+  }
+
+  function clear(): void {
+    feed.sessionId = null;
+    feed.engine = null;
+    clearWindow();
+  }
+
+  /** Record a stamp: the frame at `index` belongs to `row`. */
+  function stamp(index: number, row: string, sessionRows: Record<number, string>): void {
+    feed.fedOwners[index] = row;
+    const frame = feed.fedFrames[index];
+    if (frameTurn(frame) === null) sessionRows[frame.seq as number] = row;
+  }
+
+  /** Track dsh's turn boundaries for the frame about to sit at `index` — the
+   * open turn and, inside a live turn, the turns seen and ended (endTurn's
+   * handoff test). Never placement: placement is the node's own `location`. */
+  function trackTurn(frame: Record<string, unknown>, index: number): void {
+    if (frame.type !== 'dsh_event') return;
+    const turn = frameTurn(frame);
+    if (turn === null) return;
+    if (feed.liveStart !== null) feed.liveTurns.add(turn);
+    if (frame.kind === 'turn/start') {
+      feed.openTurn = { turn, firstSeq: frame.seq as number, index };
+      return;
+    }
+    if (frame.kind !== 'turn/end') return;
+    if (feed.openTurn?.turn === turn) feed.openTurn = null;
+    if (feed.liveStart !== null) {
+      feed.endedInLive.set(turn, index);
+    } else if (feed.handoff?.turn === turn) {
+      // A handoff that ended before any beginTurn took it has no row to land in.
+      feed.handoff = null;
+    }
   }
 
   function reset(): void {
@@ -452,9 +540,11 @@ export function createFeed(): ConversationFeed {
       const groupKey = groups.byNode.get(node.key)?.groupKey;
       const group = groupKey === undefined ? undefined : groups.data.get(groupKey);
       const response = groups.responses.has(node.key);
+      const loc = node.location;
+      const turn = loc.kind === 'turn' || loc.kind === 'step' ? loc.turn.turn : null;
       const cached = vmCache.get(node);
       if (cached && cached.groupKey === groupKey && cached.group === group
-        && (cached.response === true) === response) {
+        && (cached.response === true) === response && cached.turn === turn) {
         conversation.push(cached);
         continue;
       }
@@ -465,6 +555,7 @@ export function createFeed(): ConversationFeed {
         // Every kind publishes — what renders is the renderer's decision (an
         // unrendered kind is the fallback chip's business, never a filter's).
         data: node.data,
+        turn,
         ...(groupKey !== undefined && group !== undefined ? { groupKey, group } : {}),
         ...(response ? { response: true as const } : {}),
       };
@@ -472,7 +563,7 @@ export function createFeed(): ConversationFeed {
       conversation.push(vm);
     }
     set({
-      conversation, turnRanges: feed.turnRanges, turnStartSeq: feed.turnStartSeq, todos: feed.todos,
+      conversation, turnRows: feed.turnRows, sessionRows: feed.sessionRows, turnStartSeq: feed.turnStartSeq, todos: feed.todos,
       subagentCatalog: feed.catalog,
     });
   }
@@ -560,10 +651,14 @@ export function createFeed(): ConversationFeed {
     const catalogBefore = feed.catalog;
     feed.todos = foldTodos(feed.todos, kind, frame.data);
     feed.catalog = foldCatalog(feed.catalog, kind, frame.data, seq);
+    trackTurn(frame, feed.fedFrames.length);
     feed.fedFrames.push(frame);
+    // A lore mint names its turn (`data.turn`); a turn already bound places it
+    // now — the detached image-gen card lands after its turn closed.
+    const mintTurn = type === 'dsh_event' ? null : frameTurn(frame);
+    feed.fedOwners.push(mintTurn === null ? null : feed.turnRows[mintTurn] ?? null);
     feed.tailSeq = Math.max(feed.tailSeq, seq);
     feed.transientInGap = 0; // a durable frame closes the transient gap
-    if (feed.turnStartSeq !== null && feed.turnMinSeq === null) feed.turnMinSeq = seq;
     const cadence = type === 'dsh_event' ? engine.append(input) : engine.splice(input);
     // A fold that moved publishes even when the assembler built no node for the
     // frame (`none` — a `todo/write` or a `subagent/catalog` fact is no node):
@@ -599,37 +694,62 @@ export function createFeed(): ConversationFeed {
   }
 
   function beginTurn(
-    sessionId: string | null, set: FeedSet, boundary?: number,
+    sessionId: string | null, set: FeedSet, adoptRowId?: string,
   ): void {
     ensureEngine(sessionId);
-    feed.turnStartSeq = typeof boundary === 'number' && Number.isFinite(boundary)
-      ? boundary
-      : feed.tailSeq;
-    feed.turnMinSeq = null;
+    clearLive();
+    const adoptAt = adoptRowId === undefined ? -1 : feed.fedOwners.indexOf(adoptRowId);
+    const handoff = feed.handoff;
+    feed.handoff = null;
+    if (adoptAt >= 0) {
+      // Exclusive boundary just below the open turn's first replayed frame.
+      feed.liveStart = adoptAt;
+      feed.turnStartSeq = (feed.fedFrames[adoptAt].seq as number) - 1;
+    } else if (handoff !== null) {
+      feed.liveStart = handoff.index;
+      feed.liveTurns.add(handoff.turn);
+      feed.turnStartSeq = Math.min(feed.tailSeq, handoff.firstSeq - 1);
+    } else {
+      feed.liveStart = feed.fedFrames.length;
+      feed.turnStartSeq = feed.tailSeq;
+    }
     set({ turnStartSeq: feed.turnStartSeq });
+  }
+
+  /** The open turn endTurn must leave to the next row: it started after
+   * another of this live turn's dsh turns ended (WHY a handoff, module header). */
+  function pendingHandoff(): TurnMark | null {
+    const open = feed.openTurn;
+    if (open === null) return null;
+    for (const [turn, endIndex] of feed.endedInLive) {
+      if (turn !== open.turn && endIndex < open.index) return open;
+    }
+    return null;
   }
 
   function endTurn(sessionId: string | null, messageId: string | null, set: FeedSet): void {
     ensureEngine(sessionId);
-    if (messageId && feed.turnStartSeq !== null) {
-      // MERGE with any window already bound to this row: a resumed turn (the
-      // approve-resume chain) streams a second window onto the SAME assistant
-      // message, and overwriting would strand the first stream's nodes.
-      const existing = feed.turnRanges[messageId];
-      feed.turnRanges = {
-        ...feed.turnRanges,
-        // The window's min is the FIRST frame fed during the stream (inclusive
-        // ownership, same rule a reload's ranges follow) — the turnStartSeq
-        // fallback covers a stream that fed nothing.
-        [messageId]: {
-          min: Math.min(existing?.min ?? Number.POSITIVE_INFINITY, feed.turnMinSeq ?? feed.turnStartSeq),
-          max: Math.max(existing?.max ?? Number.NEGATIVE_INFINITY, feed.tailSeq),
-        },
-      };
+    if (messageId && feed.liveStart !== null) {
+      const handoff = pendingHandoff();
+      // MERGE onto the row's earlier bindings: a resumed turn (the
+      // approve-resume chain) binds a second dsh turn onto the SAME row.
+      const rows = { ...feed.turnRows };
+      for (const turn of feed.liveTurns) {
+        if (turn !== handoff?.turn) rows[turn] = messageId;
+      }
+      feed.turnRows = rows;
+      const sessionRows = { ...feed.sessionRows };
+      for (let i = feed.liveStart; i < feed.fedFrames.length; i++) {
+        if (feed.fedOwners[i] !== null) continue;
+        const turn = frameTurn(feed.fedFrames[i]);
+        if (handoff !== null && (turn === null ? i > handoff.index : turn === handoff.turn)) continue;
+        stamp(i, messageId, sessionRows);
+      }
+      feed.sessionRows = sessionRows;
+      feed.handoff = handoff;
     }
-    feed.turnStartSeq = null;
-    feed.turnMinSeq = null;
-    set({ turnRanges: feed.turnRanges, turnStartSeq: null });
+    clearLive();
+    set({ turnRows: feed.turnRows, sessionRows: feed.sessionRows, turnStartSeq: null });
   }
 
   function rewindToLineage(
@@ -639,40 +759,31 @@ export function createFeed(): ConversationFeed {
   ): void {
     const engine = ensureEngine(sessionId);
     const keep = new Set(messageIds);
-    if (Object.keys(feed.turnRanges).every(id => keep.has(id))) return;
-    const ranges: Record<string, TurnRange> = {};
-    for (const id of messageIds) {
-      const range = feed.turnRanges[id];
-      if (range) ranges[id] = range;
+    if (feed.fedOwners.every(owner => owner === null || keep.has(owner))) return;
+    const fedFrames = feed.fedFrames;
+    const fedOwners = feed.fedOwners;
+    const rows: Record<number, string> = {};
+    for (const [turn, row] of Object.entries(feed.turnRows)) {
+      if (keep.has(row)) rows[Number(turn)] = row;
     }
-    const keptRanges = Object.values(ranges);
-    const frames: Record<string, unknown>[] = [];
+    clearWindow();
+    feed.turnRows = rows;
     const entries: SessionEventLikeEntry[] = [];
-    let tail = Number.NEGATIVE_INFINITY;
-    let todos: TodoItem[] | null = null;
-    let catalog: SubagentCatalogEntry[] = [];
-    for (const frame of feed.fedFrames) {
-      const seq = frame.seq;
-      if (typeof seq !== 'number' || !Number.isFinite(seq)) continue;
-      const type = typeof frame.type === 'string' ? frame.type : '';
-      if (!type) continue;
-      if (!keptRanges.some(r => seq >= r.min && seq <= r.max)) continue;
-      frames.push(frame);
-      tail = Math.max(tail, seq);
+    fedFrames.forEach((frame, i) => {
+      const owner = fedOwners[i];
+      if (owner === null || !keep.has(owner)) return;
+      const seq = frame.seq as number;
+      const type = frame.type as string;
       const kind = type === 'dsh_event' ? String(frame.kind ?? 'dsh') : type;
-      todos = foldTodos(todos, kind, frame.data);
-      catalog = foldCatalog(catalog, kind, frame.data, seq);
+      trackTurn(frame, feed.fedFrames.length);
+      feed.fedFrames.push(frame);
+      feed.fedOwners.push(null);
+      stamp(feed.fedFrames.length - 1, owner, feed.sessionRows);
+      feed.tailSeq = Math.max(feed.tailSeq, seq);
+      feed.todos = foldTodos(feed.todos, kind, frame.data);
+      feed.catalog = foldCatalog(feed.catalog, kind, frame.data, seq);
       entries.push(toInput(frame, kind));
-    }
-    feed.todos = todos;
-    feed.catalog = catalog;
-    feed.fedFrames = frames;
-    feed.turnRanges = ranges;
-    feed.turnStartSeq = null;
-    feed.tailSeq = tail;
-    feed.turnMinSeq = null;
-    feed.streamAttempt = null;
-    feed.transientInGap = 0;
+    });
     engine.replaceWindow(entries, false);
     publishNow(set);
   }
@@ -684,21 +795,12 @@ export function createFeed(): ConversationFeed {
   ): void {
     const engine = ensureEngine(sessionId);
     const entries: SessionEventLikeEntry[] = [];
-    feed.fedFrames = [];
-    feed.turnRanges = {};
-    feed.turnStartSeq = null;
-    feed.tailSeq = Number.NEGATIVE_INFINITY;
-    feed.turnMinSeq = null;
-    feed.streamAttempt = null;
-    feed.transientInGap = 0;
-    feed.todos = null;
-    feed.catalog = [];
+    clearWindow();
     for (const rowObj of rows) {
       const row = rowObj as Record<string, unknown>;
       const frames = row.frames;
       if (!Array.isArray(frames) || frames.length === 0) continue;
-      let min = Number.POSITIVE_INFINITY;
-      let max = Number.NEGATIVE_INFINITY;
+      const mid = typeof row.message_id === 'string' && row.message_id ? row.message_id : null;
       for (const raw of frames) {
         if (typeof raw !== 'object' || raw === null) continue;
         const frame = raw as Record<string, unknown>;
@@ -708,18 +810,20 @@ export function createFeed(): ConversationFeed {
         // are not assembler input — the same gate the live arm applies.
         if (!isFeedFrame(frame)) continue;
         const type = frame.type as string;
+        trackTurn(frame, feed.fedFrames.length);
         feed.fedFrames.push(frame);
+        feed.fedOwners.push(null);
+        if (mid !== null) stamp(feed.fedFrames.length - 1, mid, feed.sessionRows);
+        // WHY dsh events only: a lore mint can sit in ANOTHER row's frames (a
+        // detached image-gen card replays with the row that was open when it
+        // finished), so only dsh's own events say which row a turn belongs to.
+        const turn = type === 'dsh_event' ? frameTurn(frame) : null;
+        if (mid !== null && turn !== null) feed.turnRows[turn] = mid;
         feed.tailSeq = Math.max(feed.tailSeq, seq);
-        min = Math.min(min, seq);
-        max = Math.max(max, seq);
         const kind = type === 'dsh_event' ? String(frame.kind ?? 'dsh') : type;
         feed.todos = foldTodos(feed.todos, kind, frame.data);
         feed.catalog = foldCatalog(feed.catalog, kind, frame.data, seq);
         entries.push(toInput(frame, kind));
-      }
-      const mid = typeof row.message_id === 'string' ? row.message_id : '';
-      if (mid && min !== Number.POSITIVE_INFINITY) {
-        feed.turnRanges[mid] = { min, max };
       }
     }
     engine.replaceWindow(entries, false);
@@ -785,7 +889,7 @@ export function stripFrames<T extends {
  * the engine switches lazily at the next ensureEngine).
  */
 export function publishTimelineReset(set: FeedSet): void {
-  set({ conversation: [], turnRanges: {}, turnStartSeq: null, todos: null, subagentCatalog: [] });
+  set({ conversation: [], turnRows: {}, sessionRows: {}, turnStartSeq: null, todos: null, subagentCatalog: [] });
 }
 
 /** Clear the feed's render state (session switch to a ghost / chat reset). */

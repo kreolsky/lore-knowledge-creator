@@ -41,7 +41,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
   // The dsh assembler's published timeline (SYSTEM: dsh-conversation) — see
   // ChatState.conversation. Empty until a session's window is fed.
   conversation: [],
-  turnRanges: {},
+  turnRows: {},
+  sessionRows: {},
   turnStartSeq: null,
   todos: null,
   // The subagent catalog fold ([] — the chat ran no child yet) and the child

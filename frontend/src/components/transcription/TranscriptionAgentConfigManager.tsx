@@ -32,7 +32,7 @@ interface Props {
  * models (the extractor sends json_schema strict — a model without it fails the
  * run). A saved model outside that set stays listed, marked, so an existing
  * config is never silently shown as something else. */
-export function extractorModelOptions(
+function extractorModelOptions(
   toolModels: string[], structuredOutputModels: string[], saved: string, unsupportedLabel: string,
 ): { value: string; label: string }[] {
   const structured = new Set(structuredOutputModels);
@@ -108,7 +108,7 @@ function rowFromConfig(c: AgentConfig): ConfigRow {
 
 /** A row the autosave should write now: edited since its last save, not mid-save,
  * and complete enough for the backend (both documents chosen). */
-export function needsAutosave(row: ConfigRow): boolean {
+function needsAutosave(row: ConfigRow): boolean {
   return row.rev !== row.savedRev && !row.saving && !!row.selectedConfigDocId && !!row.selectedTargetDocId;
 }
 
@@ -122,13 +122,13 @@ export function canPickDigestSubjects(isRoot: boolean, config: AgentConfig | nul
 
 /** Whether this viewer may change or run a digest binding: its author or a project
  * root (backend `require_digest_editor`). Anyone with full access may still delete it. */
-export function canEditDigestBinding(isRoot: boolean, config: AgentConfig | null, userId: string | undefined): boolean {
+function canEditDigestBinding(isRoot: boolean, config: AgentConfig | null, userId: string | undefined): boolean {
   return !config || isRoot || (!!userId && config.created_by === userId);
 }
 
 /** PUT /agent-config body. `subject_user_ids` is sent only by a viewer who may
  * pick it; null leaves the stored list as is. */
-export function agentConfigPayload(documentId: string, row: ConfigRow, pickSubjects: boolean) {
+function agentConfigPayload(documentId: string, row: ConfigRow, pickSubjects: boolean) {
   return {
     document_id: documentId,
     config_doc_id: row.selectedConfigDocId,

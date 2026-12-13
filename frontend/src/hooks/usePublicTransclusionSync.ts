@@ -33,32 +33,11 @@ import {
   linkContextChanged,
   validDocIds,
   validRefIds,
-  type TransclusionEntry,
 } from '../components/editor/live-preview';
 import { buildPublicTransclusionMap } from '../components/editor/live-preview/build-public-transclusion';
 import { parseTarget } from '../components/editor/live-preview/transclusion-grammar';
-import { setsEqual } from '../components/editor/live-preview/set-equality';
+import { setsEqual, transcludeMapsEqual } from '../components/editor/live-preview/set-equality';
 import { getPublicFileContext } from '../utils/reference-url';
-
-// Value equality for the RENDERED fields (mirrors useEditorReferenceSync).
-type EntryRender = Pick<TransclusionEntry, 'kind' | 'title' | 'content' | 'imageUrl'>;
-function entriesEqual(a: EntryRender, b: EntryRender): boolean {
-  return a.kind === b.kind
-    && a.title === b.title
-    && a.content === b.content
-    && a.imageUrl === b.imageUrl;
-}
-function mapsEqual(
-  a: ReadonlyMap<string, TransclusionEntry>,
-  b: ReadonlyMap<string, TransclusionEntry>,
-): boolean {
-  if (a.size !== b.size) return false;
-  for (const [k, v] of a) {
-    const ov = b.get(k);
-    if (!ov || !entriesEqual(v, ov)) return false;
-  }
-  return true;
-}
 
 interface UsePublicTransclusionSyncParams {
   editorViewRef: RefObject<EditorView | null>;
@@ -81,7 +60,7 @@ export function usePublicTransclusionSync({ editorViewRef }: UsePublicTransclusi
     const nextRefIds = new Set(storeReferences.map(r => r.reference_id));
     const nextDocIds = new Set(storeDocuments.map(d => d.document_id));
 
-    const unchanged = mapsEqual(transcludeMap, nextMap)
+    const unchanged = transcludeMapsEqual(transcludeMap, nextMap)
       && setsEqual(validRefIds, nextRefIds)
       && setsEqual(validDocIds, nextDocIds);
     if (unchanged) return;

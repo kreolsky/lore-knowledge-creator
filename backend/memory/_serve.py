@@ -30,7 +30,7 @@ async def _load_memory_index(db, project_id: str) -> list[dict]:
     # this query must keep ignoring them or per-target fragmentation returns under a
     # friendlier name.
 
-    # ARCH (two-channel): the index carries scalar fields only — id and title —
+    # ARCH (two-channel): the index carries scalar fields only — fact_id and title —
     # and no fact body; bodies arrive on demand via `get_memory_facts`.
     # Shipping the bodies here would pull the whole fact corpus into every portion
     # payload, which is precisely the payload the incremental run exists to keep small.
@@ -41,14 +41,14 @@ async def _load_memory_index(db, project_id: str) -> list[dict]:
         {"pid": project_id},
     )
     return [
-        {"id": r["id"], "title": r.get("title") or ""}
+        {"fact_id": r["id"], "title": r.get("title") or ""}
         for r in (rows or [])
     ]
 
 
 
 def _serve_fact(doc: dict) -> dict:
-    """One live fact as SERVED: id, title, body, and the revision marker when N > 0.
+    """One live fact as SERVED: fact_id, title, body, and the revision marker when N > 0.
 
     The marker is `revisions` (count of prior wordings on the version-history chain) +
     `last_revised_at` (the most recent supersede), attached ONLY when the fact has
@@ -62,7 +62,7 @@ def _serve_fact(doc: dict) -> dict:
     """
     mem = doc.get("mem") or {}
     served = {
-        "id": doc["id"],
+        "fact_id": doc["id"],
         "title": doc.get("title") or "",
         "text": doc.get("content") or "",
     }
@@ -114,7 +114,7 @@ def _page_facts_by_budget(
     Returns `{facts, missing, deferred}`. A fact whose body would push the call over
     MEMORY_FACTS_PAGE_CHARS lands in `deferred` NAMED — never silently dropped (a
     hidden merge candidate is the failure the duplicate gate exists to prevent). The
-    first fact is always served even if it alone fills the budget, so an `ids: [one]`
+    first fact is always served even if it alone fills the budget, so a `fact_ids: [one]`
     fetch can never come back empty.
 
     # WHY: the budget measures the SERVED page.
@@ -133,7 +133,7 @@ def _page_facts_by_budget(
         served = _serve_fact(r)
         page_chars = len(served["text"])
         if facts and total_chars + page_chars > budget_chars:
-            deferred.append({"id": doc_id, "title": served["title"]})
+            deferred.append({"fact_id": doc_id, "title": served["title"]})
             continue
         total_chars += page_chars
         facts.append(served)

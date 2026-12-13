@@ -1,6 +1,6 @@
 ---
 name: tasks
-description: Use when the user asks to work the project's task backlog or task loop, or asks what to do next, or a task is named with its status, or answers a task's question or sends a task to work. «разгреби бэклог», «возьми задачу», «что дальше по задачам», «сделай задачу», «закрой задачу», «новая задача», «создай задачу», «ответ по задаче», «в работу», «верни задачу», «какие задачи», «задачи по проекту», «поставь задачу в»; work the backlog, take a task, next task, task loop, claim a task, add a task, answer a task's question, send a task to work, list tasks, file a task into a project.
+description: Use when the user works the project's task backlog or loop — asks what to do next, names, takes, creates, closes or lists tasks, answers a task's question or sends one to work. «возьми задачу», «что дальше по задачам», «создай задачу», «закрой задачу», «ответ по задаче», «в работу», «какие задачи»; next task, take a task, add a task, answer a task's question.
 tools:
   - find_documents
   - list_tasks

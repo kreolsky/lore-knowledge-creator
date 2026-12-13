@@ -90,7 +90,7 @@ import { resolveActivePath, resolveAncestorChain } from './tree';
 import { withThreadRow } from './branches-slice';
 import { appendDraft } from './misc-slice';
 import {
-  streamCompletion, flushStreaming, emptyStreaming, hasOpenHarnessTurn, markHarnessTurnAborted,
+  streamCompletion, emptyStreaming, hasOpenHarnessTurn, markHarnessTurnAborted,
   rememberQueuedSend, forgetQueuedSend, applyReplyRecords,
 } from './streaming';
 import { rewindToLineage } from './conversation-feed';
@@ -161,7 +161,7 @@ function completionBody(get: Get, activeSessionId: string, wire: SendWire): Reco
   };
 }
 
-export async function runCompletion(set: Set, get: Get, opts: RunCompletionOpts): Promise<void> {
+async function runCompletion(set: Set, get: Get, opts: RunCompletionOpts): Promise<void> {
   const { activeSessionId } = get();
   if (!activeSessionId) return;
   // ARCH: runCompletion only ever starts on an idle chat — sendMessage sends a
@@ -212,7 +212,7 @@ export async function runCompletion(set: Set, get: Get, opts: RunCompletionOpts)
     }
   } finally {
     if (get().streaming?.controller === abortController) {
-      set(flushStreaming);
+      set({ streaming: null });
     }
     set(s => (s.liveSend?.userMsgId === opts.userMsgId ? { liveSend: null } : {}));
   }

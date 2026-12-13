@@ -1,8 +1,11 @@
 """Public share change-ping WebSocket — one anonymous socket per viewed document.
 
-The public page's liveness channel: the server sends {"type":"changed"} the
-moment a note or the text of THAT document changes, and the client answers with
-the same refetch the old 5 s poll ran. A ping, never a payload — the ONLY
+The public page's liveness channel, open for as long as the share resolves —
+comments on or off. The server sends {"type":"changed","what":"document"} the
+moment the text or tables of THAT document change, and
+{"type":"changed","what":"notes"} when its notes change (only while the share
+allows comments) or the share's settings move; the client re-reads just that
+part. A ping, never a payload — the ONLY
 anonymous projection of notes is the REST list in routes/public_notes.py, and
 forwarding member-shaped frames would author a second one beside it.
 
@@ -18,7 +21,7 @@ forwarding member-shaped frames would author a second one beside it.
 # HTTP handshake failure — onclose sees 1006, never the code — so the client
 # reads a refusal as a network blip and reconnects until give-up. An anonymous
 # ping socket allocates nothing before registration, so the accept costs one
-# frame and makes every refusal browser-visible (4003/4004/4029/4009).
+# frame and makes every refusal browser-visible (4004/4029/4009).
 
 # INVARIANT(security): access is re-proved through the SAME funnel as every
 # other anonymous read. Why: a ping is an anonymous read of "this document
@@ -41,11 +44,9 @@ from __future__ import annotations
 import json
 import logging
 
-from artifacts import is_artifact_row
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from ws_utils import receive_loop
 
-from db import fetch_one
 from event_bus import on as _bus_on
 from routes.public_share import _require_doc, clear_doc_ids_cache
 
@@ -59,7 +60,8 @@ router = APIRouter()
 MAX_PUBLIC_SOCKETS = 500
 MAX_PUBLIC_SOCKETS_PER_DOC = 50
 
-_CHANGED_FRAME = json.dumps({"type": "changed"})
+_DOCUMENT_FRAME = json.dumps({"type": "changed", "what": "document"})
+_NOTES_FRAME = json.dumps({"type": "changed", "what": "notes"})
 
 
 # ─── Registry ───────────────────────────────────────────────────────────────
@@ -72,13 +74,12 @@ class _PublicClient:
     stored project_id is the revalidation filter (events carry project_id, not
     doc sets)."""
 
-    __slots__ = ("ws", "doc_id", "project_id", "is_artifact")
+    __slots__ = ("ws", "doc_id", "project_id")
 
-    def __init__(self, ws: WebSocket, doc_id: str, project_id: str, is_artifact: bool = False):
+    def __init__(self, ws: WebSocket, doc_id: str, project_id: str):
         self.ws = ws
         self.doc_id = doc_id
         self.project_id = project_id
-        self.is_artifact = is_artifact
 
 
 _registry: dict[str, dict[int, _PublicClient]] = {}
@@ -110,31 +111,26 @@ async def _close(client: _PublicClient, code: int, reason: str) -> None:
         logger.debug("public ws close(%d) failed for doc %s", code, client.doc_id, exc_info=True)
 
 
-async def _recheck(client: _PublicClient) -> bool:
+async def _recheck(client: _PublicClient) -> dict | None:
     """Re-prove the share funnel for one socket; close and drop on failure.
 
-    Returns True when the socket may keep receiving pings. The HTTPException
-    from _require_doc (uniform 404 — no existence oracle for anonymous callers)
-    maps to close 4004; a share that still resolves but lost allow_comments
-    closes 4003 (the channel exists for notes, and for an html page); anything else is a server-side
-    fault → 1011.
+    Returns the share context while the socket may keep receiving pings, None
+    once it is closed. The HTTPException from _require_doc (uniform 404 — no
+    existence oracle for anonymous callers) maps to close 4004; anything else
+    is a server-side fault → 1011.
     """
     try:
         ctx = await _require_doc(client.doc_id)
     except HTTPException:
         await _close(client, 4004, "Not found")
         _drop(client)
-        return False
+        return None
     except Exception:
         logger.exception("public ws access recheck failed for doc %s", client.doc_id)
         await _close(client, 1011, "Internal error")
         _drop(client)
-        return False
-    if not ctx["allow_comments"] and not client.is_artifact:
-        await _close(client, 4003, "Comments off")
-        _drop(client)
-        return False
-    return True
+        return None
+    return ctx
 
 
 # ─── Trigger events → {"type":"changed"} ─────────────────────────────────────
@@ -149,22 +145,34 @@ async def _recheck(client: _PublicClient) -> bool:
 # parameter an event lacks raises TypeError, which event_bus._invoke_subscriber
 # swallows into a counter, and the ping would silently never fire.
 
-async def _on_doc_changed(entity_id: str, **_kwargs) -> None:
-    per_doc = _registry.get(entity_id)
-    if not per_doc:
-        return
-    for client in list(per_doc.values()):
-        # Each socket's re-check and send runs in its own try/except (log +
-        # close 1011): one socket's DB error or dead pipe must not stop the
-        # pings to the others on the same document.
-        try:
-            if not await _recheck(client):
-                continue
-            await client.ws.send_text(_CHANGED_FRAME)
-        except Exception:
-            logger.warning("public ws ping failed for doc %s", entity_id, exc_info=True)
-            await _close(client, 1011, "Internal error")
-            _drop(client)
+async def _ping(client: _PublicClient, frame: str, notes: bool) -> None:
+    """Re-prove the share, then send one frame to one socket.
+
+    Each socket's re-check and send runs in its own try/except (log + close
+    1011): one socket's DB error or dead pipe must not stop the pings to the
+    others on the same document.
+    """
+    try:
+        ctx = await _recheck(client)
+        # WHY: a comments-off guest is not told about note activity — the notes
+        # are members-only there, and "a note changed" is itself a read of them.
+        if ctx is None or (notes and not ctx["allow_comments"]):
+            return
+        await client.ws.send_text(frame)
+    except Exception:
+        logger.warning("public ws ping failed for doc %s", client.doc_id, exc_info=True)
+        await _close(client, 1011, "Internal error")
+        _drop(client)
+
+
+async def _on_document_changed(entity_id: str, **_kwargs) -> None:
+    for client in list(_registry.get(entity_id, {}).values()):
+        await _ping(client, _DOCUMENT_FRAME, notes=False)
+
+
+async def _on_notes_changed(entity_id: str, **_kwargs) -> None:
+    for client in list(_registry.get(entity_id, {}).values()):
+        await _ping(client, _NOTES_FRAME, notes=True)
 
 
 # ─── Revalidation events — revocations after which nothing pings ─────────────
@@ -193,17 +201,33 @@ async def _on_revalidate(project_id: str, **_kwargs) -> None:
                 _drop(client)
 
 
+async def _on_share_changed(project_id: str, **_kwargs) -> None:
+    """Revalidate, then tell every surviving guest of the project to re-read notes.
+
+    WHY ungated by allow_comments: the frame says only that a share's settings
+    moved, which a guest may know — and it is how a guest page learns that
+    comments were turned off (the notes UI goes) or on (it appears). The event
+    carries only project_id, so every guest of the project gets it, not just
+    this share's: one extra notes GET each, no content.
+    """
+    await _on_revalidate(project_id)
+    for per_doc in list(_registry.values()):
+        for client in list(per_doc.values()):
+            if client.project_id == project_id:
+                await _ping(client, _NOTES_FRAME, notes=False)
+
+
 # Subscribed with literal _bus_on("<name>", …) at MODULE level: main.py imports
 # this module at router registration, and subscribe_backplane_events()
 # (backend/main.py lifespan) subscribes only event types that already have a
 # subscriber — a deferred import would silently drop cross-process pings (a
 # worker-side write must reach a guest connected to any web process). The
 # literal form is also what tests/backend/test_event_wiring.py greps.
-_bus_on("note_session_created", _on_doc_changed)
-_bus_on("note_session_deleted", _on_doc_changed)
-_bus_on("note_message_changed", _on_doc_changed)
-_bus_on("content_flushed", _on_doc_changed)
-_bus_on("share_changed", _on_revalidate)
+_bus_on("note_session_created", _on_notes_changed)
+_bus_on("note_session_deleted", _on_notes_changed)
+_bus_on("note_message_changed", _on_notes_changed)
+_bus_on("content_flushed", _on_document_changed)
+_bus_on("share_changed", _on_share_changed)
 _bus_on("document_deleted", _on_revalidate)
 _bus_on("documents_deleted_batch", _on_revalidate)
 _bus_on("document_moved", _on_revalidate)
@@ -215,7 +239,7 @@ _bus_on("project_deleted", _on_revalidate)
 
 @router.websocket("/ws/public/doc/{document_id}")
 async def public_doc_ws(ws: WebSocket, document_id: str):
-    """Anonymous change-ping socket for ONE shared document (comments on, or an html page)."""
+    """Anonymous change-ping socket for ONE shared document."""
     # WHY accept first: see ARCH(accept-then-refuse) in the module docstring —
     # the refusal codes must be browser-visible, and a pre-accept close is a
     # 1006 handshake failure in every real browser.
@@ -229,21 +253,13 @@ async def public_doc_ws(ws: WebSocket, document_id: str):
         logger.exception("public ws access check failed for %s", document_id)
         await ws.close(code=1011, reason="Internal error")
         return
-    # WHY: the channel exists for notes AND for an html artifact — a page has
-    # no notes, and the ping is the only way its frame learns of an edit (the
-    # guest has no Yjs). An artifact never changes kind (move refuses
-    # conversion), so the flag is read once here, not per ping.
-    is_artifact = is_artifact_row(await fetch_one("documents", document_id))
-    if not ctx["allow_comments"] and not is_artifact:
-        await ws.close(code=4003, reason="Comments off")
-        return
     per_doc = _registry.setdefault(document_id, {})
     if len(per_doc) >= MAX_PUBLIC_SOCKETS_PER_DOC or _total_sockets() >= MAX_PUBLIC_SOCKETS:
         if not per_doc:
             _registry.pop(document_id, None)
         await ws.close(code=4029, reason="Too many sockets")
         return
-    client = _PublicClient(ws, document_id, str(ctx["project_id"]), is_artifact)
+    client = _PublicClient(ws, document_id, str(ctx["project_id"]))
     per_doc[id(ws)] = client
     await ws.send_text(json.dumps({"type": "init"}))
     try:
