@@ -22,6 +22,7 @@ import { useAppStore } from '../store/app-store';
 import { useUIStore, selectChatMode } from '../store/ui-store';
 import { useImageDropHandlers } from '../hooks/useImageDropHandlers';
 import { registerLogoutHandler } from '../store/logout-handlers';
+import { sendTelemetry } from '../telemetry/telemetry';
 import {
   isChatScopeLoaded,
   markChatScopeLoaded,
@@ -90,7 +91,19 @@ export function ChatPanel() {
     // and a document-less listing is gated on the project (server).
     if (!projectId || (!documentId && !chatMode)) return;
     // Load once per project; document switches within a project are a no-op.
-    if (isChatScopeLoaded(projectId)) return;
+    if (isChatScopeLoaded(projectId)) {
+      const { sessions, chatScopeLoading, activeSessionId: active } = useChatStore.getState();
+      // WHY: "loaded" with nothing listed is either a genuinely empty project or a
+      // store wiped behind the tracker's back (the empty-history-until-F5 report);
+      // the server log tells the two apart by what preceded it (client/chat-reset).
+      if (sessions.length === 0 && !chatScopeLoading) {
+        sendTelemetry({
+          category: 'client', kind: 'chat-scope-empty', project_id: projectId,
+          detail: { active_session: active, document: documentId ?? null },
+        });
+      }
+      return;
+    }
     markChatScopeLoaded(projectId);
     loadSessions(projectId, documentId);
   }, [projectId, documentId, chatMode, loadSessions]);

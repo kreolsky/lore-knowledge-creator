@@ -877,6 +877,23 @@ body.is-resizing * { transition: none !important; }
    exception to the square rule outside Modal. A class, because --radius-full is 0
    in @theme (so `rounded-full` is square) and the styling gate bars `rounded-[`. */
 .scroll-to-bottom-btn { border-radius: 50%; }
+/* WHY: the phone composer's floating mic is round by operator request (voice-first
+   composer), sized as a thumb target; a live take shows as its level ring. */
+.voice-fab { position: relative; touch-action: none; }
+/* The level ring: each bar's bottom sits on the button's centre and is rotated +
+   pushed outward by VoiceFab (runtime transform); scaleY grows it away from the button. */
+.voice-fab-ring { position: absolute; inset: 0; pointer-events: none; }
+.voice-fab-bar {
+  position: absolute; left: 50%; top: 50%; width: 3px;
+  margin-left: -1.5px; transform-origin: 50% 100%;
+  background: var(--red);
+}
+.voice-fab > button { width: 56px; height: 56px; border-radius: 50%; }
+/* WHY: the phone composer's send is a fixed 60px square (= VOICE_ROW_PX in
+   ChatComposer), bottom-aligned while the field grows — operator request; a slot
+   layout, since Button has closed props. */
+.composer-send-square { display: flex; flex-shrink: 0; }
+.composer-send-square > button { width: 60px; height: 60px; }
 /* WHY: doubled class outranks IconButton's accent fill; colour matches the own-message bubble. */
 .scroll-to-bottom-btn.scroll-to-bottom-btn {
   background-color: var(--warm-strong);

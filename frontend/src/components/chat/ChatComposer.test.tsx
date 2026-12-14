@@ -48,12 +48,12 @@ describe('ChatComposer — compact (phone) layout', () => {
     unmount();
   });
 
-  it('compact: no drag-resizer, a two-row textarea, Stop is an icon-only square', () => {
+  it('compact: no drag-resizer, a one-row voice-first field at the send height, Stop is an icon-only square', () => {
     useUIStore.setState({ compactLayout: true });
     const onStop = vi.fn();
     const { host, unmount } = mount({ isStreaming: true, onStop });
     expect(host.querySelector('.resizer-v')).toBeNull();
-    expect(host.querySelector('textarea')?.getAttribute('rows')).toBe('2');
+    expect(host.querySelector('textarea')?.getAttribute('rows')).toBe('1');
     const stop = host.querySelector('button[title="stop"]') as HTMLButtonElement;
     expect(stop.textContent).toBe('');
     act(() => stop.click());

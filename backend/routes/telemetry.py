@@ -33,6 +33,8 @@ MAX_BATCH = 50
 # kinds that warrant an at-a-glance WARNING in lore.collab.client (prod-debug signal)
 _WARN_COLLAB_KINDS = {"close", "gave-up", "server-reap", "edit-dead-doc", "edit-unsent"}
 _WARN_PERF_KINDS = {"lag", "history-large"}
+# The chat store wiped behind the panel's scope tracker (empty history until F5).
+_WARN_CLIENT_KINDS = {"chat-reset", "chat-scope-empty"}
 
 
 class TelemetryEvent(BaseModel):
@@ -53,6 +55,8 @@ def _should_warn(ev: TelemetryEvent) -> bool:
         return ev.kind in _WARN_COLLAB_KINDS
     if ev.category == "perf":
         return ev.kind in _WARN_PERF_KINDS
+    if ev.category == "client":
+        return ev.kind in _WARN_CLIENT_KINDS
     return False
 
 

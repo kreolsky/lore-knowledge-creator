@@ -21,3 +21,12 @@ export function insertAtCaret(value: string, insert: string, el: HTMLTextAreaEle
   const head = before + lead + insert;
   return { text: head + trail + after, caret: head.length };
 }
+
+/**
+ * Where a dictated take lands. On a phone layout the caret of an unfocused field is
+ * invisible (keyboard closed), so the take APPENDS there (null target); a focused field,
+ * or any field on a wide layout, takes it at the caret.
+ */
+export function dictationTarget(el: HTMLTextAreaElement | null, compactLayout: boolean): HTMLTextAreaElement | null {
+  return compactLayout && el && document.activeElement !== el ? null : el;
+}

@@ -18,6 +18,8 @@ import { startOpusRecorder } from './useAudioRecorder';
 export function useSimpleVoiceRecording(onTranscribed: (text: string) => void) {
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  // The live mic stream while recording — the compact composer draws its level meter from it.
+  const [stream, setStream] = useState<MediaStream | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const cancelledRef = useRef(false);
@@ -27,14 +29,15 @@ export function useSimpleVoiceRecording(onTranscribed: (text: string) => void) {
     if (recording) {
       mediaRecorderRef.current?.stop();
       setRecording(false);
+      setStream(null);
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
       chunksRef.current = [];
-      const recorder = startOpusRecorder(stream, chunk => chunksRef.current.push(chunk));
+      const recorder = startOpusRecorder(micStream, chunk => chunksRef.current.push(chunk));
       recorder.onstop = async () => {
-        stream.getTracks().forEach(tr => tr.stop());
+        micStream.getTracks().forEach(tr => tr.stop());
         if (cancelledRef.current) {
           cancelledRef.current = false;
           chunksRef.current = [];
@@ -70,6 +73,7 @@ export function useSimpleVoiceRecording(onTranscribed: (text: string) => void) {
         }
       };
       mediaRecorderRef.current = recorder;
+      setStream(micStream);
       setRecording(true);
     } catch (e) {
       console.error('Mic access denied:', e);
@@ -82,7 +86,8 @@ export function useSimpleVoiceRecording(onTranscribed: (text: string) => void) {
     cancelledRef.current = true;
     mediaRecorderRef.current.stop();
     setRecording(false);
+    setStream(null);
   }, []);
 
-  return { recording, transcribing, toggleRecording, cancelRecording };
+  return { recording, transcribing, stream, toggleRecording, cancelRecording };
 }

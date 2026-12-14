@@ -12,16 +12,18 @@ import { copyWithToast } from './chat/shared/copy';
 import { useNoteChatStore, noteAttachSurface } from '../store/note-chat-store';
 import { exitNoteThread } from '../store/note-exit';
 import { useAppStore } from '../store/app-store';
+import { useUIStore } from '../store/ui-store';
 import { useIsProjectOwner } from '../hooks/useIsProjectOwner';
 import { useTranslation } from '../i18n';
 import { useSimpleVoiceRecording } from '../hooks/useSimpleVoiceRecording';
 import { attachImage } from '../chat/attach-image';
-import { insertAtCaret } from '../utils/insert-at-caret';
+import { insertAtCaret, dictationTarget } from '../utils/insert-at-caret';
 
 const STICK_EPSILON = 48;
 
 export function NoteChatView() {
   const { t } = useTranslation();
+  const compactLayout = useUIStore(s => s.compactLayout);
   const messages = useNoteChatStore(s => s.messages);
   const messagesLoading = useNoteChatStore(s => s.messagesLoading);
   // WHY: the button shows ONLY while a committed page hit the backend's 200-row
@@ -89,11 +91,12 @@ export function NoteChatView() {
     const { activeSessionId: sid, drafts, setDraftForSession: set } = useNoteChatStore.getState();
     if (!sid) return;
     const el = textareaRef.current;
-    const { text: next, caret } = insertAtCaret(drafts[sid] ?? '', transcribed, el);
+    const target = dictationTarget(el, useUIStore.getState().compactLayout);
+    const { text: next, caret } = insertAtCaret(drafts[sid] ?? '', transcribed, target);
     set(sid, next);
-    requestAnimationFrame(() => el?.setSelectionRange(caret, caret));
+    requestAnimationFrame(() => target?.setSelectionRange(caret, caret));
   }, []);
-  const { recording, transcribing, toggleRecording, cancelRecording } = useSimpleVoiceRecording(onTranscribed);
+  const { recording, transcribing, stream: recordingStream, toggleRecording, cancelRecording } = useSimpleVoiceRecording(onTranscribed);
   // see SYSTEM: capability-tiers — the note mic is voice-gated: ChatComposer hides
   // the mic when onToggleRecording is undefined, so a non-voice account
   // (can_voice === false) gets no trigger (the server 403 on /transcribe is
@@ -111,7 +114,8 @@ export function NoteChatView() {
     // draft restore on send failure is out of scope, mirrors the prior UX).
     setDraftForSession(sid, '');
     clearPendingImages();
-    textareaRef.current?.focus();
+    // WHY not on a phone: focus pops the keyboard over the thread after a voice send.
+    if (!useUIStore.getState().compactLayout) textareaRef.current?.focus();
   }, [text, images, pressingImages, sendMessage, clearPendingImages, setDraftForSession]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
@@ -229,11 +233,13 @@ export function NoteChatView() {
         onPaste={handlePaste}
         isStreaming={false}
         canSend={text.trim().length > 0 && pressingImages === 0}
-        placeholder={t('noteChatPlaceholder')}
+        // WHY: a phone has no {mod}Enter — the hotkey hint is noise there.
+        placeholder={compactLayout ? t('noteChatPlaceholderCompact') : t('noteChatPlaceholder')}
         recording={canVoice ? recording : false}
         transcribing={transcribing}
         onToggleRecording={canVoice ? toggleRecording : undefined}
         onCancelRecording={cancelRecording}
+        recordingStream={recordingStream}
         images={images}
         onRemoveImage={removePendingImage}
         imageMeta={imageMeta}

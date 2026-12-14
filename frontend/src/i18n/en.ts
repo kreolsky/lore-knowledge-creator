@@ -544,6 +544,8 @@ export const en = {
   voiceInput: 'Voice input',
   chatPlaceholder: 'Type a message... ({mod}Enter to send)',
   chatPlaceholderNew: 'Type a message to start a new chat ({mod}Enter to send)',
+  chatPlaceholderCompact: 'Type a message...',
+  chatPlaceholderNewCompact: 'Type a message to start a new chat',
   chatEmptyHint: 'Start a conversation by typing a message below.',
   chatSortByProximity: 'Sort by proximity to this document',
   chatSortByRecency: 'Sort by recent activity',
@@ -1253,6 +1255,7 @@ export const en = {
 
   // note-chat
   noteChatPlaceholder: 'Write a comment... ({mod}Enter to send)',
+  noteChatPlaceholderCompact: 'Write a comment...',
 
   // project settings
   settingsVoiceTitle: 'Voice Recording',

@@ -543,6 +543,8 @@ export const ru: Record<TranslationKey, string> = {
   voiceInput: 'Голосовой ввод',
   chatPlaceholder: 'Введите сообщение... ({mod}Enter — отправить)',
   chatPlaceholderNew: 'Введите сообщение для нового чата ({mod}Enter — отправить)',
+  chatPlaceholderCompact: 'Введите сообщение...',
+  chatPlaceholderNewCompact: 'Введите сообщение для нового чата',
   chatEmptyHint: 'Начните диалог, введя сообщение ниже.',
   chatSortByProximity: 'Сортировать по близости к документу',
   chatSortByRecency: 'Сортировать по времени',
@@ -1249,6 +1251,7 @@ export const ru: Record<TranslationKey, string> = {
 
   // note-chat
   noteChatPlaceholder: 'Напишите комментарий... ({mod}Enter — отправить)',
+  noteChatPlaceholderCompact: 'Напишите комментарий...',
 
   // project settings
   settingsVoiceTitle: 'Голосовые записи',

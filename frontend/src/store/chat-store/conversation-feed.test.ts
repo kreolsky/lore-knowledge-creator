@@ -174,6 +174,33 @@ describe('live turn placement', () => {
     expect(end.mock.calls[0][0].turnRows).toEqual({ 0: 'a1', 1: 'a2' });
   });
 
+  // TEST-WHY: recurring-regression — prod chat 592aa635: dsh's context pruning rewrites turn 1's tool result (surfaceOp replace, data.turn 1) at turn 2's start, and binding it moved the whole first answer into the second reply, live and on reload.
+  it('a pruning rewrite of an earlier turn\'s node never binds that turn to the current row', () => {
+    const call = DSH('tool/call', 3, { turn: 0, step: 0, callId: 'c1', name: 'generate_image', arguments: '{}' });
+    const result = (seq: number, text: string, surfaceOp: unknown) => DSH('tool/result', seq, {
+      turn: 0, step: 0, message: { role: 'tool', source: { kind: 'tool', callId: 'c1' }, toolCallId: 'c1', content: [{ type: 'text', text }], isError: false, id: 'r1' },
+    }, { surfaceOp });
+    const turn0 = [DSH('turn/start', 2, { turn: 0 }), call, result(4, 'generating', 'append'), ASSISTANT(5, 'One'),
+      DSH('turn/end', 6, { turn: 0, reason: { kind: 'completed' } })];
+    const turn1 = [DSH('turn/start', 8, { turn: 1 }), result(9, '[result removed]', { op: 'replace', startSeq: 4, endSeq: 4 }),
+      ASSISTANT(10, 'Two', { turn: 1, step: 0 }), DSH('turn/end', 11, { turn: 1, reason: { kind: 'completed' } })];
+    // Reload.
+    const reload = vi.fn();
+    replaceWindowFromRows([{ message_id: 'a1', frames: turn0 }, { message_id: 'a2', frames: turn1 }], 's1', reload);
+    expect(reload.mock.calls[0][0].turnRows).toEqual({ 0: 'a1', 1: 'a2' });
+    // Live.
+    clearFeed(vi.fn());
+    const feed = (f: Record<string, unknown>) => feedFrame(f, 's2', vi.fn());
+    beginTurn('s2', vi.fn());
+    turn0.forEach(feed);
+    endTurn('s2', 'a1', vi.fn());
+    beginTurn('s2', vi.fn());
+    turn1.forEach(feed);
+    const end = vi.fn();
+    endTurn('s2', 'a2', end);
+    expect(end.mock.calls[0][0].turnRows).toEqual({ 0: 'a1', 1: 'a2' });
+  });
+
   it('a reload window rebuilds the placement and publishes the whole conversation', () => {
     const rows = [
       { message_id: 'a1', frames: [

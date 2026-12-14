@@ -9,6 +9,7 @@
 from agent.context import get_agent_context
 from api_key_auth import agent_author_name
 from artifacts import ARTIFACT_MEDIA_TYPE, assert_artifact_creatable
+from documents.service import assert_parent_valid
 from fastapi import Depends, HTTPException
 
 from models import ToolCreateDocument
@@ -97,6 +98,10 @@ async def tool_create_document(
     # the is_system cell. MCP force-auto applies elsewhere (a read-write key's
     # create always applies) and is refused there.
     parent_id = resolve_scoped_parent(ctx.get("scope_root"), body.parent_id)
+    # WHY here, before the apply-mode resolution: a confirm-mode call is parked on
+    # an approval card, so a parent that cannot take the create (missing, foreign,
+    # a reference) must fail now — not after the person has clicked «allow».
+    await assert_parent_valid(parent_id, ctx["project_id"], for_reference=body.is_reference)
     await reject_memory_parent(parent_id, ctx["project_id"])
     decision = await _resolve_apply_or_force(
         ctx, ui_preference=body.apply.value,

@@ -31,11 +31,10 @@ vi.mock('../store/app-store', () => ({
 // The shared exit path runs against the REAL note-store + note-chat-store;
 // only ui-store stays mocked, with a hoisted spy for the restore call.
 const { setRightPanelTabMock } = vi.hoisted(() => ({ setRightPanelTabMock: vi.fn() }));
-vi.mock('../store/ui-store', () => ({
-  useUIStore: {
-    getState: () => ({ setRightPanelTab: setRightPanelTabMock, getRefOpenMode: () => 'center' }),
-  },
-}));
+vi.mock('../store/ui-store', () => {
+  const state = () => ({ setRightPanelTab: setRightPanelTabMock, getRefOpenMode: () => 'center', compactLayout: false });
+  return { useUIStore: Object.assign((sel: (s: ReturnType<typeof state>) => unknown) => sel(state()), { getState: state }) };
+});
 vi.mock('../api/client', () => ({
   apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));

@@ -18,7 +18,7 @@ import { useSimpleVoiceRecording } from '../../hooks/useSimpleVoiceRecording';
 
 import { canSend as computeCanSend } from '../../chat/send-gate';
 import { on, off, emit } from '../../events';
-import { insertAtCaret } from '../../utils/insert-at-caret';
+import { insertAtCaret, dictationTarget } from '../../utils/insert-at-caret';
 import type { LinkTarget } from '../../events/event-types';
 import { contextNudgeCrossed, contextNudgeThresholds } from '../../utils/context-nudge';
 import { attachImage } from '../../chat/attach-image';
@@ -41,11 +41,12 @@ export function ChatInput() {
   // concurrent with typing). The caret is restored after the controlled value re-renders.
   const onTranscribed = useCallback((transcribed: string) => {
     const el = textareaRef.current;
-    const { text: next, caret } = insertAtCaret(useChatStore.getState().draft, transcribed, el);
+    const target = dictationTarget(el, useUIStore.getState().compactLayout);
+    const { text: next, caret } = insertAtCaret(useChatStore.getState().draft, transcribed, target);
     useChatStore.getState().setDraft(next);
-    requestAnimationFrame(() => el?.setSelectionRange(caret, caret));
+    requestAnimationFrame(() => target?.setSelectionRange(caret, caret));
   }, []);
-  const { recording, transcribing, toggleRecording, cancelRecording } = useSimpleVoiceRecording(onTranscribed);
+  const { recording, transcribing, stream: recordingStream, toggleRecording, cancelRecording } = useSimpleVoiceRecording(onTranscribed);
 
   // Busy = this tab's turn slot OR dsh running the chat (a turn of another
   // tab, or the gap between two queued turns): Stop shows and stops either.
@@ -594,11 +595,15 @@ export function ChatInput() {
       onPaste={handlePaste}
       isStreaming={isStreaming}
       canSend={canSend}
-      placeholder={activeSessionId ? t('chatPlaceholder') : t('chatPlaceholderNew')}
+      // WHY: a phone has no {mod}Enter — the hotkey hint is noise there.
+      placeholder={compactLayout
+        ? (activeSessionId ? t('chatPlaceholderCompact') : t('chatPlaceholderNewCompact'))
+        : (activeSessionId ? t('chatPlaceholder') : t('chatPlaceholderNew'))}
       recording={recording}
       transcribing={transcribing}
       onToggleRecording={toggleRecording}
       onCancelRecording={cancelRecording}
+      recordingStream={recordingStream}
       images={images}
       onRemoveImage={removePendingImage}
       imageMeta={imageMeta}

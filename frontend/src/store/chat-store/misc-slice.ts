@@ -4,6 +4,7 @@ import { useAppStore } from '../app-store';
 import { t } from '../../i18n';
 import type { ChatState, Set, Get } from './types';
 import { clearChatCaches } from './reset-registry';
+import { sendTelemetry } from '../../telemetry/telemetry';
 import { createPendingImagesSlice } from './pending-images';
 
 // Floor cap when neither the /models context_windows map nor the session's
@@ -138,6 +139,13 @@ export function createMiscSlice(set: Set, get: Get): MiscSlice {
     },
 
     reset() {
+      // WHY: a reset drops every listed chat while the panel's scope tracker stays
+      // "loaded" (only logout clears it), so a stray caller shows an empty history
+      // until F5 — the stack names that caller in the server log.
+      sendTelemetry({
+        category: 'client', kind: 'chat-reset',
+        detail: { sessions: get().sessions.length, stack: (new Error().stack ?? '').slice(0, 1500) },
+      });
       memoryPersonasToken++;
       const controller = get().streaming?.controller ?? null;
       if (controller) controller.abort();

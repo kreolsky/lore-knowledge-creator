@@ -407,6 +407,22 @@ function frameTurn(frame: Record<string, unknown>): number | null {
 }
 
 /**
+ * The turn a frame proves a row OWNS: `frameTurn`, except for a dsh surface
+ * rewrite (`surfaceOp: {op:'replace'}`), which yields null.
+ *
+ * INVARIANT(corruption): a replace frame never binds its turn to a row.
+ * Why: dsh rewrites an EARLIER turn's node in place (context pruning swaps a
+ * past tool result for "[result removed…]" at the next turn's start) and the
+ * rewrite keeps the old turn number — read as ownership, it moved the whole
+ * previous answer into the next reply.
+ */
+function ownerTurn(frame: Record<string, unknown>): number | null {
+  const op = frame.surfaceOp as { op?: unknown } | string | undefined;
+  if (typeof op === 'object' && op !== null && op.op === 'replace') return null;
+  return frameTurn(frame);
+}
+
+/**
  * Build one feed — the assembler and every piece of placement state it
  * publishes. See ConversationFeed for the method contracts.
  */
@@ -474,7 +490,7 @@ export function createFeed(): ConversationFeed {
    * handoff test). Never placement: placement is the node's own `location`. */
   function trackTurn(frame: Record<string, unknown>, index: number): void {
     if (frame.type !== 'dsh_event') return;
-    const turn = frameTurn(frame);
+    const turn = ownerTurn(frame);
     if (turn === null) return;
     if (feed.liveStart !== null) feed.liveTurns.add(turn);
     if (frame.kind === 'turn/start') {
@@ -817,7 +833,7 @@ export function createFeed(): ConversationFeed {
         // WHY dsh events only: a lore mint can sit in ANOTHER row's frames (a
         // detached image-gen card replays with the row that was open when it
         // finished), so only dsh's own events say which row a turn belongs to.
-        const turn = type === 'dsh_event' ? frameTurn(frame) : null;
+        const turn = type === 'dsh_event' ? ownerTurn(frame) : null;
         if (mid !== null && turn !== null) feed.turnRows[turn] = mid;
         feed.tailSeq = Math.max(feed.tailSeq, seq);
         const kind = type === 'dsh_event' ? String(frame.kind ?? 'dsh') : type;

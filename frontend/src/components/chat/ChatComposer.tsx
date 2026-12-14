@@ -6,7 +6,7 @@
 // chat keeps a thin wrapper that reads its store and forwards props/slots.
 // SYSTEM: chat-composer — shared input composer (resize + textarea + slots)
 
-import { type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { Send, Square } from 'lucide-react';
 import { Button, FieldTextarea } from '../ui';
 import { useVerticalDragResize } from '../../hooks/useVerticalDragResize';
@@ -18,6 +18,7 @@ import type { PendingFile } from '../../store/chat-store/types';
 import type { PressedImageMeta } from '../../chat/attach-image';
 import { QueuedChips } from './shared/QueuedChips';
 import { ScrollToBottomButton } from './shared/ScrollToBottomButton';
+import { VoiceFab } from './shared/VoiceFab';
 import type { QueuedMessage } from '../../chat/inbox-queue';
 
 interface Props {
@@ -44,6 +45,8 @@ interface Props {
   onToggleRecording?: () => void;
   // Escape while recording discards the take (no transcription).
   onCancelRecording?: () => void;
+  /** The live mic stream while recording — the compact layout's level ring around the mic reads it. */
+  recordingStream?: MediaStream | null;
   // Attachments
   images: string[];
   onRemoveImage: (index: number) => void;
@@ -71,6 +74,10 @@ interface Props {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
 }
 
+// The phone composer's row height: the square send button and the empty field.
+const VOICE_ROW_PX = 60;
+const MAX_GROW_LINES = 5;
+
 export function ChatComposer({
   variant,
   highlight = false,
@@ -89,6 +96,7 @@ export function ChatComposer({
   transcribing = false,
   onToggleRecording,
   onCancelRecording,
+  recordingStream = null,
   images,
   onRemoveImage,
   imageMeta,
@@ -127,6 +135,51 @@ export function ChatComposer({
       ? 'border-[var(--warm-sep)]'
       : 'border-border';
 
+  // Send pressed WHILE recording (compact layout): stop, transcribe, then send what
+  // the transcription produced. Armed until the transcription finishes; sends only if
+  // the draft changed — a failed or empty take (toasted by the hook) sends nothing.
+  // WHY an effect on the props, not a callback from the hook: onSend reads the draft
+  // through the host's closure, which is fresh only on the render that carries it.
+  const sendAfterTake = useRef<{ phase: 'armed' | 'transcribing'; draft: string } | null>(null);
+  useEffect(() => {
+    const pending = sendAfterTake.current;
+    if (!pending) return;
+    if (transcribing) { pending.phase = 'transcribing'; return; }
+    if (pending.phase !== 'transcribing') return;
+    sendAfterTake.current = null;
+    if (value !== pending.draft) onSend();
+  }, [transcribing, value, onSend]);
+  const stopAndSend = () => {
+    sendAfterTake.current = { phase: 'armed', draft: value };
+    onToggleRecording?.();
+  };
+  const toggleTake = () => {
+    if (!recording) sendAfterTake.current = null;
+    onToggleRecording?.();
+  };
+  // The compact (phone) composer is voice-first: a floating round mic that carries its
+  // own level ring while recording, a square send beside the field.
+  const voiceFirst = compactLayout && !!onToggleRecording;
+  // WHY auto-grow on the phone: the field opens at the send button's height (one
+  // square) and grows with the text up to five lines, then scrolls. A take never
+  // touches the field — its level ring lives around the floating mic.
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!voiceFirst || !el) return;
+    const cs = getComputedStyle(el);
+    const chrome = el.offsetHeight - el.clientHeight + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+    const max = parseFloat(cs.lineHeight) * MAX_GROW_LINES + chrome;
+    // WHY minHeight here: FieldTextarea's 80px floor is the wide composer's; the phone
+    // field opens at VOICE_ROW_PX, and FieldTextarea has closed styling props.
+    el.style.minHeight = `${VOICE_ROW_PX}px`;
+    // WHY empty → the floor, not scrollHeight: the browser measures a wrapped
+    // placeholder, which would open the empty field taller than the button.
+    el.style.height = 'auto';
+    const grown = value ? el.scrollHeight + el.offsetHeight - el.clientHeight : 0;
+    el.style.height = `${Math.min(Math.max(grown, VOICE_ROW_PX), max)}px`;
+    return () => { el.style.minHeight = ''; el.style.height = ''; };
+  }, [voiceFirst, value, textareaRef]);
+
   // WHY: Escape lives on the composer wrapper, not the textarea, so it fires from
   // any focused control inside it — after a click the mic button holds focus.
   // One action per press: a recording is discarded first (the turn keeps
@@ -148,7 +201,7 @@ export function ChatComposer({
     <>
       {/* Queued follow-ups sit ABOVE the divider, in the message stream's column —
           they are pending user bubbles, not composer controls. */}
-      {((queued && onRemoveQueued) || onScrollToBottom) && (
+      {((queued && onRemoveQueued) || onScrollToBottom || voiceFirst) && (
         // Zero-height anchor: the strip is absolutely positioned so it OVERLAYS the
         // message stream instead of pushing it up — the agent's answer shows through
         // the translucent plates.
@@ -158,7 +211,18 @@ export function ChatComposer({
         // clicks/wheel meant for the messages underneath; controls opt back in.
         <div className="relative z-10 flex-shrink-0">
           <div className="absolute bottom-0 left-0 right-0 px-3 pb-2 flex flex-col items-end gap-2 pointer-events-none">
-            {onScrollToBottom && <ScrollToBottomButton onClick={onScrollToBottom} />}
+            {voiceFirst ? (
+              // WHY the mic centred and the jump button pinned right in ONE row: both
+              // float over the stream's bottom edge and must never cover each other.
+              <div className="self-stretch relative flex justify-center">
+                <VoiceFab recording={recording} transcribing={transcribing} stream={recordingStream} onToggle={toggleTake} />
+                {onScrollToBottom && (
+                  <div className="absolute right-0 bottom-0">
+                    <ScrollToBottomButton onClick={onScrollToBottom} />
+                  </div>
+                )}
+              </div>
+            ) : onScrollToBottom && <ScrollToBottomButton onClick={onScrollToBottom} />}
             {queued && onRemoveQueued && (
               <div className="self-stretch pointer-events-auto">
                 <QueuedChips queued={queued} onRemove={onRemoveQueued} />
@@ -191,8 +255,8 @@ export function ChatComposer({
             {warnings}
           </div>
 
-          {/* Textarea fills the drag-resized height (no auto-grow). */}
-          <div className={compactLayout ? 'px-3' : 'px-3 flex-1 min-h-[60px]'}>
+          {/* Wide: the textarea fills the drag-resized height (no auto-grow). Phone: it auto-grows (see the layout effect above). */}
+          <div className={voiceFirst ? `px-3 flex items-end gap-2${leftControls ? '' : ' pb-3'}` : compactLayout ? 'px-3' : 'px-3 flex-1 min-h-[60px]'}>
             <FieldTextarea
               ref={textareaRef}
               value={value}
@@ -203,13 +267,39 @@ export function ChatComposer({
               disabled={disabled}
               maxLength={maxLength}
               highlight={highlight}
-              rows={compactLayout ? 2 : undefined}
-              className={compactLayout ? 'block w-full !resize-none' : 'block w-full h-full !resize-none'}
+              rows={voiceFirst ? 1 : compactLayout ? 2 : undefined}
+              className={voiceFirst ? 'block flex-1 min-w-0 !resize-none' : compactLayout ? 'block w-full !resize-none' : 'block w-full h-full !resize-none'}
             />
+            {voiceFirst && (
+              // WHY a wrapper class: Button has closed props; the square send is a layout
+              // of its slot (VOICE_ROW_PX), not a new Button size.
+              <div className="composer-send-square">
+                {isStreaming && onStop && value.trim().length === 0 && !recording ? (
+                  <Button variant="danger" size="md-square" onClick={onStop} title={t('stop')}>
+                    <Square size={18} />
+                  </Button>
+                ) : (
+                  <Button
+                    variant="primary"
+                    size="md-square"
+                    onClick={recording ? stopAndSend : onSend}
+                    disabled={transcribing || (!recording && !canSend)}
+                    title={t('send')}
+                  >
+                    <Send size={18} />
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Bottom row: AI selectors (left), mic + send/stop (right) */}
-          <div className="px-3 pb-3 flex-shrink-0">
+          {/* WHY: on the phone the bottom row keeps only the selectors — the mic floats
+              and send sits beside the field. */}
+          {voiceFirst && leftControls && (
+            <div className="px-3 pb-3 flex-shrink-0 flex items-center gap-2">{leftControls}</div>
+          )}
+          {!voiceFirst && <div className="px-3 pb-3 flex-shrink-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex-1 min-w-0 flex items-center gap-2">
                 {leftControls}
@@ -256,7 +346,7 @@ export function ChatComposer({
                   )
                 )}              </div>
             </div>
-          </div>
+          </div>}
         </div>
       </div>
     </>
