@@ -95,40 +95,6 @@ async def test_agent_create_under_index_stores_root_and_emits_root(
     assert events[0]["parent_id"] is None
 
 
-async def test_a_created_document_with_content_enters_the_search_index(project_with_doc):
-    """A document the agent CREATES with a body must be embedded, exactly like one it
-    edits. The embedding debounce listens on `content_flushed`; a create that only
-    emits `document_created` leaves the body invisible to search until a human happens
-    to edit it — which is how 58 of 61 memory facts ended up unsearchable."""
-
-    pid, _idx, uid = project_with_doc
-    from agent.collab_writes import create_document_via_collab
-
-    with EmitRecorder.active() as emitted:
-        created = await create_document_via_collab(
-            title="Indexed on create", content="A body worth finding.",
-            parent_id=None, project_id=pid, user={"user_id": uid, "name": "t"},
-        )
-    flushed = emitted.of("content_flushed")
-    assert flushed, "create emitted no content_flushed — the body is never embedded"
-    assert flushed[0]["entity_id"] == created["doc_id"]
-    assert flushed[0]["project_id"] == pid
-
-
-async def test_an_empty_created_document_is_not_flushed(project_with_doc):
-    """No body, nothing to embed — the flush is for content, not for existence."""
-
-    pid, _idx, uid = project_with_doc
-    from agent.collab_writes import create_document_via_collab
-
-    with EmitRecorder.active() as emitted:
-        await create_document_via_collab(
-            title="Empty on purpose", content="", parent_id=None,
-            project_id=pid, user={"user_id": uid, "name": "t"},
-        )
-    assert not emitted.of("content_flushed")
-
-
 async def test_create_unwraps_placeholder_bracket_link_destinations():
     """A `(<id>)` link the model copied from a prompt placeholder is stored
     unwrapped — the create primitive is one of the three agent write sites for

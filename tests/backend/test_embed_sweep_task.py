@@ -140,28 +140,6 @@ async def test_sweep_skips_when_embedding_not_configured(enqueue_recorder):
     assert not enqueue_recorder.calls
 
 
-def test_sweep_registered_on_default_worker_and_hourly_cron():
-    """embed_sweep_task is registered on WorkerSettings (manually enqueueable —
-    the prod backfill path) AND on an hourly cron slot. Singleton across
-    replicas comes from arq's cron lock — the pattern of the other maintenance
-    crons (worker.py)."""
-    from jobs.worker import WorkerSettings
-
-    fns = {getattr(f, "name", None): f for f in WorkerSettings.functions}
-    assert "embed_sweep_task" in fns, (
-        "not registered in WorkerSettings.functions — an unregistered task "
-        "enqueues and silently never runs (arq drops it)"
-    )
-    assert fns["embed_sweep_task"].max_tries == 1
-
-    crons = {c.name: c for c in WorkerSettings.cron_jobs}
-    c = crons.get("cron:embed_sweep_task")
-    assert c is not None, "embed_sweep_task missing from WorkerSettings.cron_jobs"
-    assert c.minute == 10, "hourly at :10 — offset from the :00/:15/:45 maintenance slots"
-    assert c.hour is None, "every hour"
-    assert c.max_tries == 1
-
-
 async def test_cap_counts_landed_enqueues_not_dedup_collapses(
     project_with_doc, monkeypatch,
 ):

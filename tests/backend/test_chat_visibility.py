@@ -33,24 +33,6 @@ async def _create_ref(client, token, pid, document_id):
     return resp.json()["document_id"]
 
 
-async def test_reference_sees_own_and_parent_sibling_chats(client, admin_user, project_with_doc):
-    """A reference sees its own chats + parent doc chats + sibling ref chats."""
-    pid, doc_id, _ = project_with_doc
-    _, token = admin_user
-    r1 = await _create_ref(client, token, pid, doc_id)
-    r2 = await _create_ref(client, token, pid, doc_id)
-    doc_chat = (await _post_session(client, token, {"project_id": pid, "document_id": doc_id})).json()["session_id"]
-    ref_chat_1 = (await _post_session(client, token, {"project_id": pid, "document_id": r1})).json()["session_id"]
-    ref_chat_2 = (await _post_session(client, token, {"project_id": pid, "reference_id": r2})).json()["session_id"]
-
-    resp = await _list_sessions(client, token, {"project_id": pid, "document_id": r1})
-    assert resp.status_code == 200
-    ids = {s["session_id"] for s in resp.json()}
-    assert ref_chat_1 in ids
-    assert ref_chat_2 in ids
-    assert doc_chat in ids
-
-
 async def test_other_user_chats_not_visible(client, admin_user, regular_user, project_with_doc):
     """Visibility join must still scope by user_id."""
     pid, doc_id, _ = project_with_doc

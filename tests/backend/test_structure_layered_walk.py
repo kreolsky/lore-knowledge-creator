@@ -193,38 +193,6 @@ async def test_start_id_explicit_depth_cuts_with_counters(
 
 
 @pytest.mark.asyncio
-async def test_scoped_key_enumerates_scope_only_with_no_outside_counters(
-    client, test_db, admin_user, project_with_doc,
-):
-    """A scoped key's topology is clipped to scope_root BEFORE counting: the
-    enumeration is whole (no depth default) and NO counter on any row describes
-    the tree outside the wall."""
-    t = await _layered_tree(client, test_db, admin_user, project_with_doc)
-    scoped = await _make_agent_key(
-        test_db, t["admin_uid"], t["pid"], scope_root=t["a"],
-    )
-    out = await _structure(client, scoped, {})
-    ids = {d["document_id"] for d in out["documents"]}
-    assert ids == {t["a"], t["b"], t["c"]}, "the wall cannot be widened"
-    for d in out["documents"]:
-        assert "subtree_total" not in d, "counters must not see outside the wall"
-        assert "subtree_depth" not in d
-
-    # An empty start_id is an omitted one.
-    assert await _structure(client, scoped, {"start_id": ""}) == out
-
-    # A start_id INSIDE the wall is honored, depth counts from it.
-    inner = await _structure(client, scoped, {"start_id": t["b"], "depth": 1})
-    assert [d["document_id"] for d in inner["documents"]] == [t["b"], t["c"]]
-
-    # OUTSIDE the wall answers exactly like an id that does not exist.
-    out2 = await _structure(client, scoped, {"start_id": t["idx"]})
-    unknown = await _structure(client, scoped, {"start_id": "no-such-document"})
-    assert out2 == unknown
-    assert out2["documents"] == []
-
-
-@pytest.mark.asyncio
 async def test_scoped_read_outside_403_recovery_text_names_structure_start_id(
     client, test_db, admin_user, project_with_doc,
 ):

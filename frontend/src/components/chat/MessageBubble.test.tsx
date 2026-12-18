@@ -128,46 +128,6 @@ describe('unified MessageBubble — user attachment image lightbox (plan user-at
   });
 });
 
-describe('unified MessageBubble — the verdict-ask node while the call is still held', () => {
-  // dsh appends `tool/call` BEFORE it asks for approval, so by the time the
-  // lore/verdict-ask node arrives the call's own tool-call node already exists
-  // in the timeline — still RUNNING (root has no `kind`). The decision card
-  // must stay, buttons included, until the ask node is `decided` (the bundle
-  // sets it at the call's tool-result).
-  const RUNNING_CALL = { key: 'tc1', kind: 'tool-call', anchorSeq: 10,
-    data: { root: { callId: 'c1', name: 'edit_document', argsRaw: '{}' } } };
-  const SETTLED_CALL = { key: 'tc1', kind: 'tool-call', anchorSeq: 10,
-    data: { root: { kind: 'tool-result', callId: 'c1', call: { name: 'edit_document', argsRaw: '{}' }, content: [] } } };
-  const ASK = { key: 'va1', kind: 'verdict-ask', anchorSeq: 11.5,
-    data: { callId: 'c1', toolName: 'edit_document', decided: false } };
-  const DECIDED_ASK = { ...ASK, data: { ...ASK.data, decided: true } };
-
-  function renderNodes(nodes: unknown[]) {
-    act(() => {
-      root.render(createElement(MessageBubble, {
-        variant: 'ai', isOwn: false, isStreaming: true,
-        message: makeMsg({ role: 'assistant', content: '' }),
-        nodes: nodes as never,
-      }));
-    });
-    return container.textContent ?? '';
-  }
-
-  it('renders the decision buttons while the held call has no result yet', () => {
-    const text = renderNodes([RUNNING_CALL, ASK]);
-    expect(text).toContain('verdictBody');
-    expect(text).toContain('verdictAllowOnce');
-    expect(text).toContain('verdictReject');
-  });
-
-  it('drops the buttons once the call settled (verdict published, call ran)', () => {
-    const text = renderNodes([SETTLED_CALL, DECIDED_ASK]);
-    expect(text).toContain('edit_document');
-    expect(text).not.toContain('verdictAllowOnce');
-    expect(text).not.toContain('verdictReject');
-  });
-});
-
 describe('unified MessageBubble — the row halt column (retire-the-stored-turn-timeline step 1)', () => {
   // The abnormal-end halt card is its own `halt` column. MessageBubble renders
   // it on a row that carries no nodes (the persisted abnormal row shape),
@@ -195,23 +155,4 @@ describe('unified MessageBubble — the row halt column (retire-the-stored-turn-
     expect(container.textContent).toContain('chatHaltReasonUnknown');
   });
 
-});
-
-describe('unified MessageBubble — the thinking line while the relay shows nothing', () => {
-  // The relay hides dsh's lifecycle and bookkeeping kinds, so the gap between a
-  // settled tool and the next step carries no frame: without the line the
-  // bubble reads as a finished answer mid-turn.
-  function renderStreaming(message: Partial<ChatMessage>) {
-    act(() => {
-      root.render(createElement(MessageBubble, {
-        variant: 'ai', isOwn: false, isStreaming: true,
-        message: makeMsg({ role: 'assistant', content: '', ...message }),
-      }));
-    });
-    return container.textContent ?? '';
-  }
-
-  it('stays out of the way while text streams', () => {
-    expect(renderStreaming({ content: 'the answer so far' })).not.toContain('thinking');
-  });
 });

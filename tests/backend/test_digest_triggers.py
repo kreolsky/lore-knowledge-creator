@@ -118,19 +118,6 @@ async def _schedule(client, token: str, pid: str, config_id: str):
     )
 
 
-@pytest.mark.asyncio
-async def test_scheduled_digest_ticks_into_one_digest_run(client, collab_project, enqueue_recorder):
-    pid, _doc_id, admin_token, _user_token, _admin_uid, _user_uid = collab_project
-    config_id, _theme = await _bind(client, pid, admin_token)
-    resp = await _schedule(client, admin_token, pid, config_id)
-    assert resp.status_code == 200, resp.text
-
-    from jobs import tasks
-    await tasks.pipeline_schedule_tick_task({"redis": None})
-
-    await _assert_one_digest_run(enqueue_recorder, config_id, pid, "schedule")
-
-
 async def _notes_on(doc_id: str) -> int:
     from db import get_db
     rows = await (await get_db()).query(

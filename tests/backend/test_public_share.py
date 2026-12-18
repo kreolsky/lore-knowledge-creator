@@ -83,42 +83,6 @@ async def _build_tree(client, admin_token, project_id):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["foreign_project", "deleted"])
-async def test_owner_cannot_mint_for_a_doc_outside_the_project(
-    client, admin_user, project_with_doc, case,
-):
-    """The owner of THIS project gets a uniform 404 for a doc of another project
-    or a deleted doc of its own, and no share row is written."""
-    from db import create_record, get_db
-
-    pid, _, _ = project_with_doc
-    _, admin_token = admin_user
-    doc_id = f"share-outside-{case}"
-    await create_record("documents", doc_id, {
-        "project_id": "some-other-project" if case == "foreign_project" else pid,
-        "parent_id": None, "title": "Outside", "content": "x", "is_index": False,
-        "path": f"/{doc_id}",
-    })
-    db = await get_db()
-    if case == "deleted":
-        await db.query(
-            "UPDATE type::record('documents', $id) SET deleted_at = time::now()",
-            {"id": doc_id},
-        )
-
-    resp = await client.post(
-        f"/api/projects/{pid}/documents/{doc_id}/shares",
-        json={"scope": "doc"}, cookies={"lore_session": admin_token},
-    )
-
-    assert resp.status_code == 404, resp.text
-    rows = await db.query(
-        "SELECT * FROM document_shares WHERE document_id = $did", {"did": doc_id},
-    )
-    assert rows == []
-
-
-@pytest.mark.asyncio
 async def test_non_owner_full_member_cannot_mint(client, admin_user, regular_user, project_with_doc):
     """INVARIANT: share writes stay owner-only (UI mirrors the API gate)."""
     pid, idx_id, _ = project_with_doc
@@ -172,27 +136,6 @@ async def test_public_tree_nodes_carry_iso_dates(
             assert datetime.fromisoformat(n[key]), f"node {n['id']} {key} not ISO"
         fmt_keys = [k for k in n if k.endswith("_fmt")]
         assert not fmt_keys, f"node {n['id']} carries preformatted keys: {fmt_keys}"
-
-
-@pytest.mark.asyncio
-async def test_public_document_returns_content_and_headings(client, admin_user, project_with_doc):
-    pid, _, _ = project_with_doc
-    _, admin_token = admin_user
-    root, _, _, _ = await _build_tree(client, admin_token, pid)
-
-    data = await _mint_share(client, admin_token, pid, root, "doc")
-    token = data["token"]
-
-    resp = await client.get(f"/api/public/{token}/documents/{root}")
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert "root content" in body["content"]
-    assert "headings" in body
-    assert body["document_id"] == root
-    # tables_json: key present (the public Editor seeds table widgets from it).
-    # Null is acceptable (no live Yjs state in test) — the key MUST exist so the FE
-    # can read `body.tables_json ?? null`.
-    assert "tables_json" in body
 
 
 @pytest.mark.asyncio

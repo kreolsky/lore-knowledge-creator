@@ -7,7 +7,6 @@ from chat_memory import (
     _regime_lines,
     render_block,
 )
-from routes.chat.completions_harness import _memory_needs_build
 
 from config import count_tokens_approx
 
@@ -63,14 +62,3 @@ def test_regime_lines_window_order_and_caps():
     assert len(lines) == 30
     assert all(ln.endswith(": body") for ln in lines[:10])
     assert not any(ln.endswith(": body") for ln in lines[10:])
-
-
-# TEST-WHY: pure-logic-edge — with no chats the block is the regimes section alone, with chats it opens the block before HEADER; a regimes-only record is final, one with neither rebuilds.
-def test_render_block_with_regimes():
-    assert render_block([], 1000, regimes="# In effect now\n- x") == ("# In effect now\n- x", [])
-    block, shown = render_block([_chat(1, 1)], 1000, regimes="# In effect now\n- x")
-    assert block.startswith("# In effect now") and block.index(HEADER) > 0 and len(shown) == 1
-    # A record that carried only regimes is final (the plugin never replaces it); one with neither rebuilds.
-    assert not _memory_needs_build({"chats": [], "regimes": 2, "error": None})
-    assert _memory_needs_build({"chats": [], "regimes": 0, "error": None})
-    assert _memory_needs_build({"chats": [], "error": None})

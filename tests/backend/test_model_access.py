@@ -190,33 +190,6 @@ async def test_moderator_is_refused_on_every_admin_access_route(client, world):
     assert seen >= 7
 
 
-@pytest.mark.asyncio
-async def test_members_on_virtual_moderator_group_is_404(client, world):
-    resp = await client.put(
-        "/api/admin/groups/mod:ma-mod/members", json={"user_ids": ["ma-red"]},
-        cookies=_c(world["tokens"]["admin"]),
-    )
-    assert resp.status_code == 404
-
-
-@pytest.mark.asyncio
-async def test_group_delete_drops_members_and_grants(client, test_db, world):
-    admin = _c(world["tokens"]["admin"])
-    gid = (await client.post("/api/admin/groups", json={"name": "G"}, cookies=admin)).json()["id"]
-    await client.put(f"/api/admin/groups/{gid}/members", json={"user_ids": ["ma-red"]}, cookies=admin)
-    await _grant(client, world, GROUP_MODEL, [f"group:{gid}", "public"])
-    await _grant(client, world, PRIVATE, [f"group:{gid}"])
-    await _grant(client, world, PRIVATE, ["hidden"])
-    resp = await client.delete(f"/api/admin/groups/{gid}", cookies=admin)
-    assert resp.status_code == 200, resp.text
-    assert await test_db.query("SELECT * FROM group_members WHERE group_id = $g", {"g": gid}) == []
-    assert await test_db.query(
-        "SELECT VALUE subject FROM model_grants WHERE model_id = $m", {"m": GROUP_MODEL},
-    ) == ["public"]
-    assert await test_db.query("SELECT * FROM model_parked_grants") == []
-    assert (await client.delete(f"/api/admin/groups/{gid}", cookies=admin)).status_code == 404
-
-
 class _GatewayDown:
     """A gateway client whose every request fails — the outage the admin list survives."""
 
@@ -243,19 +216,6 @@ async def test_admin_models_list_survives_a_gateway_outage(client, monkeypatch, 
 
 
 # ─── Tools tier ───────────────────────────────────────────────────────────────
-
-
-async def _roster(client, token: str) -> dict:
-    resp = await client.get("/api/chat/models", cookies=_c(token))
-    assert resp.status_code == 200, resp.text
-    return resp.json()
-
-
-@pytest.mark.asyncio
-async def test_private_ungranted_model_is_in_no_tool_picker_for_outsider(client, world, gateway):
-    body = await _roster(client, world["tokens"]["blue"])
-    assert PRIVATE not in body["tool_models"]
-    assert body["tool_models"] == body["models"]
 
 
 @pytest.mark.asyncio

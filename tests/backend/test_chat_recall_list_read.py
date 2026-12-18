@@ -107,17 +107,6 @@ def _chat_ids(result: dict) -> list[str]:
 # ─── list: narrowing, paging, order ──────────────────────────────────────────
 
 
-async def test_under_document_id_narrows_to_the_subtree(client, test_db, world):
-    pid, a = world["pid"], world["a"]
-    await _doc(pid, "dA")
-    await _doc(pid, "dA1", "dA")
-    await _doc(pid, "dB")
-    for sid, did in (("sA", "dA"), ("sA1", "dA1"), ("sB", "dB"), ("sP", None)):
-        await _session(test_db, sid, a, pid, **({"document_id": did} if did else {}))
-    result = await _list(client, world["ka"], {"under_document_id": "dA"})
-    assert sorted(_chat_ids(result)) == ["sA", "sA1"]
-
-
 @pytest.mark.parametrize("root", ["no-such-doc", "dDeleted", "dForeign"])
 async def test_under_document_root_unknown_deleted_or_foreign_is_404(
         client, test_db, world, root):

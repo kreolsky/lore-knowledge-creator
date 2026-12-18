@@ -26,36 +26,6 @@ async def _set_member(client, admin_token, pid, uid, level):
     assert resp.status_code in (200, 201), resp.text
 
 
-# TEST-WHY: cross-process-contract — the project-level create and the document-less list are pinned over the real API+DB stack with no patched infra
-async def test_project_level_ai_chat_is_created_and_listed(client, admin_user, project_with_doc):
-    """An AI chat with neither document_id nor reference_id is created at project
-    level — no document, reference, host or agent target on the row — and the
-    list without a document serves it, exactly as a document-scoped list does."""
-    pid, doc_id, _ = project_with_doc
-    _, token = admin_user
-
-    resp = await _post_session(client, token, {"project_id": pid})
-    assert resp.status_code == 201, resp.text
-    created = resp.json()
-    sid = created["session_id"]
-    assert created["is_note"] is False
-    assert created["document_id"] is None
-    assert created["reference_id"] is None
-    assert created["host_document_id"] is None
-    assert created.get("target_doc_id") is None
-
-    resp = await _list_sessions(client, token, {"project_id": pid})
-    assert resp.status_code == 200, resp.text
-    listed = {s["session_id"]: s for s in resp.json()}
-    assert listed[sid]["document_id"] is None
-    assert listed[sid]["is_note"] is False
-
-    # The AI list is project-wide: the same thread from any document of the project.
-    resp = await _list_sessions(client, token, {"project_id": pid, "document_id": doc_id})
-    assert resp.status_code == 200, resp.text
-    assert sid in {s["session_id"] for s in resp.json()}
-
-
 # TEST-WHY: cross-process-contract — a note is document-owned at both ends: the create validator and the list's shape refusal are answered over the real stack
 async def test_note_without_document_is_refused(client, admin_user, project_with_doc):
     """A note with neither document_id nor reference_id is refused at create

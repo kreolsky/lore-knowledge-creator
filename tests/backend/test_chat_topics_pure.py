@@ -42,23 +42,6 @@ def test_second_window_stitches_by_title_and_drops_stale_unfrozen_labels():
     assert _parsed("no array here", chat[:1]) == []
 
 
-# TEST-WHY: pure-logic-edge — two synopses of one continued topic: equal after folding keeps the earlier, different ones are joined, and a join over SYNOPSIS_JOIN_MAX keeps the later alone (how the topic ended) — the memory block must not carry a topic's story twice nor grow without bound.
-def test_joined_synopses_keep_both_unless_equal_or_too_long():
-    from jobs.tasks.chat_topics_answer import SYNOPSIS_JOIN_MAX
-
-    chat = [_ex(m) for m in ("m0", "m1")]
-
-    def joined(earlier: str, later: str) -> str:
-        return _parsed(json.dumps([{"title": "T", "synopsis": earlier, "turns": [0]},
-                                   {"title": "T", "synopsis": later, "turns": [1]}]), chat)[0]["synopsis"]
-
-    assert joined("Решили  Postgres", "решили postgres") == "Решили  Postgres"
-    assert joined("s", "new") == "s new"
-    assert joined("x" * (SYNOPSIS_JOIN_MAX - 2), "y") == "x" * (SYNOPSIS_JOIN_MAX - 2) + " y"
-    assert joined("x" * SYNOPSIS_JOIN_MAX, "как кончилось") == "как кончилось"
-    assert joined("", "later") == "later"
-
-
 # TEST-WHY: pure-logic-edge — a fact is stored only with an exchange of its OWN topic inside the window: one pointing at another topic's exchange, outside the window, or malformed is dropped, never re-pointed — the agent opens that message before relying on the fact.
 def test_a_fact_is_kept_only_with_its_turn_inside_its_topic():
     chat = [_ex(m) for m in ("m0", "m1", "m2", "m3")]

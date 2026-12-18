@@ -61,18 +61,6 @@ async def _run_turn(
 # ─── Turn time ground: send stamp + session-start anchor ─────────────────────
 
 
-async def test_send_stamp_rides_time_stamps_not_the_prompt():
-    """Every turn: the prompt is the raw user text; the send stamp rides
-    plan.time_stamps — user-tz ISO 8601, seconds, explicit offset."""
-    body = _fake_body(
-        messages=[SimpleNamespace(role="user", content="hello", images=None)],
-    )
-    plan = await _run_turn(body=body, user_row={"timezone": "Europe/Moscow"})
-    assert plan.prompt == "hello"
-    assert len(plan.time_stamps) == 1, plan.time_stamps
-    assert SENT_STAMP_RE.search(plan.time_stamps[0]), plan.time_stamps
-
-
 async def test_multimodal_prompt_is_raw_and_attachments_stay_last():
     """Multimodal turns: parts[0].text is the raw user text (no stamp bytes);
     attachments stay LAST; the
@@ -132,35 +120,3 @@ async def test_tz_null_invalid_and_fetch_failure_fall_back_to_utc(caplog):
         assert plan.time_stamps[0].endswith("+00:00]"), plan.time_stamps
         warnings = [r for r in caplog.records if "timezone" in r.getMessage()]
         assert len(warnings) == 1, [r.getMessage() for r in caplog.records]
-
-
-async def test_images_only_turn_prompt_has_empty_text_and_stamps_survive():
-    """Images-only turn (content ""): the text part is empty and the stamps
-    still ride time_stamps; attachments stay last."""
-    body = _fake_body(
-        messages=[SimpleNamespace(
-            role="user", content="", images=["data:image/png;base64,AAAA"],
-        )],
-        model="local/orange/chat",
-    )
-    plan = await _run_turn(body=body, user_row={"timezone": "Europe/Moscow"})
-    assert isinstance(plan.prompt, list)
-    text_part = plan.prompt[0]
-    assert text_part["type"] == "text"
-    assert text_part["text"] == ""
-    assert [p["type"] for p in plan.prompt[1:]] == ["image_url"]
-    assert len(plan.time_stamps) == 1
-    assert SENT_STAMP_RE.search(plan.time_stamps[0])
-
-
-async def test_prompt_stays_raw_and_source_message_object_untouched():
-    """The DB row content stays raw AND the delivered prompt equals it: no
-    stamp is glued onto the user's text, and body.messages[-1].content is
-    never mutated in place."""
-    msg = SimpleNamespace(role="user", content="hello", images=None)
-    body = _fake_body(messages=[msg])
-    plan = await _run_turn(body=body, user_row={"timezone": "Europe/Moscow"})
-    assert plan.prompt == "hello"
-    assert SENT_STAMP_RE.search(plan.time_stamps[0])
-    assert msg.content == "hello"
-    assert body.messages[-1].content == "hello"

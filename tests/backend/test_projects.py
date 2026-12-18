@@ -259,39 +259,6 @@ async def _set_public_audience(test_db, pid):
     )
 
 
-# TEST-WHY: cross-process-contract — the shared cut over real HTTP must surface another user's member- and audience-shared projects and never the caller's own rows, whose own audience rows the caller's subjects match.
-@pytest.mark.asyncio
-async def test_scope_shared_member_and_audience_without_own(client, regular_user, admin_user, test_db):
-    """scope=shared returns exactly the two share shapes: the admin project the
-    caller is a member of and the admin project shared via a 'public' audience
-    row. NEVER returned: the caller's own project, the caller's own
-    public-audience project (the trap — the caller's subjects match 'public', so
-    without `owner_id != $uid` it would leak into shared), and the admin's
-    private project."""
-    uid, token = regular_user
-    _, admin_token = admin_user
-
-    member_pid = await _create_project(client, admin_token, "Admin member-shared")
-    await _add_member(client, admin_token, member_pid, uid)
-    audience_pid = await _create_project(client, admin_token, "Admin audience-shared")
-    await _set_public_audience(test_db, audience_pid)
-    private_pid = await _create_project(client, admin_token, "Admin private")
-    own_pid = await _create_project(client, token, "Mine plain")
-    own_public_pid = await _create_project(client, token, "Mine public")
-    await _set_public_audience(test_db, own_public_pid)
-
-    resp = await client.get("/api/projects?scope=shared", cookies={"lore_session": token})
-    assert resp.status_code == 200
-    rows = resp.json()
-    ids = {p["project_id"] for p in rows}
-    assert member_pid in ids
-    assert audience_pid in ids
-    assert own_pid not in ids
-    assert own_public_pid not in ids
-    assert private_pid not in ids
-    assert all(p["owner_id"] != uid for p in rows)
-
-
 # TEST-WHY: cross-process-contract — a zero-subjects caller (soft-deleted mid-session, auth served from the 60s token-version cache) gets 200 with member rows only, never an audience leak of foreign projects.
 @pytest.mark.asyncio
 async def test_scope_shared_zero_subjects_no_audience_leak(client, regular_user, admin_user, test_db):

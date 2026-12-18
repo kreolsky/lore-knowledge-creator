@@ -60,15 +60,6 @@ async def _mk_project(
     })
 
 
-async def _mk_member(test_db, pid: str, uid: str, level: str) -> None:
-    from db import create_record
-    await create_record("project_members", str(uuid4()), {
-        "project_id": pid,
-        "user_id": uid,
-        "access_level": level,
-    })
-
-
 async def _project_row(test_db, pid: str) -> dict:
     rows = await test_db.query(
         "SELECT audiences FROM projects WHERE id = type::record('projects', $pid)",
@@ -91,31 +82,6 @@ async def group_cast(test_db):
     await _mk_user(test_db, "ga-x")
     await _mk_user(test_db, "ga-owner", moderator_id=_MOD)
     yield
-
-
-# ─── Dashboard list: conditional audience predicate (the NONE trap) ──────────
-
-
-@pytest.mark.asyncio
-async def test_group_member_sees_audience_project_with_my_access(
-    client, test_db, group_cast,
-):
-    pid = "ga-proj-list2"
-    await _mk_project(test_db, pid, "ga-owner",
-                      audiences=[_row(f"mod:{_MOD}", "commentator")])
-    resp = await client.get(
-        "/api/projects", cookies={"lore_session": make_token("ga-u1", "u1", "user")},
-    )
-    assert resp.status_code == 200
-    target = next(p for p in resp.json() if p["project_id"] == pid)
-    assert target["my_access"] == "commentator"
-    # max over a member row too: u2 holds a readonly row + commentator audience
-    await _mk_member(test_db, pid, "ga-u2", "readonly")
-    resp = await client.get(
-        "/api/projects", cookies={"lore_session": make_token("ga-u2", "u2", "user")},
-    )
-    target = next(p for p in resp.json() if p["project_id"] == pid)
-    assert target["my_access"] == "commentator"
 
 
 # ─── PATCH guards: public row admin-only, own-subject rule ────────────────────

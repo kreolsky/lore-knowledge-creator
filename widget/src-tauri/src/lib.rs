@@ -123,10 +123,26 @@ fn build_tray_menu<M: tauri::Manager<tauri::Wry>>(manager: &M, config: &store::C
     builder.build().unwrap()
 }
 
+/// Bring a window above all others.
+// WHY: Windows' foreground lock refuses SetForegroundWindow to a tray-menu click,
+// so a plain focus leaves the window under everything; a brief always-on-top
+// raises it in z-order regardless, then releases it to a normal window.
+// On macOS the menu-bar app is never the active app, so its windows open behind
+// the frontmost app's; activating the app first is what brings them forward.
+fn raise_to_front(win: &tauri::WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    win.app_handle().show().ok();
+    win.set_always_on_top(true).ok();
+    win.set_focus().ok();
+    win.set_always_on_top(false).ok();
+}
+
 /// Open settings window (or focus if already open).
 fn open_settings(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("settings") {
-        win.set_focus().ok();
+        win.unminimize().ok();
+        win.show().ok();
+        raise_to_front(&win);
         return;
     }
     let url = tauri::WebviewUrl::App("index.html".into());
@@ -135,9 +151,13 @@ fn open_settings(app: &AppHandle) {
         .title("Lore Recorder Settings")
         .inner_size(360.0, 310.0)
         .resizable(false)
+        .focused(true)
         .build()
     {
-        Ok(_) => eprintln!("[lore] Settings window opened"),
+        Ok(win) => {
+            raise_to_front(&win);
+            eprintln!("[lore] Settings window opened");
+        }
         Err(e) => eprintln!("[lore] Settings window error: {e}"),
     }
 }

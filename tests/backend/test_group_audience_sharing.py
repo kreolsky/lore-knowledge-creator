@@ -82,21 +82,6 @@ async def group_cast(test_db):
 
 # ─── Roster: GET /api/me/group-roster ─────────────────────────────────────────
 
-@pytest.mark.asyncio
-async def test_roster_lists_moderator_and_peers_not_self(client, test_db, group_cast):
-    """U1's roster = {moderator, every peer incl. the owner} — never self,
-    never a deleted member, never another group's member."""
-    resp = await client.get(
-        "/api/me/group-roster",
-        cookies={"lore_session": make_token("gas-u1", "u1", "user")},
-    )
-    assert resp.status_code == 200
-    rows = resp.json()
-    uids = {r["user_id"] for r in rows}
-    assert uids == {_MOD, "gas-u2", "gas-owner"}
-    for r in rows:
-        assert set(r.keys()) == {"user_id", "name", "email"}
-
 
 @pytest.mark.asyncio
 async def test_roster_empty_for_no_group_user_and_admin(

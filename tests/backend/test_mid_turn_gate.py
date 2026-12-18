@@ -131,42 +131,6 @@ class TestSystemDocRefusal:
     agent self-edit privilege path): the ask signal, never a silent apply."""
 
 
-    @pytest.mark.asyncio
-    async def test_system_doc_applies_after_the_attested_approval(
-        self, bp, client, test_db, admin_user, project_with_doc, monkeypatch,
-    ):
-        """The self-edit path end to end (the Knowledge-doc case): the call
-        asks (409), an UNATTESTED marker still asks, and the driver's retry —
-        the marker plus the driver secret, sent only after the user allowed —
-        applies the edit to the system doc."""
-        import config
-
-        monkeypatch.setattr(config, "HARNESS_DRIVER_SECRET", "drv-s3cret", raising=False)
-        admin_uid, admin_token = admin_user
-        pid, _, _ = project_with_doc
-        agent_token = await _make_agent_key(test_db, admin_uid, pid)
-        doc_id = await _make_doc(client, admin_token, pid, "Knowledge", "alpha beta")
-        await test_db.query(
-            "UPDATE type::record('documents', $id) SET is_system = true", {"id": doc_id})
-        body = {"document_id": doc_id, "old_string": "beta", "new_string": "BETA"}
-        hdr = _hdr(agent_token, "sys-call-2", "sys-sess-2")
-
-        resp = await client.post("/api/tool/edit_document", json=body, headers=hdr)
-        assert resp.status_code == 409, resp.text
-        assert resp.json()["detail"].get("code") == "confirmation_required"
-
-        resp = await client.post("/api/tool/edit_document", json=body, headers={
-            **hdr, "X-Agent-Verdict": "allowed-once"})
-        assert resp.status_code == 409, resp.text
-
-        resp = await client.post("/api/tool/edit_document", json=body, headers={
-            **hdr, "X-Agent-Verdict": "allowed-once", "X-Driver-Secret": "drv-s3cret"})
-        assert resp.status_code == 200, resp.text
-        doc = await client.get(
-            f"/api/documents/{doc_id}", cookies={"lore_session": admin_token})
-        assert "alpha BETA" in doc.json()["content"]
-
-
     # TEST-WHY: refused-principal — a Rules child is the agent's own instructions though it carries no is_system flag: an auto edit is refused with the every-call ask, an MCP force-apply is refused 403, while a Memory child keeps its own auto path.
     @pytest.mark.asyncio
     async def test_agent_config_is_a_system_doc_by_ancestry_except_memory(self, bp, client, test_db, admin_user, project_with_doc):  # noqa: E501

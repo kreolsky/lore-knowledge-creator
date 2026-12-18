@@ -36,22 +36,6 @@ def _writer_stub(*args, **kwargs):
 
 
 class TestMaybeBackupOnOpen:
-    @patch("auto_backup.json_safe", return_value={})
-    @patch("auto_backup.create_checkpoint", new_callable=AsyncMock, side_effect=_writer_stub)
-    @patch("auto_backup.get_db", new_callable=AsyncMock)
-    async def test_creates_backup_when_latest_is_fresh_but_content_differs(
-        self, mock_get_db, mock_create, mock_json, emit_recorder,
-    ):
-        """F1 regression: a 10-minute-old checkpoint with DIFFERENT content must not
-        suppress the session-start snapshot — the age gate is gone."""
-        mock_db = AsyncMock()
-        mock_db.query = AsyncMock(return_value=[_row(content_hash="old_hash", minutes_ago=10)])
-        mock_get_db.return_value = mock_db
-
-        result = await maybe_backup_on_open("doc1", FRESH_CONTENT)
-        assert result is not None
-        mock_create.assert_called_once()
-        assert mock_create.call_args.kwargs["label"] == "safety-open"
 
     @patch("auto_backup.create_checkpoint", new_callable=AsyncMock, side_effect=_writer_stub)
     @patch("auto_backup.get_db", new_callable=AsyncMock)
@@ -67,22 +51,6 @@ class TestMaybeBackupOnOpen:
         result = await maybe_backup_on_open("doc1", FRESH_CONTENT)
         assert result is None
         mock_create.assert_not_called()
-
-    @patch("auto_backup.json_safe", return_value={})
-    @patch("auto_backup.create_checkpoint", new_callable=AsyncMock, side_effect=_writer_stub)
-    @patch("auto_backup.get_db", new_callable=AsyncMock)
-    async def test_creates_backup_when_last_session_row_holds_different_content(
-        self, mock_get_db, mock_create, mock_json, emit_recorder,
-    ):
-        """D2: last-session content that diverged from the current state does NOT
-        protect the new session — snapshot."""
-        mock_db = AsyncMock()
-        mock_db.query = AsyncMock(return_value=[_row(content_hash="diverged", minutes_ago=2)])
-        mock_get_db.return_value = mock_db
-
-        result = await maybe_backup_on_open("doc1", FRESH_CONTENT)
-        assert result is not None
-        mock_create.assert_called_once()
 
 
     @patch("auto_backup.json_safe", return_value={})

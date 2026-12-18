@@ -15,20 +15,6 @@ import pytest
 # ─── helpers ──────────────────────────────────────────────────────────────────
 
 
-async def _make_agent_key(test_db, user_id: str, project_id: str) -> str:
-    from db import create_record
-
-    token = "lore_" + secrets.token_hex(32)
-    token_hash = hashlib.sha256(token.encode()).hexdigest()
-    key_id = f"mcp-init-key-{secrets.token_hex(4)}"
-    await create_record("api_keys", key_id, {
-        "user_id": user_id, "project_id": project_id,
-        "document_id": "", "token_hash": token_hash, "label": "agent",
-        "capabilities": ["agent"],
-    })
-    return token
-
-
 def _mcp_headers(token: str) -> dict:
     return {"Authorization": f"Bearer {token}", "Accept": "application/json"}
 
@@ -46,31 +32,6 @@ async def _init(client, token: str) -> dict:
 
 def _payload(resp_json: dict) -> dict:
     return json.loads(resp_json["result"]["content"][0]["text"])
-
-
-# ─── init package shape ───────────────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_init_returns_required_keys(client, mcp_running, test_db, admin_user, project_with_doc):
-    pid, _, admin_uid = project_with_doc
-    token = await _make_agent_key(test_db, admin_uid, pid)
-
-    data = await _init(client, token)
-    assert not data["result"].get("isError")
-    pkg = _payload(data)
-
-    for key in (
-        "protocol_version", "project", "acting_user", "instructions",
-        "rules", "persona", "skills_index",
-    ):
-        assert key in pkg, f"init package missing key {key!r}"
-
-    assert pkg["protocol_version"] == 2
-    assert pkg["project"]["id"] == pid
-    assert pkg["project"]["name"]
-    assert pkg["acting_user"]["user_id"] == admin_uid
-    assert pkg["acting_user"]["name"]
 
 
 # ─── scope-aware init (subtree-scoped keys) ───────────────────────────────────

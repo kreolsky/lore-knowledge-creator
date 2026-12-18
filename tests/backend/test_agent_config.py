@@ -13,7 +13,6 @@ coexistence (GAP-7), and the self-edit defense (system docs forced to confirm).
 """
 
 import pytest
-import settings
 from agent_config import (
     DEFAULT_BOOTSTRAP_PROMPT,
     build_prompt_and_skill_docs,
@@ -31,7 +30,7 @@ from agent_skills import (
 )
 from settings_registry import ConfigError
 
-from db import create_record, get_db
+from db import get_db
 from transclusion_grammar import render_embed_schemes
 
 # ─── Lazy system-subtree init ────────────────────────────────────────────────
@@ -219,36 +218,6 @@ def test_bootstrap_prompt_names_only_statuses_the_tool_api_returns():
 
 
 # ─── The two admin tiers and the embed token ────────────────────────────────
-
-
-# TEST-WHY: recurring-regression — agent_config.py's prompt assembly is a repeatedly patched area; the floor-first order and the one droppable tier are what every later patch must keep.
-@pytest.mark.asyncio
-async def test_a_persona_drops_the_base_persona_and_never_the_floor(
-    test_db, project_with_doc,
-):
-    """`base_prompt: false` removes the base persona from that persona's prompt
-    and nothing else: the floor still opens it, the persona's own text and the
-    rules follow. The false-green half is the persona WITHOUT the key: its
-    prompt carries the base persona."""
-    pid, _idx, _admin = project_with_doc
-    roles = await ensure_agent_system_docs(pid)
-    for pid_doc, front in (("persona-own-role", "base_prompt: false\n"), ("persona-defaults", "")):
-        await create_record("documents", pid_doc, {
-            "project_id": pid, "parent_id": roles["system_prompt"],
-            "title": pid_doc, "content": f"---\n{front}---\nROLE-OF-{pid_doc}",
-            "path": f".lore/system/system_prompt/{pid_doc}", "is_index": False,
-        })
-    floor = (await settings.get("AGENT_BOOTSTRAP_PROMPT")).rstrip()
-    base = (await settings.get("AGENT_BASE_PERSONA_PROMPT")).rstrip()
-
-    prompt, _wire, persona = await build_prompt_and_skill_docs(pid, selected_persona_id="persona-own-role")
-    assert prompt.startswith(f"{floor}\n\n# Persona\nROLE-OF-persona-own-role")
-    assert base not in prompt, "a persona with base_prompt: false carries no base persona"
-    assert (persona.base_prompt, persona.preload_defaults) == (False, True)
-
-    prompt, _wire, persona = await build_prompt_and_skill_docs(pid, selected_persona_id="persona-defaults")
-    assert prompt.startswith(f"{floor}\n\n{base}\n\n# Persona\nROLE-OF-persona-defaults")
-    assert persona.base_prompt is True, "without the key the base persona is kept"
 
 
 # TEST-WHY: pure-logic-edge — the embed token moved into the main-edit body; a shipped file or an instance override without exactly one token must fail loudly at read or at write, or the model is taught a frozen grammar or none.

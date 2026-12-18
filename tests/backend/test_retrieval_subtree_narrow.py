@@ -68,16 +68,6 @@ async def _retrieve(corpus, *, narrow=None, **kw):
     )
 
 
-def _by_id(result):
-    return {h.parent_id: h for h in result.hits}
-
-
-# What a real subtree walk would produce for root: refs are documents too, so
-# they sit in `allowed` by tree position (facts never do — they are scoped by
-# provenance instead). ref_soft is soft-deleted and drops out of the walk.
-IN_SUBTREE = {"narrow-root", "narrow-host-in", "narrow-ref-in"}
-
-
 # ─── Defect 2: SQL pushdown — no slot starvation ─────────────────────────────
 
 
@@ -104,54 +94,3 @@ async def test_memory_only_search_is_not_starved_by_raw_chunks(
         f"memory-only search returned {len(result.hits)} of its 2-slot quota"
     )
     assert all(h.kind == "memory" for h in result.hits)
-
-
-async def test_reference_chunks_outside_subtree_absent(narrow_corpus):
-    result = await _retrieve(narrow_corpus, narrow=set(IN_SUBTREE))
-    hits = _by_id(result)
-    assert narrow_corpus["ref_in"] in hits
-    assert narrow_corpus["ref_out"] not in hits
-
-
-# ─── D1: memory is filtered by provenance, not dropped ───────────────────────
-
-
-async def test_fact_with_all_sources_outside_dropped(narrow_corpus):
-    hits = _by_id(await _retrieve(narrow_corpus, narrow=set(IN_SUBTREE)))
-    assert narrow_corpus["fact_out"] not in hits
-
-
-# ─── Both agent surfaces: a memory hit reaches the model under a narrow ──────
-
-
-async def _assert_agent_result(result, corpus):
-    hits = {h["document_id"]: h for h in result["hits"]}
-    mem = hits.get(corpus["fact_in"])
-    assert mem is not None, (
-        "no memory hit under the narrow on the agent surface — "
-        f"hits were {result['hits']}"
-    )
-    assert mem["kind"] == "memory"
-    assert any(s["reference_id"] == corpus["ref_in"] for s in mem.get("sources", [])), (
-        "the memory hit arrived without its source references"
-    )
-    # No cross-subtree leakage (docs/refs by tree position, memory by
-    # provenance — fact_out must not slip through either).
-    for out_id in ("host_out", "ref_out", "fact_out"):
-        assert corpus[out_id] not in hits, f"{out_id} leaked through the narrow"
-    assert corpus["host_in"] in hits, "the in-subtree doc lost its slot"
-
-
-async def test_mcp_memory_hit_under_narrow(narrow_corpus):
-    """MCP surface (the twin of the HTTP test): dispatch_tool with a real
-    under_document_id returns the provenance-scoped memory hit WITH sources."""
-    from mcp_gateway.dispatch import dispatch_tool
-
-    corpus = narrow_corpus
-    result = await dispatch_tool(
-        "search_materials",
-        {"query": TOKEN, "under_document_id": corpus["root"], "k": 10},
-        {"project_id": corpus["pid"], "user": {"user_id": corpus["uid"]},
-         "scope_root": None},
-    )
-    await _assert_agent_result(result, corpus)

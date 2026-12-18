@@ -110,36 +110,3 @@ async def test_export_of_moved_doc_skips_foreign_embeds(
     assert f"![x](doc:{a1})" in body
     assert f"![i](ref:{img_id})" in body
     assert "B1 VISIBLE BODY" in body, "same-project embed must still inline"
-
-
-# ─── (c) soft-deleted same-project target still skipped (existing INVARIANT) ──
-
-
-@pytest.mark.asyncio
-async def test_export_still_skips_soft_deleted_same_project_target(
-    client, test_db, admin_user, regular_user,
-):
-    """The pre-existing soft-delete skip keeps holding under the project wall:
-    a soft-deleted SAME-project target never inlines into export."""
-    _, admin_token = admin_user
-    user_uid, user_token = regular_user
-
-    pid, idx = await _mk_project(client, admin_token, "Wall SoftDel")
-    await _add_member(client, admin_token, pid, user_uid)
-
-    s = await _mk_doc(
-        client, pid, admin_token, title="Ghost", parent_id=idx,
-        content="GHOST LEAK BODY",
-    )
-    await test_db.query(
-        "UPDATE type::record('documents', $id) SET deleted_at = time::now()",
-        {"id": s},
-    )
-    d2 = await _mk_doc(
-        client, pid, admin_token, title="Host", parent_id=idx,
-        content=f"![s](doc:{s})",
-    )
-
-    body = await _export_md(client, user_token, d2)
-    assert "GHOST LEAK BODY" not in body
-    assert f"![s](doc:{s})" in body

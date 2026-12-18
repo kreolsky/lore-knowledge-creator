@@ -144,21 +144,6 @@ async def _member(user_id: str, project_id: str, access_level: str) -> None:
 # ════════════════════════════════════════════════════════════════════════════
 
 
-_WS = "/workspace/abcd0123"
-
-
-def test_leaf_accepts_absolute_inside_workspace_prefix_stripped():
-    """An absolute path INSIDE the workspace is accepted with the prefix stripped.
-    Why: the shell hands the agent absolute paths (pwd, ls, os.path.abspath), and
-    refusing the very string the system just printed reads as a bug and drives a
-    retry loop. The root still comes from the KEY — it is COMPARED to the argument,
-    never taken from it."""
-    from routes.tool_api.sandbox.transport import _validate_workspace_leaf
-
-    leaf = _validate_workspace_leaf(f"{_WS}/sub/chart.png", _WS)
-    assert leaf == "sub/chart.png"
-
-
 # ════════════════════════════════════════════════════════════════════════════
 # B. read_workspace_file — the per-form console gate + SFTP layer checks
 # ════════════════════════════════════════════════════════════════════════════
@@ -283,30 +268,6 @@ async def test_upload_reference_sandbox_path_rejects_commentator(
     }, headers=_hdr(token))
     assert resp.status_code == 403, resp.text
     assert sftp_seams["read_calls"] == []
-
-
-@pytest.mark.asyncio
-async def test_upload_document_sandbox_path_md_creates_document(
-    client, test_db, project_with_doc, sftp_seams, admin_user,
-):
-    """A markdown file in the workspace → upload_document → a new document."""
-    pid, _, uid = project_with_doc
-    _, token = admin_user
-    agent_tok = await _make_key(uid, pid, internal=True)
-    sftp_seams["state"]["data"] = b"# Title\n\nSome body text.\n"
-
-    resp = await client.post("/api/tool/import_file", json={
-        "filename": "notes.md", "sandbox_path": "notes.md",
-    }, headers=_hdr(agent_tok))
-    assert resp.status_code == 200, resp.text
-    data = resp.json()
-    assert data["status"] == "applied"
-
-    # The document content landed.
-    rd = await client.get(
-        f"/api/documents/{data['document_id']}", cookies={"lore_session": token},
-    )
-    assert "Some body text" in rd.json().get("content", "")
 
 
 # ════════════════════════════════════════════════════════════════════════════

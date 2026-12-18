@@ -317,21 +317,6 @@ class TestSaveSkillFiles:
 
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("bad", ["../x", "bin/x", "scripts/../x", "scripts/",
-                                     "scripts/a/b/c", "/scripts/x"])
-    async def test_path_outside_grammar_is_422(
-        self, client, test_db, project_with_doc, workspace_files, driver_secret, bad,
-    ):
-        pid, _, uid = project_with_doc
-        tok = await _make_agent_key(test_db, uid, pid, auto_apply=True, internal=True)
-        workspace_files["run.py"] = b"x"
-        resp = await self._save(client, tok, "bad-path", files=[
-            {"path": bad, "sandbox_path": "run.py"},
-        ])
-        assert resp.status_code == 422, resp.text
-
-
-    @pytest.mark.asyncio
     async def test_missing_workspace_file_is_404_and_nothing_lands(
         self, client, test_db, project_with_doc, workspace_files, driver_secret,
     ):

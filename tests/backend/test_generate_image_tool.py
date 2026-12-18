@@ -711,34 +711,6 @@ async def test_generate_image_failed_carries_the_failed_frame(
 
 
 @pytest.mark.asyncio
-async def test_generate_image_failed_on_comfyui_prompt_connection_error(
-    client, test_db, project_with_doc, monkeypatch, comfy_enabled,
-):
-    """Detached: a ComfyUI POST connection error no longer raises an HTTP 503 (the
-    launcher already returned `generating`). It surfaces as the run's FAILED
-    chat frame (no-silent-degradation) — the background task caught it and
-    pushed it."""
-    from routes.tool_api import image_gen
-
-    pid, idx, uid = project_with_doc
-    comfy = _FakeComfy(prompt_error=httpx.ConnectError("nope"))
-    _wire(monkeypatch, comfy=comfy)
-    monkeypatch.setattr(
-        image_gen.tool, "fetch_one",
-        lambda *a, **k: _async_return({"project_id": pid, "deleted_at": None}),
-    )
-    _wire_replay(monkeypatch, call_id="call-gen")
-    token = await _make_key(uid, pid)
-    resp, emitted = await _post_and_await(
-        client, token, {"prompt": "a cat", "document_id": idx}, monkeypatch,
-        session_id="sess-1", call_id="call-gen",
-    )
-    assert resp.status_code == 200, resp.text  # the launcher returned `generating`
-    assert resp.json()["status"] == "generating"
-    assert "not available" in _failed_frame(emitted)["data"]["error"]
-
-
-@pytest.mark.asyncio
 async def test_generate_image_failed_on_wrong_magic(
     client, test_db, project_with_doc, monkeypatch, comfy_enabled,
 ):

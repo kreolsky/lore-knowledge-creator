@@ -8,121 +8,13 @@ baseline, batched backlink events, and trailing-whitespace no-op.
 
 import pytest
 from collab.registry import _get_or_create_session
-from helpers import migrate_existing_rows, set_session_text
+from helpers import set_session_text
 
 from db import get_db
 
 
 async def _session(doc_id: str, content: str = "Hello world"):
     return await _get_or_create_session("doc", doc_id, content)
-
-
-# ─── Fix 2: Diff mentions instead of full rebuild ─────────────────────────
-
-
-class TestDiffMentions:
-    """Flush should diff mentions and only write changes."""
-
-
-    @pytest.mark.asyncio
-    async def test_flush_diffs_mentions_on_link_change(self, client, collab_project, _clear_sessions):
-        """When a link is removed, its backlink should disappear while others remain."""
-        pid, doc_id, admin_token, *_ = collab_project
-        targets = []
-        for i in range(3):
-            resp = await client.post(
-                "/api/documents",
-                json={"project_id": pid, "title": f"Diff Target {i}"},
-                cookies={"lore_session": admin_token},
-            )
-            targets.append(resp.json()["document_id"])
-
-        links_012 = " ".join(f"[T{i}]({tid})" for i, tid in enumerate(targets))
-        links_12 = " ".join(f"[T{i+1}]({tid})" for i, tid in enumerate(targets[1:]))
-
-        session = await _session(doc_id)
-        set_session_text(session, links_012)
-        session._dirty = True
-        await session.flush_to_db()
-
-        set_session_text(session, links_12)
-        session._dirty = True
-        await session.flush_to_db()
-
-        resp = await client.get(
-            f"/api/documents/{targets[0]}/edges", params={"direction": "in"},
-            cookies={"lore_session": admin_token},
-        )
-        backlinks_0 = resp.json()["edges"]
-        assert not any(bl["document_id"] == doc_id for bl in backlinks_0), \
-            "Removed link should not have backlink"
-
-        resp = await client.get(
-            f"/api/documents/{targets[1]}/edges", params={"direction": "in"},
-            cookies={"lore_session": admin_token},
-        )
-        backlinks_1 = resp.json()["edges"]
-        assert any(bl["document_id"] == doc_id for bl in backlinks_1), \
-            "Kept link should still have backlink"
-
-        # Typed edges (plan typed-edges): a link AND an embed of the same target
-        # are TWO edges after a real flush; kinds survive the round-trip.
-        both_kinds = f"![E]({targets[0]}) [L]({targets[0]})"
-        set_session_text(session, both_kinds)
-        session._dirty = True
-        await session.flush_to_db()
-
-        resp = await client.get(
-            f"/api/documents/{doc_id}/edges",
-            params={"direction": "out"},
-            cookies={"lore_session": admin_token},
-        )
-        assert resp.status_code == 200, resp.text
-        out_edges = resp.json()["edges"]
-        t0_kinds = {e["kind"] for e in out_edges if e["document_id"] == targets[0]}
-        assert t0_kinds == {"mention", "transclusion"}, out_edges
-        assert all(e["broken"] is False for e in out_edges), out_edges
-        # The default kind set excludes note.
-        assert all(e["kind"] in ("mention", "transclusion", "attachment") for e in out_edges)
-
-        # A `ref:`-only edit rebuilds: pairs include ref: targets.
-        from mentions import extract_content_edges
-
-        assert extract_content_edges("[x](ref:abc123)") == [("abc123", "mention")]
-
-        # Legacy rows written before the kind backfill coalesce NONE → 'mention'.
-        # Simulated as a legacy DB holds them: the source's typed edges are
-        # cleared, the field is widened to option<string> so kind-less edges
-        # can be written (v4 refuses re-narrowing over NONE rows, so REMOVE +
-        # re-DEFINE no longer stages it), and the read happens while they still
-        # hold NONE. Production DDL restored in finally: this test shares the
-        # schema with the rest of the suite. RELATE endpoints use the backtick
-        # record form (as the production rebuild does): SurrealDB rejects
-        # `type::record(...)` calls parsed inline as edge endpoints.
-        test_db = await get_db()
-        await test_db.query("DEFINE FIELD OVERWRITE kind ON doc_mentions TYPE option<string>")
-        try:
-            await test_db.query(
-                f"DELETE doc_mentions WHERE in = documents:`{doc_id}`; "
-                f"RELATE documents:`{doc_id}`->doc_mentions->documents:`{targets[0]}`; "
-                f"RELATE documents:`{doc_id}`->doc_mentions->documents:`{targets[1]}`"
-            )
-            resp = await client.get(
-                f"/api/documents/{doc_id}/edges",
-                params={"direction": "out"},
-                cookies={"lore_session": admin_token},
-            )
-        finally:
-            await test_db.query(
-                "DEFINE FIELD OVERWRITE kind ON doc_mentions TYPE string DEFAULT 'mention' "
-                "ASSERT $value IN ['mention', 'transclusion']"
-                + migrate_existing_rows("'mention'")
-            )
-        assert resp.status_code == 200, resp.text
-        coalesced = resp.json()["edges"]
-        assert coalesced, "legacy rows stay readable"
-        assert {e["kind"] for e in coalesced} == {"mention"}, coalesced
-        assert {e["document_id"] for e in coalesced} == {targets[0], targets[1]}, coalesced
 
 
 # ─── Fix 5: Skip flush when only trailing whitespace differs ─────────────

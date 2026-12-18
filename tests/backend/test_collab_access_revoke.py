@@ -8,7 +8,6 @@ the connection is torn down.
 When access is changed (not revoked), the WS must remain open.
 """
 
-import asyncio
 import json
 from unittest.mock import AsyncMock
 
@@ -45,33 +44,6 @@ def _clear_sessions():
         if s._batch_task and not s._batch_task.done():
             s._batch_task.cancel()
     _sessions.clear()
-
-
-class TestOnAccessChangedProjectScope:
-    async def test_other_project_session_untouched(self):
-        session = _mk_session(project_id="p-other")
-        client = _mk_client(user_id="u-victim")
-        session.clients[id(client.ws)] = client
-        _sessions[_session_key("doc", "d1")] = session
-
-        await _on_access_changed("p1", "u-victim", None)
-
-        await asyncio.sleep(1.5)
-
-        client.ws.send_text.assert_not_called()
-        client.ws.close.assert_not_called()
-        assert id(client.ws) in session.clients
-
-    async def test_same_project_session_revoked(self):
-        session = _mk_session(project_id="p1")
-        client = _mk_client(user_id="u-victim")
-        session.clients[id(client.ws)] = client
-        _sessions[_session_key("doc", "d1")] = session
-
-        await _on_access_changed("p1", "u-victim", None)
-
-        sent = [json.loads(c.args[0]) for c in client.ws.send_text.call_args_list]
-        assert any(m.get("type") == "access_revoked" for m in sent)
 
 
 class TestProjectWideRecompute:

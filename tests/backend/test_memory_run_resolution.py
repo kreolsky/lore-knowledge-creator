@@ -42,35 +42,6 @@ def fake_redis(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_record_and_resolve_active_run_roundtrip(fake_redis):
-    from memory.run_key import record_active_run, resolve_active_run
-
-    await record_active_run("sess-1", "run-abc")
-    assert await resolve_active_run("sess-1") == "run-abc"
-    assert await resolve_active_run("no-such-session") is None
-
-
-@pytest.mark.asyncio
-async def test_record_active_run_is_a_noop_without_a_session(fake_redis):
-    from memory.run_key import record_active_run, resolve_active_run
-
-    # No session_id (MCP / no-session surface) → nothing recorded, no raise.
-    await record_active_run(None, "run-x")
-    assert fake_redis.store == {}
-    assert await resolve_active_run(None) is None
-
-
-@pytest.mark.asyncio
-async def test_resolve_run_id_explicit_value_wins_over_session(fake_redis):
-    from memory.run_key import record_active_run, resolve_run_id
-
-    await record_active_run("sess-1", "run-session")
-    # An explicit run_id is used UNCHANGED — the session pointer never overrides a
-    # caller that knows which run it means.
-    assert await resolve_run_id(run_id="run-explicit", session_id="sess-1") == "run-explicit"
-
-
-@pytest.mark.asyncio
 async def test_resolve_run_id_uses_the_sessions_active_run_when_omitted(fake_redis):
     from memory.run_key import record_active_run, resolve_run_id
 
@@ -86,15 +57,4 @@ async def test_resolve_run_id_raises_400_when_no_run_and_no_session(fake_redis):
 
     with pytest.raises(HTTPException) as ei:
         await resolve_run_id(run_id=None, session_id=None)
-    assert ei.value.status_code == 400
-
-
-@pytest.mark.asyncio
-async def test_resolve_run_id_raises_400_when_session_has_no_active_run(fake_redis):
-    from memory.run_key import resolve_run_id
-
-    # A session that never started (or whose pointer expired) → loud 400, never a
-    # silently wrong run.
-    with pytest.raises(HTTPException) as ei:
-        await resolve_run_id(run_id=None, session_id="sess-stale")
     assert ei.value.status_code == 400

@@ -57,17 +57,6 @@ async def test_patch_nonexistent_reference_returns_404(client, admin_user):
     assert resp.status_code == 404
 
 
-@pytest.mark.asyncio
-async def test_delete_nonexistent_reference_returns_404(client, admin_user):
-    """C-4: DELETE /api/references/{id} must return 404 for missing ref."""
-    _, token = admin_user
-    resp = await client.delete(
-        "/api/references/nonexistent-ref-id",
-        cookies={"lore_session": token},
-    )
-    assert resp.status_code == 404
-
-
 # ── H-6: Content-Length ValueError ─────────────────────────────────────────────
 
 

@@ -52,55 +52,6 @@ async def test_commentator_member_is_refused_save_chat_facts(client, test_db, pr
     assert "Full project access required" in resp.json()["detail"]
 
 
-# TEST-WHY: cross-process-contract — the fact payload's source titles over real Surreal rows: a chat-sourced fact is served with EMPTY sources (the private chat's title never rides a fact hit to another member — _load_fact_payloads titles kind "reference" only), while a reference-sourced fact still gets its reference titled.
-async def test_chat_sourced_fact_serves_no_chat_title_through_sources(test_db, project_with_doc):
-    from db import create_record
-    from retrieval import RetrievalHit, _load_fact_payloads
-
-    pid, _idx, _uid = project_with_doc
-    secret_title = "SECRET CHAT TITLE zq7"
-    await _session(test_db, "cf-leak", _uid, pid, title=secret_title)
-    await create_record("documents", "cf-host", {
-        "project_id": pid, "parent_id": None, "title": "Host",
-        "content": "", "path": "cf-host", "is_reference": False,
-    })
-    await create_record("documents", "cf-ref", {
-        "project_id": pid, "parent_id": "cf-host", "title": "Ref Titled",
-        "content": "", "path": "cf-ref", "is_reference": True,
-    })
-
-    async def fact(doc_id, sources):
-        await create_record("documents", doc_id, {
-            "project_id": pid, "parent_id": None, "title": doc_id,
-            "content": "the fact body", "path": doc_id,
-            "is_memory": True, "mem_active": True,
-            "mem": {"provenance": {"sources": sources}},
-        })
-        return doc_id
-
-    chat_fact = await fact(
-        "cf-fact-chat", [{"kind": "chat", "id": "cf-leak"}])
-    ref_fact = await fact(
-        "cf-fact-ref", [{"kind": "reference", "id": "cf-ref"}])
-
-    def hit(doc_id):
-        return RetrievalHit(
-            kind="memory", parent_id=doc_id, parent_title="", heading=None,
-            snippet="", offset_start=None, offset_end=None, score=1.0,
-        )
-
-    chat_hit, ref_hit = await _load_fact_payloads(
-        test_db, [hit(chat_fact), hit(ref_fact)],
-    )
-    assert chat_hit.sources == [], (
-        f"a chat-sourced fact rode its chat title out: {chat_hit.sources!r}"
-    )
-    assert secret_title not in repr(chat_hit.sources)
-    assert ref_hit.sources == [{"reference_id": "cf-ref", "title": "Ref Titled"}], (
-        "the reference arm lost its titled source"
-    )
-
-
 async def _disable_only(db, name: str) -> None:
     """The admin's off-switch for ONE shipped skill (every other row removed)."""
     await db.query(

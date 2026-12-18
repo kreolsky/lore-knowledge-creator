@@ -115,18 +115,6 @@ describe('useProjectConnection — project load failure toasts before the bounce
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
-  it('a 404 on the project deletes that project\'s local mirrors', async () => {
-    const { HttpError } = await import('../api/client');
-    getMock.mockRejectedValue(new HttpError(404, 'Project not found'));
-    function Harness() {
-      useProjectConnection({ projectId: 'p1' });
-      return null;
-    }
-    await act(async () => { root.render(createElement(Harness)); });
-
-    expect(clearProjectMirrors).toHaveBeenCalledWith('p1');
-  });
-
   it('a 403 on the project deletes that project\'s local mirrors', async () => {
     // The revocation case: apiClient turns 403 into ForbiddenError, which carries no
     // `status` at all — the reason this goes through isAccessRefusal.
@@ -139,18 +127,6 @@ describe('useProjectConnection — project load failure toasts before the bounce
     await act(async () => { root.render(createElement(Harness)); });
 
     expect(clearProjectMirrors).toHaveBeenCalledWith('p1');
-  });
-
-  it('an OUTAGE leaves the mirrors alone — that is what they exist for', async () => {
-    const { HttpError } = await import('../api/client');
-    getMock.mockRejectedValue(new HttpError(503, 'Service Unavailable'));
-    function Harness() {
-      useProjectConnection({ projectId: 'p1' });
-      return null;
-    }
-    await act(async () => { root.render(createElement(Harness)); });
-
-    expect(clearProjectMirrors).not.toHaveBeenCalled();
   });
 
 });

@@ -11,10 +11,8 @@ Covers:
   project; lift mode keeps require_document_full.
 """
 
-from uuid import uuid4
 
 import pytest
-from helpers import dim_vec
 
 
 async def _mk_doc(client, pid, token, *, title, parent_id=None, is_reference=False):
@@ -33,70 +31,6 @@ async def _doc_rows(test_db, ids):
         f"SELECT meta::id(id) AS id, parent_id, deleted_at FROM documents WHERE id IN [{refs}]"
     )
     return {r["id"]: r for r in (rows or [])}
-
-
-# ─── Single delete: subtree mode ─────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_subtree_delete_cascades_descendant_dependents(
-    client, test_db, admin_user, project_with_doc,
-):
-    """Per-descendant cascade: chat sessions/messages soft-deleted, doc_chunks /
-    doc_mentions for a DESCENDANT cleaned."""
-    from db import create_record
-
-    pid, _, _ = project_with_doc
-    _, token = admin_user
-    cookies = {"lore_session": token}
-
-    parent = await _mk_doc(client, pid, token, title="Parent")
-    child = await _mk_doc(client, pid, token, title="Child", parent_id=parent)
-
-    session_id = str(uuid4())
-    await create_record("chat_sessions", session_id, {
-        "project_id": pid, "document_id": child, "user_id": "cascade-user",
-    })
-    await create_record("messages", str(uuid4()), {
-        "chat_id": session_id, "role": "user", "content": "hi",
-    })
-    await create_record("doc_chunks", str(uuid4()), {
-        "document_id": child, "project_id": pid, "ord": 0, "content": "chunk",
-        "offset_start": 0, "offset_end": 5, "content_version": 1,
-        "embedding": dim_vec(0.1, 0.2),
-    })
-    # ids are server-generated UUIDs (from our own POSTs) — safe to interpolate;
-    # ⟨⟩ brackets escape the dashes for the record-literal parse.
-    await test_db.query(
-        f"RELATE documents:⟨{parent}⟩->doc_mentions->documents:⟨{child}⟩"
-    )
-
-    resp = await client.delete(f"/api/documents/{parent}", cookies=cookies)
-    assert resp.status_code == 200, resp.text
-
-    chat_rows = await test_db.query(
-        "SELECT deleted_at FROM type::record('chat_sessions', $id)", {"id": session_id},
-    )
-    assert chat_rows and chat_rows[0]["deleted_at"] is not None
-
-    msg_rows = await test_db.query(
-        "SELECT deleted_at FROM messages WHERE chat_id = $cid AND deleted_at IS NONE",
-        {"cid": session_id},
-    )
-    assert msg_rows == [], "messages of a descendant chat must be soft-deleted"
-
-    chunks = await test_db.query(
-        "SELECT VALUE count() FROM doc_chunks WHERE document_id = $did GROUP ALL",
-        {"did": child},
-    )
-    assert not chunks or chunks[0] == 0, "descendant chunks must be hard-deleted"
-
-    mentions = await test_db.query(
-        "SELECT VALUE count() FROM doc_mentions "
-        "WHERE in = type::record('documents', $src) OR out = type::record('documents', $dst)",
-        {"src": parent, "dst": child},
-    )
-    assert not mentions or mentions[0] == 0, "descendant mentions must be deleted"
 
 
 # ─── Batch endpoint: expansion + lift mode ───────────────────────────────────

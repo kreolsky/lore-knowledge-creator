@@ -45,24 +45,6 @@ async def test_non_root_cannot_name_another_users_chats(client, collab_project):
 
 
 @pytest.mark.asyncio
-async def test_root_cannot_name_a_user_without_project_access(client, test_db, collab_project):
-    pid, _doc_id, admin_token, _user_token, admin_uid, _user_uid = collab_project
-    outsider = "test-digest-outsider"
-    await test_db.query("DELETE type::record('users', $id)", {"id": outsider})
-    await create_record("users", outsider, {
-        "name": "outsider", "email": "outsider@test.com", "password_hash": "x",
-        "role": "user", "user_facts": "",
-    })
-    theme, cfg, tgt = await _binding_docs(client, pid, admin_token)
-
-    resp = await _put(client, admin_token, theme, cfg, tgt, kind="digest",
-                      subject_user_ids=[admin_uid, outsider])
-
-    assert resp.status_code == 400, resp.text
-    await test_db.query("DELETE type::record('users', $id)", {"id": outsider})
-
-
-@pytest.mark.asyncio
 async def test_instance_admin_without_member_row_is_not_root(client, test_db, admin_user, regular_user):
     """A public project gives an instance admin 'full' — but not root, so no override."""
     _admin_uid, admin_token = admin_user

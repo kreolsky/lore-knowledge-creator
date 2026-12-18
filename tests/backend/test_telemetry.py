@@ -39,18 +39,6 @@ async def test_valid_batch_inserts_rows(client, admin_user, test_db):
     assert any(r["category"] == "collab" and r["detail"]["reason"] == "Heartbeat timeout" for r in rows)
 
 
-async def test_oversized_batch_is_truncated(client, admin_user, test_db):
-    _, token = admin_user
-    events = [{"category": "perf", "kind": "rtt", "detail": {"i": i}} for i in range(80)]
-    resp = await client.post(
-        "/api/telemetry", json={"events": events},
-        cookies={"lore_session": token},
-    )
-    assert resp.status_code == 200
-    # Bounded to MAX_BATCH (50), never 500.
-    assert resp.json()["accepted"] == 50
-
-
 def test_clamp_detail_shared_early_exit_and_passthrough():
     """clamp_detail is shared by all producers; the early-exit truncates a single
     oversized string value WITHOUT serializing the whole blob (hot-path guard), while

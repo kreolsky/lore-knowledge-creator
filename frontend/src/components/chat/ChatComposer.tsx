@@ -74,7 +74,7 @@ interface Props {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
 }
 
-// The phone composer's row height: the square send button and the empty field.
+// The phone composer's row height: the send button (40px wide) and the empty field.
 const VOICE_ROW_PX = 60;
 const MAX_GROW_LINES = 5;
 
@@ -158,7 +158,7 @@ export function ChatComposer({
     onToggleRecording?.();
   };
   // The compact (phone) composer is voice-first: a floating round mic that carries its
-  // own level ring while recording, a square send beside the field.
+  // own level ring while recording, a narrow send beside the field.
   const voiceFirst = compactLayout && !!onToggleRecording;
   // WHY auto-grow on the phone: the field opens at the send button's height (one
   // square) and grows with the text up to five lines, then scrolls. A take never
@@ -271,7 +271,7 @@ export function ChatComposer({
               className={voiceFirst ? 'block flex-1 min-w-0 !resize-none' : compactLayout ? 'block w-full !resize-none' : 'block w-full h-full !resize-none'}
             />
             {voiceFirst && (
-              // WHY a wrapper class: Button has closed props; the square send is a layout
+              // WHY a wrapper class: Button has closed props; the narrow send is a layout
               // of its slot (VOICE_ROW_PX), not a new Button size.
               <div className="composer-send-square">
                 {isStreaming && onStop && value.trim().length === 0 && !recording ? (

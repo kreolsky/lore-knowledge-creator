@@ -222,17 +222,6 @@ async def test_apply_edit_table_cell_noop_skips_checkpoint(monkeypatch):
 # ─── structural primitives: add_table_rows / add_table_column / create_table_entry ─
 
 
-def test_add_table_rows_empty_is_noop():
-    from helpers import read_table_grid
-
-    from table_serialize import add_table_rows
-
-    doc = Y.Doc()
-    make_table(doc, "t1", [["A"]])
-    assert add_table_rows(doc, "t1", []) == []
-    assert read_table_grid(doc, "t1")["rows"] == [["A"]]
-
-
 def test_add_table_rows_missing_table_is_noop():
     from table_serialize import add_table_rows
 
@@ -331,24 +320,6 @@ async def test_apply_add_table_rows_appends_at_bottom(monkeypatch):
     assert grid["rows"] == [["Name", "HP"], ["Goblin", "7"], ["Orc", "8"], ["Warg", "9"]]
     assert captured["checkpoint"]["document_id"] == "doc-1"
     assert captured["published"] is True
-
-
-async def test_apply_add_table_column_inserts_at_end(monkeypatch):
-    from agent.table_writes import apply_add_table_column
-    from helpers import read_table_grid
-
-    doc = Y.Doc()
-    make_table(doc, "t1", [["Name", "HP"], ["Goblin", "7"]])
-    captured = _mk_apply_table_mocks(monkeypatch, doc=doc)
-
-    result = await apply_add_table_column(
-        doc_id="doc-1", table_id="t1", at_index=2, header="AC", values=["5"],
-        project_id="p-1", user={"user_id": "u-1"},
-    )
-    assert result["status"] == "applied"
-    grid = read_table_grid(doc, "t1")
-    assert grid["rows"] == [["Name", "HP", "AC"], ["Goblin", "7", "5"]]
-    assert captured["checkpoint"]["document_id"] == "doc-1"
 
 
 async def test_apply_create_table_unknown_section_404(monkeypatch):

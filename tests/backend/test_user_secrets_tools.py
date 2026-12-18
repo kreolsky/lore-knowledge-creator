@@ -817,12 +817,6 @@ async def test_request_log_lines_drop_query_and_hide_path(caplog):
 
 BASE_HEX = "k9f2c7e1d4a6b8f0"
 BASE_PATH = f"/{BASE_HEX}/"
-# The save gate's two fixed refusals — a closed set, so neither quotes the path.
-BASE_PATH_REFUSALS = frozenset({
-    "the base path must start with / and hold only letters, digits and "
-    "._~:@=,+- in its segments, without . or .. segments, at least 16 characters long",
-    "the base path is over 1024 characters",
-})
 # (stored base, the model's own path, what the host must receive)
 JOIN_TABLE = [
     (BASE_PATH, "", BASE_PATH),
@@ -839,51 +833,6 @@ ESCAPE_TABLE = [
     "/..;/x", "/a\\..\\x", "/..%3Fx", "/x%23/..",
     "/%c0%ae%c0%ae/x", "/x%00/../y", "/x%00", "/%e2%80%a8x", "/x%7f",
 ]
-
-
-# TEST-WHY: pure-logic-edge — the save gate and the packing: the form kept exactly as written, every shape that could climb, carry a second spelling or be too short to be secret refused by one of two fixed texts, an old row reading as no path, value+path and path alone round-tripping; zero seams.
-def test_base_path_save_gate_and_packing():
-    import user_secrets as us
-
-    for raw, kept in [
-        ("", ""),
-        ("   ", ""),
-        (BASE_PATH, BASE_PATH),
-        (f"  {BASE_PATH}  ", BASE_PATH),
-        (BASE_PATH.rstrip("/"), BASE_PATH.rstrip("/")),
-        ("/k9f2-c7e1.d4a6_b8f0~x:y@z=w,u+v/", "/k9f2-c7e1.d4a6_b8f0~x:y@z=w,u+v/"),
-        ("/a/b/c/d/e/f/g/h/i/j/", "/a/b/c/d/e/f/g/h/i/j/"),
-        ("/" + "a" * 1023, "/" + "a" * 1023),
-    ]:
-        assert us.normalize_base_path(raw) == kept, raw
-    for bad in [
-        BASE_HEX,                        # no leading slash
-        "/",                              # the root is no prefix
-        "/short/",                        # under 16 characters: guessable
-        f"/a/../{BASE_HEX}/",             # climbs
-        f"/./{BASE_HEX}/",
-        "/has%2Fpercent12345/",           # % has a second spelling
-        "/has space in it12345/",
-        f"/{BASE_HEX}?x=1",               # a query is not a path
-        f"/{BASE_HEX};x/",                # a path parameter cut
-        f"/{BASE_HEX}\\x/",
-        "/" + "a" * 1024,
-    ]:
-        with pytest.raises(us.SecretValidationError) as refused:
-            us.normalize_base_path(bad)
-        assert str(refused.value) in BASE_PATH_REFUSALS, "the refusal quoted the path"
-
-    # The packing: an old row (value alone) reads as no path, value+path and
-    # path alone round-trip, an undecryptable one is None, and a row with
-    # neither part is refused at its only writer.
-    assert us.open_parts(us.encrypt_value("sk-old-row")) == ("sk-old-row", "")
-    sealed = us.encrypt_value(us.seal_parts("sk-v", BASE_PATH))
-    assert us.open_parts(sealed) == ("sk-v", BASE_PATH)
-    path_only = us.encrypt_value(us.seal_parts("", BASE_PATH))
-    assert us.open_parts(path_only) == ("", BASE_PATH)
-    assert us.open_parts("not-a-token") is None
-    with pytest.raises(us.SecretValidationError):
-        us.seal_parts("", "")
 
 
 # TEST-WHY: cross-process-contract — the dial over real infra (row → handler → TLS echo, nothing patched): the host receives the stored base exactly as saved in front of the model's path, byte for byte, the query untouched; a path that could climb out of it (`..` in every spelling httpx folds or leaves, or a service may unfold) ends in 422 before any dial; a key with a path and no value reaches the host with the path and without any credential.

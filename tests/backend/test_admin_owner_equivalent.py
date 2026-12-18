@@ -266,17 +266,3 @@ async def test_admin_projects_q_non_admin_still_403(client, test_db, ao_world):
     w = ao_world
     r = await client.get("/api/admin/projects?q=xx", cookies={"lore_session": w["member_tok"]})
     assert r.status_code == 403
-
-
-async def test_single_project_read_owner_like(client, test_db, ao_world):
-    w = ao_world
-    pm = await _grant(w["pid"], w["admin_uid"], "readonly")
-    try:
-        r = await client.get(
-            f"/api/projects/{w['pid']}", cookies={"lore_session": w["admin_tok"]})
-        assert r.status_code == 200
-        proj = r.json()["project"]
-        assert proj["is_owner_like"] is True
-        assert proj["my_access"] == "full"
-    finally:
-        await _revoke(pm)

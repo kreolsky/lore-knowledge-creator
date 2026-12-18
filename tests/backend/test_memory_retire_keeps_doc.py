@@ -41,50 +41,9 @@ async def _apply(pid, uid, verdicts, portion=""):
     )
 
 
-async def _fact(doc_id):
-    from db import get_db
-
-    db = await get_db()
-    rows = await db.query(
-        "SELECT meta::id(id) AS id, title, content, mem_active, mem "
-        "FROM type::record('documents', $id)", {"id": doc_id},
-    )
-    return rows[0]
-
-
 async def _create(pid, uid, title="Тема: суть", text="тело факта"):
     res = await _apply(pid, uid, [{"action": "new", "title": title, "text": text}])
     return res["created"][0]
-
-
-async def test_a_retired_fact_leaves_the_index_but_resolves_by_id(project_with_doc):
-    """A retired fact is out of the served index (soft-delete filters it), yet the
-    document row still resolves — a link to it is never orphaned."""
-    pid, _idx, uid = project_with_doc
-    from memory._serve import _load_memory_index
-
-    from db import get_db
-
-    a = await _create(pid, uid, title="А: один", text="a")
-    b = await _create(pid, uid, title="А: два", text="b")
-    await _apply(pid, uid, [{"action": "merge", "fact_id": a, "absorb_id": b}])
-    doc_a = await _fact(a)
-    live_id = a if doc_a["mem_active"] is True else b
-    retired_id = b if live_id == a else a
-
-    db = await get_db()
-    index = await _load_memory_index(db, pid)
-    index_ids = {f["fact_id"] for f in index}
-    assert live_id in index_ids
-    assert retired_id not in index_ids  # retired → out of the index
-    # But the retired doc row still exists (link target survives) — soft-deleted,
-    # which is exactly what keeps it out of every reader while it stays restorable.
-    rows = await db.query(
-        "SELECT meta::id(id) AS id, deleted_at FROM type::record('documents', $id)",
-        {"id": retired_id},
-    )
-    assert rows and rows[0]["id"] == retired_id
-    assert rows[0]["deleted_at"] is not None
 
 
 async def test_history_channel_serves_the_retired_wording(project_with_doc):

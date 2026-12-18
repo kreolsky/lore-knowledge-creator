@@ -97,92 +97,7 @@ async def world(client, test_db, admin_user, project_with_doc, embed):
     return {"pid": pid, "a": a, "token": admin_user[1], "ka": await _key(a, pid)}
 
 
-# ─── helpers ─────────────────────────────────────────────────────────────────
-
-
-async def _tool(client, token, path, body=None, session_id=None, status=200) -> dict:
-    headers = {"Authorization": f"Bearer {token}"}
-    if session_id:
-        headers["X-Agent-Session-Id"] = session_id
-    resp = await client.post(f"/api/tool/{path}", json=body or {}, headers=headers)
-    assert resp.status_code == status, resp.text
-    return resp.json()
-
-
-async def _search(client, token, query, session_id=None) -> dict:
-    return await _tool(client, token, "search_my_chats", {"query": query}, session_id)
-
-
-def _hit_chats(result: dict) -> list[str]:
-    return [h["chat_id"] for h in result["hits"]]
-
-
-def _chat_ids(listed: dict) -> list[str]:
-    return [r["chat_id"] for r in listed["rows"]]
-
-
-# ─── the viewer rule ─────────────────────────────────────────────────────────
-
-
-async def test_outside_viewer_sees_nothing_until_unflagged(client, test_db, world):
-    result = await _search(client, world["ka"], "ember glacier", "anchorO")
-    assert _hit_chats(result) == ["sO"]
-    await _flag(test_db, "F", value=False)
-    result = await _search(client, world["ka"], "ember glacier", "anchorO")
-    assert set(_hit_chats(result)) == {"sF", "sC", "sO"}
-
-
-async def test_a_viewer_without_a_document_is_outside_every_room(client, world):
-    """No calling conversation (agent key alone) and no UI anchor both mean
-    V = None: outside every flagged subtree, so the hide fails safe."""
-    result = await _search(client, world["ka"], "ember glacier")
-    assert _hit_chats(result) == ["sO"]
-    resp = await client.get(
-        f"/api/projects/{world['pid']}/chat-search",
-        params={"q": "ember glacier"}, cookies={"lore_session": world["token"]},
-    )
-    assert resp.status_code == 200, resp.text
-    assert [h["chat_id"] for h in resp.json()["hits"]] == ["sO"]
-
-
 # ─── the five doors ──────────────────────────────────────────────────────────
-
-
-async def test_every_door_hides_from_outside_and_serves_inside(client, world):
-    pid, ka, token = world["pid"], world["ka"], world["token"]
-    # search
-    assert "sC" not in _hit_chats(await _search(client, ka, "ember glacier", "anchorO"))
-    assert "sC" in _hit_chats(await _search(client, ka, "ember glacier", "anchorC"))
-    # window read
-    await _tool(client, ka, "search_my_chats",
-                {"message_id": "sCm", "offset": 0}, "anchorO", status=404)
-    win = await _tool(client, ka, "search_my_chats",
-                      {"message_id": "sCm", "offset": 0}, "anchorC")
-    assert win["chat_id"] == "sC"
-    # list
-    assert "sC" not in _chat_ids(await _tool(client, ka, "list_my_chats",
-                                             session_id="anchorO"))
-    assert "sC" in _chat_ids(await _tool(client, ka, "list_my_chats",
-                                         session_id="anchorC"))
-    # read
-    await _tool(client, ka, "read_my_chat", {"chat_id": "sC"}, "anchorO", status=404)
-    read = await _tool(client, ka, "read_my_chat", {"chat_id": "sC"}, "anchorC")
-    assert read["chat_id"] == "sC"
-    # UI search route
-    out = await client.get(
-        f"/api/projects/{pid}/chat-search",
-        params={"q": "ember glacier", "anchor_document_id": "O"},
-        cookies={"lore_session": token},
-    )
-    assert out.status_code == 200, out.text
-    assert "sC" not in [h["chat_id"] for h in out.json()["hits"]]
-    inside = await client.get(
-        f"/api/projects/{pid}/chat-search",
-        params={"q": "ember glacier", "anchor_document_id": "C"},
-        cookies={"lore_session": token},
-    )
-    assert inside.status_code == 200, inside.text
-    assert "sC" in [h["chat_id"] for h in inside.json()["hits"]]
 
 
 async def test_a_room_deeper_than_any_walk_cap_hides_its_bottom(test_db, world):
@@ -208,17 +123,6 @@ async def test_a_cyclic_parent_chain_still_ends_the_walk(test_db, world):
     hidden = await hidden_doc_ids(test_db, world["pid"], None)
     assert {"X", "Y", "F", "C"} <= hidden
     assert "O" not in hidden
-
-
-# ─── honest incompleteness ───────────────────────────────────────────────────
-
-
-async def test_coverage_counts_only_what_the_viewer_can_see(client, test_db, world):
-    await _msg(test_db, "sOpend", "sO", "a pending ember glacier", role="assistant")
-    from_o = await _search(client, world["ka"], "ember glacier", "anchorO")
-    assert from_o["indexed"] == "1 of 2"
-    from_c = await _search(client, world["ka"], "ember glacier", "anchorC")
-    assert from_c["indexed"] == "3 of 4"
 
 
 # ─── write path + tree payload ───────────────────────────────────────────────

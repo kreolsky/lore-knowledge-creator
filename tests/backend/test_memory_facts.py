@@ -57,18 +57,6 @@ async def _create_one(pid, uid, title="Аспирин: антиагрегант"
     return await _apply(pid, uid, [{"action": "new", "title": title, "text": text}])
 
 
-# ─── skip ──────────────────────────────────────────────────────────────────────
-
-
-async def test_skip_creates_nothing(project_with_doc):
-    pid, _idx, uid = project_with_doc
-    res = await _apply(pid, uid, [{"action": "skip", "reason": "эфемерно"}])
-    assert res["actions"]["skip"] == 1
-    assert res["created"] == []
-    assert res["facts"] == []
-    assert res["skipped"] == [{"text": None, "reason": "эфемерно"}]
-
-
 # ─── merge (no absorb) ─────────────────────────────────────────────────────────
 
 

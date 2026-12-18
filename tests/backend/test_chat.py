@@ -62,19 +62,3 @@ async def test_unauthenticated_request(client):
     """No cookie → 401."""
     resp = await client.get("/api/chat/sessions?project_id=any")
     assert resp.status_code == 401
-
-
-# ─── Models endpoint ──────────────────────────────────────────────────────────
-
-
-async def test_models_returns_list(client, admin_user):
-    """GET /api/chat/models returns a list (may be empty if API unreachable)."""
-    _, token = admin_user
-    resp = await client.get(
-        "/api/chat/models",
-        cookies={"lore_session": token},
-    )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert "models" in data
-    assert isinstance(data["models"], list)

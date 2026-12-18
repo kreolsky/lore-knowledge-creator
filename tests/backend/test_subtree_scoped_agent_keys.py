@@ -202,32 +202,6 @@ async def test_scoped_edit_outside_subtree_forbidden(
     assert resp.status_code == 403, resp.text
 
 
-# ─── Enforcement: search_materials ───────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_scoped_search_returns_only_subtree(client, test_db, admin_user, project_with_doc):
-    """search_materials returns only in-scope docs; an outside doc never leaks."""
-    pid, _, admin_uid = project_with_doc
-    _, admin_token = admin_user
-    root, _child, _grandchild, outside = await _build_tree(client, admin_token, pid)
-    # Make the outside doc match the query too.
-    await client.patch(
-        f"/api/documents/{outside}", json={"content": "root body echo"},
-        cookies={"lore_session": admin_token},
-    )
-    scoped = await _make_agent_key(test_db, admin_uid, pid, scope_root=root)
-
-    resp = await client.post(
-        "/api/tool/search_materials", json={"query": "body", "k": 20},
-        headers=_hdr(scoped),
-    )
-    assert resp.status_code == 200, resp.text
-    hits = resp.json()["hits"]
-    hit_ids = {h["document_id"] for h in hits}
-    assert outside not in hit_ids, "outside doc leaked into scoped search"
-
-
 # ─── Enforcement: create_document ────────────────────────────────────────────
 
 

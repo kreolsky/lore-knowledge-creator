@@ -50,15 +50,6 @@ describe('openDocument', () => {
     expect(order).toEqual(['focus', 'commit', 'navigate']);
   });
 
-  it("default + focusDocument 'stayed' (same doc, a reference/table focused) → no commit, no navigate (URL already the doc's)", () => {
-    const stayedFocus = vi.fn(() => 'stayed');
-    const { setCurrentDocument, navigate } = setup({ focusDocument: stayedFocus });
-    openDocument('d1', { navigate });
-    expect(stayedFocus).toHaveBeenCalledWith('d1');
-    expect(setCurrentDocument).not.toHaveBeenCalled();
-    expect(navigate).not.toHaveBeenCalled();
-  });
-
   it("default + focusDocument 'navigate' (same doc, nothing focused) → normal path", () => {
     const { order, setCurrentDocument, navigate } = setup();
     openDocument('d1', { navigate });

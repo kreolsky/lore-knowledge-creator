@@ -893,7 +893,7 @@ body.is-resizing * { transition: none !important; }
    ChatComposer), bottom-aligned while the field grows — operator request; a slot
    layout, since Button has closed props. */
 .composer-send-square { display: flex; flex-shrink: 0; }
-.composer-send-square > button { width: 60px; height: 60px; }
+.composer-send-square > button { width: 40px; height: 60px; }
 /* WHY: doubled class outranks IconButton's accent fill; colour matches the own-message bubble. */
 .scroll-to-bottom-btn.scroll-to-bottom-btn {
   background-color: var(--warm-strong);

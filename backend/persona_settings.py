@@ -70,6 +70,9 @@ class PersonaSettings:
     # The regimes folder (`regimes_under`): a Lore link or bare id, kept raw —
     # resolved to an id where the regimes are read (chat_memory.regimes_text).
     regimes_under: str | None = None
+    # The compass (`compass`): one short line repeated in every turn's ground
+    # (completions_turn.prepare_agent_turn), stripped. None = no line.
+    compass: str | None = None
     # 0 = auto-recall OFF; a positive int = ON with this token budget. It works
     # only while memory is ON: the recalled exchanges are found through the
     # memory block's own candidates (chat_auto_recall.py).
@@ -110,10 +113,10 @@ def parse_persona(content: str) -> PersonaSettings:
     """Split a persona document's optional frontmatter off its text.
 
     Persona-only keys: `skills` (preloaded skill names or masks), `allow` (the catalog whitelist), `deny`
-    (hidden skills), `base_prompt` (`false` = the base persona prompt is dropped) and `regimes_under` (link
-    or id of the regimes folder). The cascaded keys (AGENT_KEYS) land in `overrides` when present and
-    valid; resolve_agent_settings merges them over the admin and profile layers. Other keys are ignored
-    silently. Malformed YAML or a non-mapping block ⇒ the WHOLE content is the body (the pre-frontmatter
+    (hidden skills), `base_prompt` (`false` = the base persona prompt is dropped), `regimes_under` (link
+    or id of the regimes folder) and `compass` (one line repeated on every turn). The cascaded keys
+    (AGENT_KEYS) land in `overrides` when present and valid; resolve_agent_settings merges them over the
+    admin and profile layers. Other keys are ignored silently. Malformed YAML or a non-mapping block ⇒ the WHOLE content is the body (the pre-frontmatter
     behaviour) + a warning; a bad key ⇒ dropped (persona-only: its fallback) + a warning.
     """
     raw = content or ""
@@ -140,10 +143,12 @@ def parse_persona(content: str) -> PersonaSettings:
     skill_deny = _persona_skills(data.get("deny"), warnings, "deny")
     regimes_under = _read(data, warnings, "regimes_under")
     base_prompt = _read(data, warnings, "base_prompt")
+    compass = _read(data, warnings, "compass")
     overrides = _read_overrides(data, warnings)
     settings = PersonaSettings(
         body=raw[match.end():].strip(), skills=skills, base_prompt=base_prompt,
         regimes_under=regimes_under.strip() if regimes_under else None,
+        compass=compass.strip() if compass else None,
         skill_allow=skill_allow, skill_deny=skill_deny, overrides=overrides,
         warnings=tuple(warnings),
     )
@@ -315,10 +320,17 @@ AGENT_KEYS: dict[str, AgentKey] = {
         admin="AGENT_DEFAULT_PRELOAD_DEFAULTS"),
 }
 
+COMPASS_MAX_CHARS = 400
+
 #: The persona-only scalar keys: `key → (default, valid, complaint)`, same complaint rule.
 _KEYS: dict[str, tuple[object, Callable[[object], bool], str]] = {
     "regimes_under": (None, lambda value: isinstance(value, str) and bool(value.strip()),
                       "regimes_under must be a document link or id, got {value!r} — no regimes shown"),
+    # WHY a cap: the line repeats on every turn — its length × turns is its cost, and a long
+    # line becomes the loudest instruction in the context.
+    "compass": (None, lambda value: isinstance(value, str) and 0 < len(value.strip()) <= COMPASS_MAX_CHARS,
+                f"compass must be non-empty text of at most {COMPASS_MAX_CHARS} characters, got {{value!r}}"
+                " — no compass line"),
     # Only `false` turns it off: absent or invalid ⇒ on.
     "base_prompt": (True, _is_bool, "base_prompt must be true or false, got {value!r} — the base persona prompt is kept"),
 }

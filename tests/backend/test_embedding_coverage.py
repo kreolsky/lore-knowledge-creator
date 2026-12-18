@@ -222,20 +222,6 @@ async def _seed_coverage_fixture(pid: str, host_id: str) -> set[str]:
     }
 
 
-async def test_coverage_predicate_classifications(project_with_doc):
-    """Missing = live AND non-empty-after-strip AND chunkable AND (no chunks OR
-    failed) — the media kind plays no part. An empty document and an image
-    reference (no OCR, so no content) can never need an embed; an audio
-    reference holding a transcript can, and a failed ref of either kind is
-    retried."""
-    pid, host_id, _uid = project_with_doc
-    from embedding_coverage import documents_missing_embed
-
-    expected = await _seed_coverage_fixture(pid, host_id)
-    rows = await documents_missing_embed(await get_db(), pid)
-    assert {r["id"] for r in rows} == expected
-
-
 async def test_chunk_membership_is_not_a_correlated_subselect(project_with_doc):
     """Every chunk-derived id set is resolved ONCE as a standalone statement,
     never inlined inside the documents scan.

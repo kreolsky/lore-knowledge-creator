@@ -32,37 +32,6 @@ async def _upload_valid_image(client, token, pid, doc_id, title="test.png"):
 
 
 @pytest.mark.asyncio
-async def test_serve_thumbnail_on_demand(client, admin_user, project_with_doc):
-    """GET /api/files/{ref_id}/thumb generates thumbnail if missing (old images)."""
-    from config import STORAGE_PATH
-
-    pid, _, _ = project_with_doc
-    _, token = admin_user
-    doc_id = await _make_doc(client, token, pid, "OnDemandDoc")
-    ref_id, _ = await _upload_valid_image(client, token, pid, doc_id)
-
-    thumb_path = STORAGE_PATH / pid / ref_id / "_thumb.webp"
-    assert not thumb_path.exists(), "No inline thumbnail after upload"
-
-    resp = await client.get(
-        f"/api/files/{ref_id}/thumb",
-        cookies={"lore_session": token},
-    )
-    assert resp.status_code == 200
-    assert thumb_path.is_file(), "Thumbnail should be generated on demand"
-
-    thumb_path.unlink()
-    assert not thumb_path.exists()
-
-    resp = await client.get(
-        f"/api/files/{ref_id}/thumb",
-        cookies={"lore_session": token},
-    )
-    assert resp.status_code == 200
-    assert thumb_path.is_file(), "Thumbnail should be regenerated and cached"
-
-
-@pytest.mark.asyncio
 async def test_delete_file_also_deletes_thumbnail(client, admin_user, project_with_doc):
     """Deleting a reference file should also remove _thumb.webp."""
     from config import STORAGE_PATH

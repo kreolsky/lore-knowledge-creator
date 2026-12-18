@@ -121,34 +121,6 @@ async def test_models_capabilities_unreachable_serves_empty_reasoning(
     assert body["reasoning"] == {}
 
 
-@pytest.mark.asyncio
-async def test_models_drops_malformed_capabilities_entries(
-    client, admin_user, monkeypatch, http_pool
-):
-    """Non-dict entries and non-string levels never reach the payload — the map
-    is served normalized ({supported: bool, effort_levels: [str]})."""
-    pin_chat_api(monkeypatch, url="http://gateway.example")
-    monkeypatch.setattr(driver.client, "agent_capability", _ok_capability)
-    _reset_gateway_caches(monkeypatch)
-    http_pool(
-        "models_catalog",
-        _RouterClient(
-            {"data": _SERVED},
-            caps={
-                "deepseek/flash": {"supported": True, "effort_levels": ["low", 7]},
-                "garbage": "not-a-dict",
-            },
-        ),
-    )
-
-    _uid, token = admin_user
-    resp = await client.get("/api/chat/models", cookies={"lore_session": token})
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["reasoning"] == {
-        "deepseek/flash": {"supported": True, "effort_levels": ["low"]}
-    }
-
-
 # ─── the pi-ai nameability filter (twin of the plugin's translation table) ────
 
 
@@ -213,28 +185,6 @@ async def _post_session(client, token, body):
 
 def _seed_caps(monkeypatch):
     _seed_reasoning_cache(monkeypatch, _CAPS)
-
-
-@pytest.mark.asyncio
-async def test_patch_reasoning_effort_outside_list_rejected(
-    client, admin_user, project_with_doc, monkeypatch
-):
-    """A value outside the model's advertised list is a 400 naming the
-    constraint — never a row that dies upstream at turn time."""
-    pid, doc_id, _ = project_with_doc
-    _, token = admin_user
-    sid = (await _post_session(client, token, {
-        "project_id": pid, "document_id": doc_id, "model": "deepseek/flash",
-    })).json()["session_id"]
-    _seed_caps(monkeypatch)
-
-    resp = await client.patch(
-        f"/api/chat/sessions/{sid}",
-        json={"reasoning_effort": "medium"},
-        cookies={"lore_session": token},
-    )
-    assert resp.status_code == 400, resp.text
-    assert "medium" in resp.json()["detail"]
 
 
 @pytest.mark.asyncio

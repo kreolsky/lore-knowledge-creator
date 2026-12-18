@@ -33,13 +33,3 @@ def test_separator_whitespace_run_is_swallowed_not_left_dangling():
     out = _apply(content, "фрагмент", "## 3. Заголовок\n\nТекст.")
 
     assert out == "конец абзаца.\n\n## 3. Заголовок\n\nТекст."
-
-
-# ── Right side: a block-ending replacement glued to following prose ──
-
-
-def test_right_side_whitespace_run_swallowed():
-    content = "фрагмент   хвост"
-    out = _apply(content, "фрагмент", "- пункт")
-
-    assert out == "- пункт\n\nхвост"

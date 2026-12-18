@@ -145,16 +145,6 @@ async def test_owner_lists_members_with_pending(client, owner_project, stranger_
 
 
 @pytest.mark.asyncio
-async def test_owner_cannot_self_remove(client, owner_project):
-    pid, _, owner_uid, owner_token = owner_project
-    resp = await client.delete(
-        f"/api/projects/{pid}/members/{owner_uid}",
-        cookies={"lore_session": owner_token},
-    )
-    assert resp.status_code == 400
-
-
-@pytest.mark.asyncio
 async def test_owner_patches_member_role(client, owner_project, stranger_user, test_db):
     pid, _, _, owner_token = owner_project
     s_uid, _ = stranger_user

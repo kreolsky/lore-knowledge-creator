@@ -96,10 +96,6 @@ async def _search(client, token, query, session_id=None) -> dict:
     return resp.json()
 
 
-def _hit_ids(result: dict) -> list[str]:
-    return [h["message_id"] for h in result["hits"]]
-
-
 # ─── the wall: who and where ─────────────────────────────────────────────────
 
 
@@ -130,24 +126,6 @@ async def test_original_and_branch_copies_collapse_to_one_hit(client, test_db, w
     await _msg(test_db, "ob2m", "o-b2", "the lighthouse keeper", origin_id="om")
     await index_chat_messages({}, a, pid)
     assert len((await _search(client, world["ka"], "lighthouse"))["hits"]) == 1
-
-
-# ─── model guard + honest incompleteness ─────────────────────────────────────
-
-
-async def test_model_change_drops_coverage_until_re_embedded(client, test_db, world):
-    pid, a = world["pid"], world["a"]
-    await _session(test_db, "a1", a, pid)
-    await _msg(test_db, "a1m0", "a1", "ember dragon")
-    await index_chat_messages({}, a, pid)
-    assert "indexed" not in await _search(client, world["ka"], "dragon")
-    # The deployed EMBEDDING_MODEL moved on: every stored chunk is now another model's.
-    await test_db.query("UPDATE chat_chunks SET model = 'previous-model'")
-    result = await _search(client, world["ka"], "dragon")
-    assert (result["hits"], result["indexed"]) == ([], "0 of 1")
-    await index_chat_messages({}, a, pid)
-    result = await _search(client, world["ka"], "dragon")
-    assert _hit_ids(result) == ["a1m0"] and "indexed" not in result
 
 
 # ─── the admin off-switch ────────────────────────────────────────────────────

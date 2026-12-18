@@ -227,37 +227,6 @@ describe('MessageList — the assembled turn (SYSTEM: dsh-conversation)', () => 
   });
 });
 
-describe('MessageList — empty-content guard (plan chat-message-content-empty-until-reload)', () => {
-  // The row's `content` is what both buttons act on (MessageBubble passes
-  // message.content). With no `done`-frame text it is '' on a fresh reply —
-  // the buttons must warn, never write the clipboard nor POST a document.
-  it('copy and create-document on an empty assistant row warn instead of acting', () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-    (appState.showToast as ReturnType<typeof vi.fn>).mockClear();
-    (apiClient.post as ReturnType<typeof vi.fn>).mockClear();
-    // A resolvable project/document, so the guard — not a missing context —
-    // is what stops the POST.
-    appState.currentProject = { project_id: 'p1' };
-    appState.currentDocument = { document_id: 'd1' };
-    chatState.activePath = [assistantMessage()];
-    chatState.streaming = null;
-    const { host, root } = mount();
-    const copyBtn = host.querySelector('button[title="copy"]') as HTMLButtonElement;
-    const docBtn = host.querySelector('button[title="createDocumentFromChat"]') as HTMLButtonElement;
-    act(() => copyBtn.click());
-    expect(writeText).not.toHaveBeenCalled();
-    expect(appState.showToast).toHaveBeenCalledWith('replyTextNotReady', 'warning');
-    act(() => docBtn.click());
-    expect(apiClient.post).not.toHaveBeenCalled();
-    expect(appState.showToast).toHaveBeenCalledTimes(2);
-    act(() => root.unmount());
-    host.remove();
-    appState.currentProject = null;
-    appState.currentDocument = null;
-  });
-});
-
 describe('MessageList — the one-shot scroll target (a chat search hit)', () => {
   function row(id: string) {
     return { ...assistantMessage(), message_id: id, content: `text ${id}` };

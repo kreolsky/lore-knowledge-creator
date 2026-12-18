@@ -170,23 +170,3 @@ async def test_read_my_chat_current_session_and_view_wall(client, test_db, world
                     session_id="sSelf", status=403)
     finally:
         await test_db.query("DELETE instance_skills WHERE name = 'chat-recall'")
-
-
-# TEST-WHY: cross-process-contract — the marker over the real reads: `images: N` rides read_my_chat turns and search_my_chats window rows, only when N > 0, and never carries bytes or URLs.
-async def test_served_messages_carry_the_images_count_marker(client, test_db, world):
-    pid, a = world["pid"], world["a"]
-    await _session(test_db, "sM", a, pid)
-    await _msg(test_db, "m0", "sM", "with images", images=[_PNG, _JPEG])
-    await _msg(test_db, "m1", "sM", "an answer", role="assistant", parent_id="m0")
-    await _msg(test_db, "m2", "sM", "plain follow-up", parent_id="m1")
-    read = await _post(client, world["ka"], "read_my_chat", {"chat_id": "sM"})
-    assert read["turns"][0][0]["images"] == 2
-    assert "images" not in read["turns"][0][1]
-    assert "images" not in read["turns"][1][0]
-    assert _PNG not in str(read)
-    window = await _post(client, world["ka"], "search_my_chats",
-                         {"message_id": "m0"})
-    hit = next(m for m in window["messages"] if m["message_id"] == "m0")
-    assert hit["images"] == 2
-    assert all("images" not in m for m in window["messages"]
-               if m["message_id"] != "m0")

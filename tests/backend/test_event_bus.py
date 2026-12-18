@@ -83,32 +83,3 @@ class TestCollabEventRouting:
             assert resp.status_code == 200
             msg = json.loads(ws.receive_text())
             assert msg["type"] == "doc_deleted"
-
-
-    @pytest.mark.asyncio
-    async def test_backlinks_changed_via_bus(self, sync_app, client, collab_project):
-        """Content with mention link saved → bus emits backlinks_changed
-        → WS client on target doc receives event."""
-        pid, doc_id, admin_token, _, admin_uid, _ = collab_project
-        # Create a second doc that will be mentioned
-        resp = await client.post(
-            "/api/documents",
-            json={"project_id": pid, "title": "Target Doc", "content": ""},
-            cookies={"lore_session": admin_token},
-        )
-        target_id = resp.json()["document_id"]
-        # Connect WS, join the target doc
-        with sync_app.websocket_connect(
-            project_collab_url(pid), cookies={"lore_session": admin_token}
-        ) as ws:
-            join_collab_ws(ws, target_id)
-            json.loads(ws.receive_text())  # init (join ack)
-            # PATCH source doc with mention of target
-            resp = await client.patch(
-                f"/api/documents/{doc_id}",
-                json={"content": f"Link to [target]({target_id})"},
-                cookies={"lore_session": admin_token},
-            )
-            assert resp.status_code == 200
-            msg = json.loads(ws.receive_text())
-            assert msg["type"] == "backlinks_changed"

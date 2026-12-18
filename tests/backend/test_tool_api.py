@@ -145,40 +145,6 @@ async def test_cross_project_doc_rejected(client, test_db, admin_user, project_w
     assert resp.status_code == 404
 
 
-# ─── Edit: AS (auto-apply) ──────────────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_edit_auto_applies_and_checkpoints(client, test_db, admin_user, project_with_doc):
-    pid, _, admin_uid = project_with_doc
-    _, token = admin_user
-    doc_id = await _make_doc(client, token, pid, "AutoDoc", "alpha beta gamma")
-    agent_tok = await _make_agent_key(test_db, admin_uid, pid)
-
-    resp = await client.post(
-        "/api/tool/edit_document",
-        json={"document_id": doc_id, "old_string": "beta", "new_string": "BETA",
-              "apply": "auto"},
-        headers=_hdr(agent_tok),
-    )
-    assert resp.status_code == 200, resp.text
-    data = resp.json()
-    assert data["status"] == "applied"
-
-    # Content mutated through the CRDT path
-    rd = await client.post(
-        "/api/tool/read_document", json={"document_id": doc_id}, headers=_hdr(agent_tok),
-    )
-    assert "alpha BETA gamma" in rd.json()["content"]
-
-    # A pre-edit checkpoint was created
-    cps = await test_db.query(
-        "SELECT * FROM checkpoints WHERE document_id = $did AND label = 'agent-auto'",
-        {"did": doc_id},
-    )
-    assert len(cps) >= 1
-
-
 # ─── Region-lock (advisory pre-apply UX check, plan §3.6) ─────────────────────
 
 

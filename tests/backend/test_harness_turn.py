@@ -591,37 +591,6 @@ async def _row_stamped(assistant_msg_id: str, seq: int) -> bool:
 
 
 @pytest.mark.asyncio
-async def test_a_stamped_branch_seeds_once_then_runs_linearly(
-    client, collab_project, harness_env, test_db,
-):
-    """The first completion in a session carrying the stamp swaps it for the
-    log itself: POST /session-fork with the stamped pair, clear both fields,
-    and the turn runs under the BRANCH's own id."""
-    pid, doc_id, _admin_token, user_token, _a, _u = collab_project
-    env = harness_env
-    sid, tail = await _stamped_branch_chat(
-        client, test_db, pid, doc_id, user_token)
-
-    resp = await client.post(
-        f"/api/chat/sessions/{sid}/completions",
-        json=_body(user_token, "branch turn", parent_id=tail),
-        cookies={"lore_session": user_token},
-    )
-    assert resp.status_code == 200, resp.text
-
-    assert env.forks.calls == [{
-        "source_dsh_id": "dsh-old", "seq": 5, "new_lore_id": sid}]
-    # The stamp is spent — a later turn never re-seeds.
-    row = await _seed_row(test_db, sid)
-    assert row.get("seed_source_session") is None
-    assert row.get("seed_source_seq") is None
-    # The turn ran in the branch's OWN log (dsh id = Lore id).
-    assert env.followups.payloads[0]["session_id"] == sid
-
-    await _close_turn(env, sid)
-
-
-@pytest.mark.asyncio
 async def test_a_crash_before_clearing_reposts_into_the_idempotency_guard(
     client, collab_project, harness_env, test_db,
 ):

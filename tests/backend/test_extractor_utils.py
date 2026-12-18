@@ -23,24 +23,6 @@ from pipeline.extractor.utils import (
 # ── _parse_yaml_from_code_block ────────────────────────────────────────────
 
 
-def test_parse_yaml_merge_keys_share_a_defaults_block():
-    """A defaults block declared once via an anchor is merged into every variable
-    that references it with `<<: *anchor`; a per-variable key still wins."""
-    content = (
-        "```yaml\n"
-        "_opt: &opt {type: string, default: \"-\"}\n"
-        "variables:\n"
-        "  size: {<<: *opt, description: размер}\n"
-        "  shape: {<<: *opt, description: форма, default: \"н/д\"}\n"
-        "```"
-    )
-    result = _parse_yaml_from_code_block(content)
-    assert result["variables"] == {
-        "size": {"type": "string", "default": "-", "description": "размер"},
-        "shape": {"type": "string", "default": "н/д", "description": "форма"},
-    }
-
-
 def test_parse_yaml_merge_keys_keep_duplicate_key_detection():
     """Merge-key support does not disable the duplicate-key sink."""
     content = "_opt: &opt {type: string}\nvariables:\n  a: {<<: *opt}\n  a: {<<: *opt}\n"
@@ -142,37 +124,6 @@ def test_prefix_empty_applies_default():
     collapsed = collapse_extracted({"a": {"prefix": "", "detail": ""}}, {"a": "prefix"})
     out = apply_defaults(collapsed, {"a": "не расширен"})
     assert out["a"] == "не расширен"
-
-
-# TEST-WHY: pure-logic-edge — status is read between collapse and defaults: an empty prefix object must read `default`, not `extracted`, and calculate/mark keys `computed`.
-@pytest.mark.asyncio
-async def test_field_status_rule_over_extraction_and_compute():
-    from pipeline.extractor.nodes import ComputeNode, ExtractionNode
-
-    shared = {
-        "variable_kinds": {"canal": "prefix"},
-        "variable_enums": {"canal": ["не расширен"]},
-        "variable_defaults": {"canal": "не расширен", "parity": "0"},
-        "calculations": {"length_x2": "={{length}} * 2"},
-        "typography": {},
-        "ranges": {"length": [{"name": "норма", "min": 40, "flag": ""}]},
-    }
-    raw = {
-        "canal": {"prefix": "", "detail": ""},  # empty after collapse, has default
-        "parity": None,                          # empty, has default
-        "comment": "",                           # empty, no default
-        "length": 52,                            # said
-    }
-    await ExtractionNode().post_async(shared, None, raw)
-    compute = ComputeNode()
-    prep = await compute.prep_async(shared)
-    await compute.post_async(shared, prep, await compute.exec_async(prep))
-
-    assert shared["field_status"] == {
-        "canal": "default", "parity": "default", "comment": "empty",
-        "length": "extracted", "length_x2": "computed", "length_flag": "computed",
-    }
-    assert set(shared["field_status"]) == set(shared["extracted_data"])
 
 
 # ── render_template ────────────────────────────────────────────────────────

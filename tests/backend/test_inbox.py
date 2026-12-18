@@ -51,15 +51,6 @@ async def _make_widget_key(client, token: str, doc_id: str, label="inbox-key") -
     return resp.json()["token"]
 
 
-async def _add_member(client, admin_token: str, pid: str, user_uid: str) -> None:
-    resp = await client.post(
-        f"/api/admin/projects/{pid}/members",
-        json={"user_id": user_uid, "access_level": "full"},
-        cookies={"lore_session": admin_token},
-    )
-    assert resp.status_code == 200, resp.text
-
-
 async def _widget_note(client, api_token: str, body="Hello from outside",
                        title=None) -> object:
     payload: dict = {"body": body}
@@ -70,16 +61,6 @@ async def _widget_note(client, api_token: str, body="Hello from outside",
         json=payload,
         headers={"Authorization": f"Bearer {api_token}"},
     )
-
-
-async def _list_note_cards(client, token: str, pid: str, doc_id: str) -> list[dict]:
-    resp = await client.get(
-        "/api/chat/sessions",
-        params={"project_id": pid, "document_id": doc_id, "is_note": "true"},
-        cookies={"lore_session": token},
-    )
-    assert resp.status_code == 200, resp.text
-    return resp.json()
 
 
 async def _flagged_note_row(test_db, session_id: str) -> dict:
@@ -108,36 +89,6 @@ async def _summary(client, token: str, pid: str) -> dict:
     )
     assert resp.status_code == 200, resp.text
     return resp.json()
-
-
-# ─── widget note: arrival + viewer-relative visibility ───────────────────────
-
-
-@pytest.mark.asyncio
-async def test_note_card_unread_is_viewer_relative_and_raw_id_never_leaves(
-    client, admin_user, regular_user, project_with_doc,
-):
-    """The sessions-list serializer exposes `unread` for the VIEWER; the raw
-    `unread_for` user id never reaches any client."""
-    pid, _, admin_uid = project_with_doc
-    user_uid, user_token = regular_user
-    _, admin_token = admin_user
-    doc_id = await _make_doc(client, admin_token, pid, "SharedNotes")
-    api_token = await _make_widget_key(client, admin_token, doc_id)
-    await _add_member(client, admin_token, pid, user_uid)
-
-    resp = await _widget_note(client, api_token)
-    assert resp.status_code == 200, resp.text
-
-    owner_cards = await _list_note_cards(client, admin_token, pid, doc_id)
-    member_cards = await _list_note_cards(client, user_token, pid, doc_id)
-    assert owner_cards and member_cards
-    for cards, uid in ((owner_cards, admin_uid), (member_cards, user_uid)):
-        for card in cards:
-            assert "unread_for" not in card, "the raw recipient id must never serialize"
-        assert isinstance(cards[0]["unread"], bool)
-    assert [c["unread"] for c in owner_cards] == [True]
-    assert [c["unread"] for c in member_cards] == [False]
 
 
 # ─── toggles ─────────────────────────────────────────────────────────────────

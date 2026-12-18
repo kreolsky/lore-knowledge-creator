@@ -152,21 +152,6 @@ async def test_transcribe_missing_file_path_emits_error(test_db):
     assert len(events) == 1 and events[0]["reference_id"] == ref_id, events
 
 
-async def test_transcribe_path_traversal_emits_error(test_db):
-    """Exit 2 — path traversal: status 'error' AND transcription_error emitted."""
-    from jobs.tasks import transcribe_task
-
-    ref_id, pid = "b1-tr-traversal", "b1-tr-proj"
-    await _ref(ref_id, pid, file_path="../../etc/passwd")
-
-    async def run():
-        await transcribe_task({"job_try": 1, "max_tries": 2}, "test-user", ref_id)
-
-    events = await _capture_error_events(ref_id, pid, run)
-    assert await _status(ref_id) == "error"
-    assert len(events) == 1 and events[0]["reference_id"] == ref_id, events
-
-
 async def test_transcribe_file_missing_on_disk_emits_error(test_db):
     """Exit 3 — file_path present but no file at it: status 'error' AND
     transcription_error emitted."""

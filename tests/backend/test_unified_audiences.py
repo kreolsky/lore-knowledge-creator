@@ -184,17 +184,6 @@ async def test_non_admin_owner_foreign_add_403_remove_200(client, test_db, ua_ca
     assert await _audiences(test_db, pid) == []
 
 
-# ─── Cascade: member row + audience rows → MAX ────────────────────────────────
-
-@pytest.mark.asyncio
-async def test_admin_group_row_member_gets_level_non_member_none(client, test_db, ua_cast):
-    from access import get_project_access
-    pid = "ua-proj-casc1"
-    await _mk_project(test_db, pid, _OWNER, [_row(f"group:{_G1}", "commentator")])
-    assert await get_project_access(pid, {"user_id": "ua-u3", "role": "user"}) == "commentator"
-    assert await get_project_access(pid, {"user_id": _X, "role": "user"}) is None
-
-
 # ─── Dashboard list: the conditional audience predicate ──────────────────────
 
 

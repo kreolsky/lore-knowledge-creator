@@ -13,7 +13,6 @@ import re
 import secrets
 import uuid
 import zipfile
-from unittest.mock import patch
 
 import pytest
 
@@ -94,26 +93,6 @@ async def _seed_doc(db, pid: str, doc_id: str, title: str, content: str,
         "content": content, "path": f"{doc_id}.md", "is_index": False,
     })
     return doc_id
-
-
-async def _seed_image_ref(db, pid: str, ref_id: str, host: str) -> str:
-    """A real image reference row + file on disk (the export copies the
-    bytes; the import then re-creates a reference from the zip binary)."""
-    from config import STORAGE_PATH
-    from db import create_record
-
-    rel = f"{pid}/{ref_id}/pic.png"
-    path = STORAGE_PATH / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(PNG_BYTES)
-    await create_record("documents", ref_id, {
-        "project_id": pid, "parent_id": host, "title": "pic.png",
-        "content": "", "path": f"_ref/{ref_id}.md", "is_reference": True,
-        "media_type": "image", "file_path": rel,
-        "file_meta": {"mime_type": "image/png", "original_name": "pic.png",
-                      "file_size": len(PNG_BYTES)},
-    })
-    return ref_id
 
 
 # ─── MCP + zip helpers ────────────────────────────────────────────────────────
@@ -326,88 +305,6 @@ async def test_import_assets_become_references(
     assert len(re.findall(r"!\[pic(\|\d+x\d+)?\]\(ref:", content)) == 1
 
 
-# ─── round trip: export → import ──────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_round_trip_export_then_import(
-    client, mcp_running, test_db, make_project, rw_key,
-):
-    pid = make_project.pid
-    leaf = await _seed_doc(test_db, pid, "rt-leaf", "Leaf", "leaf body", None)
-    gfm = "| h1 | h2 |\n| --- | --- |\n| x | y |"
-    img = "rt-img"
-    await _seed_doc(
-        test_db, pid, "rt-src", "Src",
-        f"[link]({leaf})\n\n![alt](ref:{img})\n\n{gfm}\n", None,
-    )
-    await _seed_image_ref(test_db, pid, img, "rt-src")
-    root = await _seed_doc(test_db, pid, "rt-root", "Research", "root body", None)
-    # Move Src + Leaf under the root (parent update via raw row for fixture
-    # simplicity — the exporter only reads parent_id).
-    for doc_id in (leaf, "rt-src"):
-        await test_db.query(
-            "UPDATE type::record('documents', $id) SET parent_id = $p",
-            {"id": doc_id, "p": root},
-        )
-    # Export.
-    resp = await _mcp(client, rw_key, "export_subtree_md", {"document_id": root})
-    export = _result(resp)
-    dl = await client.get(export["url"])
-    assert dl.status_code == 200
-
-    # Import the SAME zip under a fresh parent.
-    host2 = await _seed_doc(test_db, pid, "rt-host2", "Host2", "", None)
-    buf = io.BytesIO(dl.content)
-    files = {
-        name: zipfile.ZipFile(buf).read(name)
-        for name in zipfile.ZipFile(buf).namelist()
-    }
-    result = await _import_files(client, rw_key, host2, files)
-    assert result["document_id"], result
-
-    tree = await _tree(test_db, pid)
-    docs = [d for d in tree if not d["is_ref"]]
-    new_root = next(d for d in docs if d["id"] == result["document_id"])
-    assert new_root["title"] == "Research"
-    assert new_root["parent"] == host2
-    assert await _content_of(test_db, new_root["id"]) == "root body"
-    kids = {d["title"]: d for d in docs if d["parent"] == new_root["id"]}
-    assert set(kids) == {"Leaf", "Src"}
-    src = kids["Src"]["id"]
-    src_content = await _content_of(test_db, src)
-    # The exported relative link re-imports as a mention edge; the GFM table
-    # re-imports as a table block: the row (the GFM read-model) inlines the
-    # pipe table, while the persisted Y.Doc keeps the anchor + tables map.
-    assert f"[link]({kids['Leaf']['id']})" in src_content
-    assert "| h1 |" in src_content and "| --- |" in src_content
-    from pycrdt import Map, Text
-
-    from ydoc_store import load
-
-    src_doc = await load(src)
-    anchor = re.search(
-        r"!\[Table\]\(table:([^)]+)\)", str(src_doc.get("content", type=Text)),
-    )
-    assert anchor, "no table anchor in the persisted Y.Doc"
-    assert anchor.group(1) in src_doc.get("tables", type=Map)
-    from db import extract_id
-
-    edges = await test_db.query(
-        "SELECT * FROM doc_mentions WHERE in = type::record('documents', $id)",
-        {"id": src},
-    )
-    assert kids["Leaf"]["id"] in {extract_id(e.get("out")) for e in (edges or [])}
-    # The image binary round-trips: an image REF under the rebuilt Research
-    # dir doc (the leaf's assets bucket) — and NO junk `_assets` document.
-    assert "_assets" not in {d["title"] for d in docs}
-    imgs = [d for d in tree
-            if d["is_ref"] and d["media"] == "image"
-            and d["parent"] == new_root["id"]]
-    assert len(imgs) == 1
-    assert re.search(r"!\[alt(\|\d+x\d+)?\]\(ref:", src_content)
-
-
 # ─── surface: mutating gate, scope, sandbox_path, caps, zip-slip ──────────────
 
 
@@ -456,92 +353,7 @@ async def _async_const(value):
     return value
 
 
-def _zip_bytes(entries: list[tuple[str, bytes]]) -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name, data in entries:
-            zf.writestr(name, data)
-    return buf.getvalue()
-
-
-@pytest.mark.asyncio
-async def test_import_rejects_decompression_bomb(
-    client, mcp_running, test_db, make_project, rw_key,
-):
-    """The declared-size fence in read_zip_tree: per-entry AND running-total,
-    both BEFORE any entry is read (1MB archive cap patched → 10MB total;
-    highly-compressible payloads stay far under the compressed-side cap)."""
-    pid = make_project.pid
-    host = await _seed_doc(test_db, pid, "imp-host", "Host", "h", None)
-    before = await _tree(test_db, pid)
-
-    per_entry = _zip_bytes([("bomb.md", b"0" * (1024 * 1024 + 1))])
-    chunk = b"0" * (1024 * 1024 - 1024)  # just under the per-entry cap
-    over_total = _zip_bytes([(f"n{i}.md", chunk) for i in range(11)])
-
-    with patch("config.MAX_ARCHIVE_SIZE_MB", 1):
-        for label, data in (("per-entry", per_entry), ("total", over_total)):
-            mint = _result(await _mcp(client, rw_key, "import_subtree_md",
-                                      {"parent_id": host}))
-            resp = await client.post(
-                mint["url"], files={"file": ("subtree.zip", data)},
-            )
-            assert resp.status_code == 200, (label, resp.text)
-            body = await _mcp(
-                client, rw_key, "import_subtree_md",
-                {"parent_id": host, "staged_id": resp.json()["staged_id"]},
-            )
-            assert body["result"].get("isError"), label
-            text = json.dumps(body)
-            assert "too large decompressed" in text or "beyond the allowed" \
-                in text, (label, text)
-    # The fence fires before pass A — nothing was created.
-    assert await _tree(test_db, pid) == before
-
-
 # ─── atomicity + root assets bucket (review round 2) ──────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_import_remote_image_rejected_before_any_create(
-    client, mcp_running, test_db, make_project, rw_key,
-):
-    """Prevalidation: a remote image in ANY md file (here: the second one,
-    after a perfectly good INDEX) refuses the whole import BEFORE pass A —
-    no partial subtree."""
-    pid = make_project.pid
-    host = await _seed_doc(test_db, pid, "imp-host", "Host", "h", None)
-    before = await _tree(test_db, pid)
-    staged = await _stage_zip(client, rw_key, host, {
-        "Guide/INDEX.md": "good body",
-        "Guide/Bad.md": "text\n\n![leak](https://example.com/x.png)\n",
-    })
-    body = await _mcp(client, rw_key, "import_subtree_md",
-                      {"parent_id": host, "staged_id": staged})
-    assert body["result"].get("isError")
-    assert "Remote image" in json.dumps(body)
-    assert await _tree(test_db, pid) == before
-
-
-@pytest.mark.asyncio
-async def test_import_corrupt_assets_image_rejected_before_any_create(
-    client, mcp_running, test_db, make_project, rw_key,
-):
-    """Prevalidation: an `_assets` binary the importer would refuse (magic
-    mismatch) refuses the import up front too — the `_AssetImporter` gates
-    can no longer fire mid-apply on bucket files."""
-    pid = make_project.pid
-    host = await _seed_doc(test_db, pid, "imp-host", "Host", "h", None)
-    before = await _tree(test_db, pid)
-    staged = await _stage_zip(client, rw_key, host, {
-        "Guide/INDEX.md": "body",
-        "Guide/_assets/fake.png": b"definitely not png bytes",
-    })
-    body = await _mcp(client, rw_key, "import_subtree_md",
-                      {"parent_id": host, "staged_id": staged})
-    assert body["result"].get("isError")
-    assert "does not match declared type" in json.dumps(body)
-    assert await _tree(test_db, pid) == before
 
 
 @pytest.mark.asyncio

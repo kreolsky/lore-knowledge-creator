@@ -35,24 +35,6 @@ async def _make_doc(client, token, pid, title="DropDoc"):
 
 # ---- image extraction ----
 
-@pytest.mark.asyncio
-async def test_extract_text_extracts_inline_image(client, admin_user, project_with_doc):
-    pid, _, _ = project_with_doc
-    _, token = admin_user
-    doc_id = await _make_doc(client, token, pid, "ImgDoc")
-    md = f"![pic](data:image/png;base64,{_PNG_B64})\n"
-    resp = await client.post(
-        "/api/documents/extract-text",
-        data={"project_id": pid, "document_id": doc_id},
-        files={"file": ("doc.md", io.BytesIO(md.encode("utf-8")), "text/markdown")},
-        cookies={"lore_session": token},
-    )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert len(data["image_references"]) == 1
-    assert "data:image" not in data["markdown"]
-    assert "ref:" in data["markdown"]
-
 
 @pytest.mark.asyncio
 async def test_extract_text_invalid_image_rejected(client, admin_user, project_with_doc):

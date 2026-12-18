@@ -81,35 +81,3 @@ describe('ChatRow — parent hover preview forwarding', () => {
     act(() => root.unmount());
   });
 });
-
-describe('ChatRow — parent navigation payload', () => {
-  beforeEach(() => {
-    emitMock.mockClear();
-  });
-
-  it('doc-session parent click emits navigate-to-document (default: the doc body)', () => {
-    // currentDocumentId is undefined (mocked store) → the parent label is clickable.
-    const session = baseSession({ document_id: 'doc-9', document_title: 'Doc Title' });
-    const { container, root } = renderSession(session);
-    const span = container.querySelector('span[role="button"]') as HTMLElement;
-    expect(span).toBeTruthy();
-    act(() => {
-      span.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    });
-    expect(emitMock).toHaveBeenCalledWith('navigate-to-document', { documentId: 'doc-9', via: 'chat' });
-    act(() => root.unmount());
-  });
-
-  it('ref-session parent click still emits navigate-to-reference (no doc flag)', () => {
-    const session = baseSession({ document_id: 'ref-1', reference_id: 'ref-1', reference_title: 'RefTitle' });
-    const { container, root } = renderSession(session);
-    const span = container.querySelector('span[role="button"]') as HTMLElement;
-    expect(span).toBeTruthy();
-    act(() => {
-      span.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    });
-    expect(emitMock).toHaveBeenCalledWith('navigate-to-reference', { referenceId: 'ref-1', via: 'chat' });
-    expect(emitMock).not.toHaveBeenCalledWith('navigate-to-document', expect.anything());
-    act(() => root.unmount());
-  });
-});

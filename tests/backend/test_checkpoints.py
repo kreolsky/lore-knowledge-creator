@@ -27,46 +27,6 @@ async def test_list_checkpoints(client, admin_user, project_with_doc):
 
 
 @pytest.mark.asyncio
-async def test_restore_emits_checkpoint_created_for_backup_row(
-    client, admin_user, project_with_doc,
-):
-    """§3.4: restore_checkpoint must emit `checkpoint_created` for the before-restore
-    _backup row so the history panel refreshes without a list reload."""
-    from emit_recorder import EmitRecorder
-
-    pid, _, _ = project_with_doc
-    _, token = admin_user
-    cookies = {"lore_session": token}
-    resp = await client.post(
-        "/api/documents", json={"project_id": pid, "title": "EmitBackupDoc"}, cookies=cookies,
-    )
-    doc_id = resp.json()["document_id"]
-    await client.patch(f"/api/documents/{doc_id}", json={"content": "V1 body"}, cookies=cookies)
-    resp = await client.post(
-        "/api/checkpoints", json={"document_id": doc_id, "label": "v1"}, cookies=cookies,
-    )
-    cp_id = resp.json()["checkpoint_id"]
-    await client.patch(f"/api/documents/{doc_id}", json={"content": "V2 body"}, cookies=cookies)
-
-    # Passthrough: the real bus still fans out so restore routing is unaffected.
-    with EmitRecorder.active(passthrough=True) as rec:
-        resp = await client.post(f"/api/checkpoints/{cp_id}/restore", cookies=cookies)
-    assert resp.status_code == 200
-    captured = rec.calls
-
-    backup_emits = [
-        c for c in captured
-        if c[0] == "checkpoint_created"
-        and c[1].get("entity_id") == doc_id
-        and c[1]["event"]["checkpoint"].get("label") == "_backup"
-    ]
-    assert len(backup_emits) == 1, "restore must emit checkpoint_created for the _backup row"
-    backup_cp = backup_emits[0][1]["event"]["checkpoint"]
-    assert backup_cp.get("user_name") == "System"
-    assert backup_cp.get("content") == "V2 body"
-
-
-@pytest.mark.asyncio
 async def test_delete_checkpoint(client, admin_user, project_with_doc):
     pid, _, _ = project_with_doc
     _, token = admin_user

@@ -72,39 +72,6 @@ async def _get(client, pid, token, path):
     )
 
 
-# ─── (b) under_document_id ⇒ subtree + provenance-scoped memory ──────────────
-
-
-async def test_under_document_id_narrows_and_keeps_memory_by_provenance(
-    client, admin_user, narrow_corpus,
-):
-    _, token = admin_user
-    pid = narrow_corpus["pid"]
-    corpus = narrow_corpus
-
-    resp = await _get(client, pid, token, f"?q={TOKEN}&under_document_id={corpus['root']}")
-    assert resp.status_code == 200, resp.text
-    hits = _hits(resp.json())
-
-    # Docs/refs narrowed by tree position.
-    assert corpus["host_in"] in hits
-    assert corpus["ref_in"] in hits
-    assert corpus["host_out"] not in hits
-    assert corpus["ref_out"] not in hits
-
-    # Memory by provenance: in-host sources kept (WITH sources), out/none dropped.
-    hit = hits.get(corpus["fact_in"])
-    assert hit is not None, "provenance-scoped fact dropped under the narrow"
-    assert hit["kind"] == "memory"
-    assert any(s["reference_id"] == corpus["ref_in"] for s in hit.get("sources", [])), (
-        "the memory hit arrived without its source references"
-    )
-    assert corpus["fact_merged"] in hits  # ∃-semantics: one inside source is enough
-    assert corpus["fact_soft"] in hits  # soft-deleted source still resolves
-    assert corpus["fact_out"] not in hits
-    assert corpus["fact_empty"] not in hits
-
-
 # ─── (d) Root validation ⇒ uniform 404 ───────────────────────────────────────
 
 

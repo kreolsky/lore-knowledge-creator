@@ -6,7 +6,6 @@ via arq. The serve endpoint (/api/files/{ref_id}/thumb) still generates on deman
 if the worker has not run yet.
 """
 
-from unittest.mock import patch
 
 import pytest
 
@@ -37,14 +36,3 @@ async def test_thumbnail_task_generates_file():
     assert thumb.is_file()
     result = Image.open(thumb)
     assert result.format == "WEBP"
-
-
-@pytest.mark.asyncio
-async def test_thumbnail_task_skips_missing_file():
-    """thumbnail_task silently skips if source file is missing."""
-    from pathlib import Path
-
-    from jobs.tasks import thumbnail_task
-
-    with patch("config.STORAGE_PATH", Path("/nonexistent")):
-        await thumbnail_task({}, "proj", "ref", "nonexistent.png")

@@ -408,7 +408,8 @@ class AgentTurnPlan:
     # in the agent session tree, NOT replayed.
     prompt: str | list = ""
     # The turn's ground lines (root anchor + send stamp — `_turn_time_stamps`;
-    # then the open document — `_open_doc_line`), never inside `prompt`: the
+    # then the open document — `_open_doc_line`; then the persona's compass —
+    # `_resolve_turn_time_stamps`), never inside `prompt`: the
     # plugin emits them as their own `lore-time` context message — see ARCH in
     # harness-driver/plugin/src/time-stamps.ts.
     time_stamps: list[str] = field(default_factory=list)
@@ -502,11 +503,12 @@ async def _build_turn_prompt(*, body: CompletionRequest, vision_ok: bool) -> str
 
 
 async def _resolve_turn_time_stamps(
-    *, session: dict, body: CompletionRequest, user: dict,
+    *, session: dict, body: CompletionRequest, user: dict, compass: str | None,
 ) -> list[str]:
     """The turn's ground: send stamp every turn, session anchor on root turns
     (the `_turn_time_stamps` contract — pure, same inputs → same bytes), then
-    the open-document line when the client sent one (`_open_doc_line`)."""
+    the open-document line when the client sent one (`_open_doc_line`), then
+    the persona's `compass` line when it sets one (PersonaSettings.compass)."""
     user_tz = await _resolve_user_timezone(user)
     # (getattr defends bare SimpleNamespace test stubs without parent_id.)
     stamps = _turn_time_stamps(
@@ -515,7 +517,7 @@ async def _resolve_turn_time_stamps(
         user_tz=user_tz,
     )
     open_doc = await _open_doc_line(body.open_doc_id, session.get("document_id"), user)
-    return stamps + [open_doc] if open_doc else stamps
+    return stamps + [line for line in (open_doc, compass and f"[compass] {compass}") if line]
 
 
 async def prepare_agent_turn(
@@ -555,7 +557,9 @@ async def prepare_agent_turn(
         apply_mode=apply_mode,
         tools=toolset,
         prompt=await _build_turn_prompt(body=body, vision_ok=vision_ok),
-        time_stamps=await _resolve_turn_time_stamps(session=session, body=body, user=user),
+        time_stamps=await _resolve_turn_time_stamps(
+            session=session, body=body, user=user, compass=persona.compass,
+        ),
         skill_docs=skill_docs,
         persona=persona,
         preload_skills=list(persona.skills),

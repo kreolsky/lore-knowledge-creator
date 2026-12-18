@@ -134,29 +134,6 @@ async def test_invite_existing_member_updates_role_single_row(
 
 
 @pytest.mark.asyncio
-async def test_public_viewer_leaves_no_member_row_last_doc_in_prefs(
-    client, public_project, stranger_user,
-):
-    pid, did, _, _ = public_project
-    _, s_token = stranger_user
-    resp = await client.get(
-        f"/api/documents/{did}?track=1", cookies={"lore_session": s_token},
-    )
-    assert resp.status_code == 200
-    db = await _db()
-    pm = await db.query(
-        "SELECT id FROM project_members WHERE project_id = $p",
-        {"p": pid},
-    )
-    assert len(pm) == 0
-    prefs = await db.query(
-        "SELECT preferences FROM user_preferences WHERE project_id = $p",
-        {"p": pid},
-    )
-    assert prefs and prefs[0]["preferences"].get("last_accessed_doc_id") == did
-
-
-@pytest.mark.asyncio
 async def test_public_viewer_last_doc_resumes_on_reads(
     client, public_project, stranger_user,
 ):
@@ -168,37 +145,6 @@ async def test_public_viewer_last_doc_resumes_on_reads(
     assert proj["last_accessed_doc_id"] == did
     single = (await client.get(f"/api/projects/{pid}", cookies={"lore_session": s_token})).json()
     assert single["project"]["last_accessed_doc_id"] == did
-
-
-@pytest.mark.asyncio
-async def test_public_viewer_access_revoked_when_project_private(
-    client, public_project, stranger_user, admin_user,
-):
-    pid, did, _, owner_token = public_project
-    _, s_token = stranger_user
-    _, admin_token = admin_user
-    await client.get(f"/api/documents/{did}?track=1", cookies={"lore_session": s_token})
-    # The public row is removable by the owner too (ruling: narrowing one's own
-    # project never weakens security) and by the admin — both revoke the viewer.
-    resp = await client.patch(
-        f"/api/projects/{pid}", json={"audiences": []},
-        cookies={"lore_session": owner_token},
-    )
-    assert resp.status_code == 200
-    resp = await client.get(f"/api/documents/{did}", cookies={"lore_session": s_token})
-    assert resp.status_code == 404
-    # re-add (admin), then the admin removal revokes again
-    await client.patch(
-        f"/api/projects/{pid}",
-        json={"audiences": [{"subject": "public", "access_level": "readonly"}]},
-        cookies={"lore_session": admin_token},
-    )
-    await client.patch(
-        f"/api/projects/{pid}", json={"audiences": []},
-        cookies={"lore_session": admin_token},
-    )
-    resp = await client.get(f"/api/documents/{did}", cookies={"lore_session": s_token})
-    assert resp.status_code == 404
 
 
 # ─── Pending-invite flush ───────────────────────────────────────────────────

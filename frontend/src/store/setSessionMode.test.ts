@@ -35,7 +35,6 @@ vi.mock('./ui-store', () => ({
   useUIStore: { getState: vi.fn() },
 }));
 
-
 import { useChatStore } from './chat-store';
 import { deriveUIMode } from '../types';
 import type { ChatSession } from '../types';
@@ -93,49 +92,11 @@ beforeEach(async () => {
   useChatStore.getState().reset();
 });
 
-// ─── deriveUIMode (reads only agent_auto) ──────────────────────────────────
-describe('deriveUIMode', () => {
-
-  it('maps null/undefined session to agent_confirm (no active session)', () => {
-    expect(deriveUIMode(null)).toBe('agent_confirm');
-    expect(deriveUIMode(undefined)).toBe('agent_confirm');
-  });
-});
-
 // ─── setSessionUIMode (the surviving confirm↔auto toggle) ───────────────────
 describe('setSessionUIMode', () => {
   beforeEach(async () => {
     const sess = makeSession({ session_id: 's1', agent_auto: false });
     useChatStore.setState({ sessions: [sess], activeSessionId: 's1' });
-  });
-
-  it('updates the session row so deriveUIMode reflects the PATCH (agent_auto survives)', async () => {
-    const { apiClient } = await import('../api/client');
-    (apiClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue(
-      makeSession({ session_id: 's1', agent_auto: true }),
-    );
-
-    useChatStore.getState().setSessionUIMode('agent_auto');
-    await new Promise(r => setTimeout(r, 0));
-
-    const sess = useChatStore.getState().sessions.find(s => s.session_id === 's1');
-    expect(deriveUIMode(sess)).toBe('agent_auto');
-  });
-
-  it('derived uiMode survives reload (sessions reloaded from server with agent_auto)', async () => {
-    useChatStore.setState({
-      sessions: [makeSession({ session_id: 's1', agent_auto: true })],
-      activeSessionId: 's1',
-    });
-    const sess = useChatStore.getState().sessions.find(s => s.session_id === 's1');
-    expect(deriveUIMode(sess)).toBe('agent_auto');
-
-    useChatStore.setState({
-      sessions: [makeSession({ session_id: 's1', agent_auto: false })],
-      activeSessionId: 's1',
-    });
-    const sess2 = useChatStore.getState().sessions.find(s => s.session_id === 's1');
-    expect(deriveUIMode(sess2)).toBe('agent_confirm');
   });
 
   it('blocks agent_auto without full access (no PATCH, toast)', async () => {

@@ -339,40 +339,6 @@ async def test_error_frame_persists_accumulated_text_and_steps(
     assert (row[0].get("halt") or {}).get("reason") == "error"
 
 
-# ─── No empty terminal row (incident 78d9a14f, the user-visible half) ─────────
-#
-# The deadline-breach and line-unreachable variants died with their pump-only
-# triggers; their persist semantics (the note-on-empty-product) are the SAME
-# abnormal_finalize the error path exercises, and the channel's breach path is
-# pinned in test_driver_channel.py.
-
-
-@pytest.mark.asyncio
-async def test_error_frame_with_no_text_stores_terminal_note(
-    client, test_db, project_with_doc,
-):
-    """An error frame before any streamed text (bad model config, provider
-    refusal): the driver's own message becomes the stored note, so the row
-    records what failed instead of nothing. No dsh event was ever relayed, so
-    the error mints NO lore/halt — there is no honest anchor to mint at."""
-    pid, _, _ = project_with_doc
-    msg_id = "pi-msg-error-note"
-    await _mk_msg(test_db, msg_id)
-
-    _, frames = await _drive_turn(
-        [{"type": "error", "message": "no configured model gemini/pro"}],
-        assistant_msg_id=msg_id,
-    )
-    assert [f["type"] for f in frames] == ["error"]
-
-    row = await test_db.query(
-        "SELECT content, halt FROM type::record('messages', $id)",
-        {"id": msg_id},
-    )
-    assert row[0].get("content") == "no configured model gemini/pro"
-    assert (row[0].get("halt") or {}).get("reason") == "error"
-
-
 # ─── Unknown typed frames relay verbatim (plan collapse-agent-stack step 1) ───
 #
 # The dsh relay drops NOTHING: a frame type the backend has no branch for

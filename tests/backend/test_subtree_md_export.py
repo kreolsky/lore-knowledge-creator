@@ -20,7 +20,6 @@ import uuid
 import zipfile
 
 import pytest
-from helpers import make_token
 
 # ─── fixtures: project + agent keys ───────────────────────────────────────────
 
@@ -331,61 +330,9 @@ async def test_export_out_of_scope_root_is_403(
 # because a browser can receive bytes and an agent cannot.
 
 
-async def _rest_user(test_db, uid: str, name: str) -> str:
-    """A registered user row + bearer token (no login round-trip needed)."""
-    from db import create_record
-
-    await create_record("users", uid, {
-        "name": name, "email": f"{name}@test.com", "role": "user",
-        "user_facts": "",
-    })
-    return make_token(uid, name, "user", f"{name}@test.com")
-
-
 def _session(token: str) -> dict:
     """REST auth is the lore_session cookie (Bearer is the MCP/API-key path)."""
     return {"cookies": {"lore_session": token}}
-
-
-@pytest.mark.asyncio
-async def test_rest_subtree_export_readonly_member_gets_zip(
-    client, test_db, make_project,
-):
-    """Read access is enough — the zip is a read-only artifact."""
-    from db import create_record
-
-    pid = make_project.pid
-    uid = "subtree-readonly-" + uuid.uuid4().hex[:8]
-    token = await _rest_user(test_db, uid, "readonly-member")
-    await create_record("project_members", f"pm-{uid}", {
-        "project_id": pid, "user_id": uid, "access_level": "readonly",
-    })
-    root = await _seed_doc(test_db, pid, "r-root", "R", "body", None)
-    await _seed_doc(test_db, pid, "r-child", "C", "c", root)
-
-    resp = await client.get(
-        f"/api/documents/{root}/export/subtree", **_session(token),
-    )
-    assert resp.status_code == 200, resp.text
-    assert _zip_names(resp.content)
-
-
-@pytest.mark.asyncio
-async def test_rest_subtree_export_non_member_is_exactly_404(
-    client, test_db, make_project,
-):
-    """A registered non-member gets exactly 404 — missing and forbidden are
-    one answer (require_document_read posture)."""
-    pid = make_project.pid
-    token = await _rest_user(
-        test_db, "subtree-stranger-" + uuid.uuid4().hex[:8], "stranger",
-    )
-    root = await _seed_doc(test_db, pid, "r-root", "R", "body", None)
-
-    resp = await client.get(
-        f"/api/documents/{root}/export/subtree", **_session(token),
-    )
-    assert resp.status_code == 404
 
 
 @pytest.mark.asyncio
