@@ -444,6 +444,9 @@ class AgentTurnPlan:
     # The persona's auto-recall block ("" = none this turn); the plugin injects
     # it as a `lore-recall` context message beside the memory one.
     recall_block: str = ""
+    # True = the row already holds a landing of this persona: the plugin
+    # appends the block as a further `lore-recall` node instead of skipping it.
+    recall_append: bool = False
 
 
 # ARCH: turn-varying blocks are APPENDED to the base, never prepended — the

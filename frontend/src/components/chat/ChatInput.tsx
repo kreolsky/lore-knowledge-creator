@@ -21,7 +21,9 @@ import { on, off, emit } from '../../events';
 import { insertAtCaret, dictationTarget } from '../../utils/insert-at-caret';
 import type { LinkTarget } from '../../events/event-types';
 import { contextNudgeCrossed, contextNudgeThresholds } from '../../utils/context-nudge';
-import { attachImage } from '../../chat/attach-image';
+import { handleFilePaste, routeIncomingFiles } from '../../chat/route-incoming-files';
+import { AttachButton } from './shared/AttachButton';
+import { useChatFileSink } from './useChatFileSink';
 import { effectiveCap, appendDraft } from '../../store/chat-store/misc-slice';
 import { useSystemPrompts, useAttachmentBudget, personaTitle } from './chat-input-hooks';
 import { useMemoryPersonas } from './useMemoryPersonas';
@@ -300,16 +302,13 @@ export function ChatInput() {
     }
   }, [handleSend]);
 
+  const addFile = useChatFileSink();
   const handlePaste = useCallback((e: React.ClipboardEvent) => {
-    const items = e.clipboardData.items;
-    for (const item of items) {
-      if (item.type.startsWith('image/')) {
-        e.preventDefault();
-        const file = item.getAsFile();
-        if (file) void attachImage(file, chatAttachSurface);
-      }
-    }
-  }, []);
+    handleFilePaste(e, { surface: chatAttachSurface, addFile });
+  }, [addFile]);
+  const handlePickedFiles = useCallback((files: File[]) => {
+    routeIncomingFiles(files, { surface: chatAttachSurface, addFile });
+  }, [addFile]);
 
 
   const handleModelChange = useCallback((model: string) => {
@@ -412,6 +411,7 @@ export function ChatInput() {
     <>
       <div className="flex justify-between items-center gap-3 flex-wrap">
         <div className="flex items-center gap-1">
+          <AttachButton imagesOnly={!addFile} onFiles={handlePickedFiles} />
           {/* The selected persona IS the chat's memory binding; a Brain marks a
               persona with memory ON, in the list and on the trigger. */}
           <Dropdown

@@ -17,11 +17,16 @@
  *
  * # INVARIANT: a preloaded skill is injected only when no `lore-preload`
  * message on the ACTIVE surface names it (`source.names`). The memory block
- * is at most ONE `lore-memory` node on the surface and the auto-recall block
- * at most ONE `lore-recall` node — each tagged by the persona it was built for
- * (memoryAction takes the kind), and neither is ever recomputed mid-chat
- * EXCEPT on a persona change, where that node is REPLACED (dsh `surfaceOp:
- * replace`) by the new persona's block or by the kind's own no-block note —
+ * is at most ONE `lore-memory` node on the surface; the auto-recall block is
+ * one `lore-recall` node per landing — a block the backend flags
+ * `recall_append` (the row already holds a landing of this persona) is
+ * APPENDED as a new node after the history, never replacing an earlier one,
+ * so the cached prefix stays. Each node is tagged by the persona it was built
+ * for (memoryAction takes the kind and reads the NEWEST node), and none is
+ * ever recomputed mid-chat EXCEPT on a persona change, where the NEWEST node
+ * is REPLACED (dsh `surfaceOp: replace`) by the new persona's block or by the
+ * kind's own no-block note; older recall nodes stay — the user's own words,
+ * already seen —
  * one cache miss of the history after it, accepted: a switch is rare and
  * stale memory is a wrong answer. A node holding that off note is NOT
  * "already this persona's": a later block for the same persona replaces it,
@@ -79,6 +84,11 @@ export function parsePreloadNames(value: unknown): string[] {
 /** The payload's `memory_block` / `recall_block` ('' = none). */
 export function parseBlock(value: unknown): string {
   return typeof value === 'string' ? value : ''
+}
+
+/** The payload's `recall_append`: only a literal true appends. */
+export function parseRecallAppend(value: unknown): boolean {
+  return value === true
 }
 
 /** The payload's `memory_persona`: the persona id the blocks belong to ('' = Default). */
@@ -169,16 +179,18 @@ export type MemoryAction =
 
 /** The action of a turn's FIRST step for the persona's block of `kind`:
  * `block` ('' = none this turn), `persona` = the persona it belongs to,
- * `offNote` = what a persona switch says when the new persona brings none.
+ * `offNote` = what a persona switch says when the new persona brings none,
+ * `append` = the backend's `recall_append`: a same-persona block is a new
+ * landing, appended beside the earlier nodes. The NEWEST node decides.
  * `readNodes` is read at the call, right before the caller appends (a
  * same-turn compaction may have removed the node already ⇒ plain append path). */
 export function memoryAction(
   block: string, persona: string, step: number,
   readNodes: () => readonly MemoryNode[],
-  kind: MemoryKind, offNote: string,
+  kind: MemoryKind, offNote: string, append = false,
 ): MemoryAction | null {
   if (step !== 1) return null
-  const node = readNodes()[0]
+  const node = readNodes().at(-1)
   // WHY the kind is spelled out per branch: the source type is a discriminated
   // union, and a `kind` of the union type does not narrow to one member.
   const message = (text: string, off = false) => {
@@ -190,6 +202,7 @@ export function memoryAction(
   }
   if (!node) return block ? { kind: 'append', message: message(block) } : null
   if (node.persona === undefined) return null
+  if (append && block && node.persona === persona) return { kind: 'append', message: message(block) }
   // An off note is not "already this persona's": the server sent no block then
   // and records the one it sends now as delivered — it must reach the surface.
   if (node.persona === persona && !(node.off && block)) return null

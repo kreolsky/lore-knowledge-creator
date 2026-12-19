@@ -40,7 +40,7 @@ import mcp_servers
 import settings
 from agent_config_load import instance_skill_disabled
 from agent_skills import DEFAULT_SKILLS_MASK
-from chat_auto_recall import build_recall_block
+from chat_auto_recall import build_recall_block, recall_landings
 from chat_memory import build_memory_block, regimes_text
 from chat_sessions.recall import CHAT_RECALL_SKILL
 from driver.client import (
@@ -152,7 +152,8 @@ async def _turn_payload(turn: "_AgentTurn", plan, agent_key: str, driver_session
         skills=plan.skill_docs,
         preload_skills=plan.preload_skills, memory_block=plan.memory_block,
         skill_allow=list(plan.persona.skill_allow), skill_deny=list(plan.persona.skill_deny),
-        recall_block=plan.recall_block, keep_tool_trace=plan.persona.keep_tool_trace,
+        recall_block=plan.recall_block, recall_append=plan.recall_append,
+        keep_tool_trace=plan.persona.keep_tool_trace,
         memory_persona=turn.session.get("system_prompt_id") or "",
         reasoning_effort=turn.reasoning_effort,
         ai_api_url=ai["AI_API_URL"], ai_api_key=ai["AI_API_KEY"],
@@ -225,10 +226,18 @@ def _persona_switched(stored: dict | None, persona_id: str) -> bool:
     return recorded is not None and recorded != persona_id
 
 
-# The chat row's first user messages an auto-recall is attempted on. Operator
-# ruling 2026-11-26: the simple version — once one of them lands, the row never
-# recalls again; a search per meaningful message is the concept's next step.
-RECALL_FIRST_USER_MESSAGES = 5
+def _recall_exclude(stored: dict | None, keep_tool_trace: bool) -> set[str]:
+    """User message ids already in the model's context: every landing's quotes ∪
+    the agent's own chat-recall reads (`seen`) — those only while the persona
+    keeps its tool trace: with `keep_tool_trace: false` a finished turn's tool
+    results leave the model view (harness-driver/plugin/src/tool-trace.ts), so
+    those exchanges are NOT in context and may be recalled.
+    WHY the rule lives here, not in the tool route: the route does not resolve
+    the persona; it records every read, the turn decides what still counts."""
+    out = set((stored or {}).get("seen") or []) if keep_tool_trace else set()
+    for landing in recall_landings(stored):
+        out.update(landing.get("quoted") or [])
+    return out
 
 
 def _turn_warning(turn: "_AgentTurn", code: str, detail: str | None) -> None:
@@ -305,6 +314,8 @@ async def _attach_chat_memory(turn: "_AgentTurn", plan) -> None:
     # Every turn, memory on or off: a persona asking for auto-recall or regimes it cannot get says so.
     _turn_warning(turn, "persona_recall_budget", plan.persona.recall_error)
     _relay_complaint(turn, plan, "base_prompt", "regimes_under", "compass", "chat_memory_budget", "skills", "allow", "deny")
+    # Every turn, memory on or off: the plugin swaps the newest recall node on any switch.
+    plan.recall_record = _recall_after_switch(turn.session.get("recall"), persona_id, turn.user_msg_id)
     if plan.persona.memory_error is not None:
         _memory_off(plan, sid, stored, off, persona_id, plan.persona.memory_error)
         return
@@ -349,46 +360,118 @@ async def _earlier_user_messages(db, sid: str) -> int:
     return int((rows[0] or {}).get("n") or 0)
 
 
+async def _previous_exchange(db, sid: str, own_id: str) -> tuple[str | None, str | None]:
+    """The chat row's latest live user message before this send and its latest
+    answer with text — `(None, None)` on the first message.
+    WHY from the DB, never `body.parent_id`: that is an unvalidated client hint."""
+    rows = await db.query(
+        "SELECT id, content, created_at FROM messages WHERE chat_id = $sid AND role = 'user' "
+        "AND deleted_at IS NONE AND id != $own ORDER BY created_at DESC LIMIT 1",
+        {"sid": sid, "own": own_id},
+    ) or []
+    if not rows:
+        return None, None
+    user = rows[0]
+    answers = await db.query(
+        "SELECT content, created_at FROM messages WHERE parent_id = $id AND role = 'assistant' "
+        "AND deleted_at IS NONE ORDER BY created_at DESC",
+        {"id": str(user["id"]).split(":", 1)[-1]},
+    ) or []
+    answer = next((r["content"] for r in answers if (r.get("content") or "").strip()), None)
+    return user.get("content") or "", answer
+
+
+async def _recall_gate(db, sid: str, persona, persona_id: str, landed: int) -> bool:
+    """WHEN a recall is attempted: under `chat_recall_max` landings and within
+    the chat row's first `chat_recall_turns` user messages; a refusal logs why."""
+    if landed >= persona.chat_recall_max:
+        logger.info("chat auto-recall skipped session=%s persona=%r: max %d landings reached",
+                    sid, persona_id, persona.chat_recall_max)
+        return False
+    if await _earlier_user_messages(db, sid) >= persona.chat_recall_turns:
+        logger.info("chat auto-recall skipped session=%s: past its first %d user messages",
+                    sid, persona.chat_recall_turns)
+        return False
+    return True
+
+
 async def _attach_auto_recall(turn: "_AgentTurn", plan, db, persona_id: str) -> None:
-    """Auto-recall, memory ON: on the chat row's first RECALL_FIRST_USER_MESSAGES
-    user messages, until one lands for the current persona — the block into
-    `plan`, the pending record written by run_harness_turn once the send is
-    accepted (chat_auto_recall.py decides WHAT is recalled, this decides WHEN).
+    """Auto-recall, memory ON: on the chat row's first `chat_recall_turns` user
+    messages, until `chat_recall_max` recalls have landed for the current
+    persona — the block into `plan`, the pending record written by
+    run_harness_turn once the send is accepted (chat_auto_recall.py decides WHAT
+    is recalled, this decides WHEN). With all defaults (5, 1, `message`) this is
+    the original sequence: the first 5 messages, one landing.
 
     WHY a failed recall does not fail the turn: the block is agent-only context,
     and a turn warning says it did not happen — the person must not read
     silence as "never discussed". The row stays unrecorded, so the next turn
     tries again.
     """
-    budget = plan.persona.chat_recall_budget
+    persona = plan.persona
+    budget = persona.chat_recall_budget
     if budget <= 0:
         return
-    stored = turn.session.get("recall")
+    stored = plan.recall_record or turn.session.get("recall")
     sid = turn.session_id
-    if stored and stored.get("persona_id") == persona_id:
-        logger.info("chat auto-recall kept session=%s persona=%r: already landed for %d chats",
-                    sid, persona_id, len(stored.get("chats") or []))
-        return
-    if await _earlier_user_messages(db, sid) >= RECALL_FIRST_USER_MESSAGES:
-        logger.info("chat auto-recall skipped session=%s: past its first %d user messages",
-                    sid, RECALL_FIRST_USER_MESSAGES)
+    landings = recall_landings(stored)
+    if not await _recall_gate(db, sid, persona, persona_id, len(landings)):
         return
     try:
+        previous_user, previous_answer = (None, None) if persona.chat_recall_query == "message" \
+            else await _previous_exchange(db, sid, turn.user_msg_id)
         result = await build_recall_block(
             db, session_id=sid, session=turn.session,
             user_id=turn.user.get("user_id", ""), project_id=turn.project_id or "",
             persona_id=persona_id, text=turn.body.messages[-1].content,
-            budget=budget,
+            budget=budget, mode=persona.chat_recall_query,
+            previous_user=previous_user, previous_answer=previous_answer,
+            exclude=_recall_exclude(stored, persona.keep_tool_trace),
         )
     except Exception:  # noqa: BLE001 — the embedding call, the 3 s bound, a query
         logger.exception("chat auto-recall failed session=%s", sid)
         turn.warnings.append({"code": "persona_recall_failed", "id": None,
                               "detail": "Earlier conversations close to this message could not be recalled"})
         return
+    _turn_warning(turn, "persona_recall_query", result.warning)
     plan.recall_block = result.block
     if result.block:
-        plan.recall_record = {"message_id": turn.user_msg_id, "persona_id": persona_id,
-                             "chats": result.chats}
+        # WHY the stored message_id too: a compaction empties `landings` but the
+        # newest node may survive — a same-persona block must append, never be dropped.
+        plan.recall_append = bool(landings) or bool((stored or {}).get("message_id"))
+        plan.recall_record = _recall_record(stored, turn.user_msg_id, persona_id, result)
+
+
+def _recall_record(stored: dict | None, message_id: str, persona_id: str, result) -> dict:
+    """The pending record: stored ∪ the new landing — `stored` already as the
+    plugin left the surface on a persona switch (_recall_after_switch). The new
+    node is the newest, so `off_at` goes. `seen` is the tool route's own field:
+    the write keeps the row's (_RECORD_VALUES)."""
+    landing = {"message_id": message_id, "quoted": list(result.quoted)}
+    return {"message_id": message_id, "persona_id": persona_id, "chats": result.chats,
+            "landings": recall_landings(stored) + [landing]}
+
+
+def _recall_after_switch(stored: dict | None, persona_id: str, message_id: str) -> dict | None:
+    """The recall record as the plugin leaves the surface on a persona switch,
+    or None (no record, or no switch). The plugin replaces only the NEWEST
+    `lore-recall` node — with the new persona's block or the off note — so the
+    newest landing leaves the model's view, unless the newest node is already
+    an off note (`off_at`: the user message of the turn that put it there).
+    The result names the new persona and the off note this turn leaves; a
+    landing on this same turn replaces that note (_recall_record drops `off_at`).
+    WHY recorded on every switched turn, recall on or off: a switch away to a
+    persona without recall and back would otherwise keep counting — and
+    excluding — a landing the model no longer sees."""
+    if not stored or not _persona_switched(stored, persona_id):
+        return None
+    landings = recall_landings(stored)
+    kept = landings if stored.get("off_at") else landings[:-1]
+    out = stored | {
+        "persona_id": persona_id, "landings": kept, "off_at": message_id}
+    if kept != landings:
+        out |= {"message_id": kept[-1]["message_id"] if kept else None, "chats": []}
+    return out
 
 
 async def _build_chat_memory(turn: "_AgentTurn", plan, db, persona_id: str, off: dict) -> None:
@@ -436,14 +519,29 @@ async def _regimes_section(turn: "_AgentTurn", plan) -> tuple[str, int]:
 
 # The chat row's block records and the states in which each is rewritten
 # beside a persona change. `memory`: an errored record, or one without chats and regimes — exactly
-# the states that rebuild the block. `recall`: none — a recall record is
-# written only with hits, so those two clauses could never hold for it.
+# the states that rebuild the block. `recall`: a compare-and-set on the landings
+# count read with the session (`$prev`) — a further same-persona landing records
+# only over the record it was built from.
 _RECORD_REBUILDS = {
     # WHY these states: exactly the ones `_memory_needs_build` rebuilds in, its
     # twin — Python decides whether to build, this race-safe conditional write decides whether to record; a state in one only builds a
     # block that is never recorded, or records over one that was never rebuilt.
     "memory": "OR {f}.error IS NOT NONE OR (array::len({f}.chats ?? []) = 0 AND ({f}.regimes ?? 0) = 0) ",
-    "recall": "",
+    # WHY CAS: of two quick sends that both built a further landing, only the
+    # first records (the WHY in _record_chat_block); a legacy record without
+    # `landings` counts as one, as recall_landings reads it.
+    # A record without `message_id` holds only `seen` (the Tool-API route wrote
+    # it before any landing) — no landing to guard.
+    "recall": "OR {f}.message_id IS NONE "
+              "OR ({f}.persona_id = $p AND array::len({f}.landings ?? [{{}}]) = $prev) ",
+}
+
+# The value each record is written as. WHY `recall` keeps the row's `seen`: the
+# Tool-API chat-recall route appends to it at any moment (its own union), so
+# the value read with the session may already be stale.
+_RECORD_VALUES = {
+    "memory": "$r",
+    "recall": "object::extend($r, {{ seen: {f}.seen ?? [] }})",
 }
 
 
@@ -466,12 +564,14 @@ async def _record_chat_block(
         return stored
     db = await get_db()
     rebuild = _RECORD_REBUILDS[field].format(f=field)
+    value = _RECORD_VALUES[field].format(f=field)
     try:
         rows = await db.query(
-            f"UPDATE type::record('chat_sessions', $sid) SET {field} = $r "
+            f"UPDATE type::record('chat_sessions', $sid) SET {field} = {value} "
             f"WHERE {field} IS NONE {rebuild}"
             f"OR ({field}.persona_id IS NOT NONE AND {field}.persona_id != $p) RETURN AFTER",
-            {"sid": session_id, "r": record, "p": record.get("persona_id")},
+            {"sid": session_id, "r": record, "p": record.get("persona_id"),
+             "prev": len(recall_landings(stored)) if field == "recall" else 0},
         ) or []
         if not rows:
             logger.info("chat %s record kept session=%s: the row already holds one", field, session_id)

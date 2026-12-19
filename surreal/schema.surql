@@ -50,6 +50,9 @@ DEFINE FIELD IF NOT EXISTS timezone      ON users TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS agent_defaults ON users TYPE option<object>;
 DEFINE FIELD IF NOT EXISTS agent_defaults.chat_memory_budget ON users TYPE option<int>;
 DEFINE FIELD IF NOT EXISTS agent_defaults.chat_recall_budget ON users TYPE option<int>;
+DEFINE FIELD IF NOT EXISTS agent_defaults.chat_recall_turns  ON users TYPE option<int>;
+DEFINE FIELD IF NOT EXISTS agent_defaults.chat_recall_max    ON users TYPE option<int>;
+DEFINE FIELD IF NOT EXISTS agent_defaults.chat_recall_query  ON users TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS agent_defaults.chat_memory_order  ON users TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS agent_defaults.keep_tool_trace    ON users TYPE option<bool>;
 DEFINE FIELD IF NOT EXISTS agent_defaults.preload_defaults   ON users TYPE option<bool>;
@@ -1256,15 +1259,24 @@ DEFINE FIELD IF NOT EXISTS memory.regimes ON chat_sessions TYPE option<int>;
 
 -- ARCH: what earlier conversations this chat was reminded of on its own — the
 -- persona auto-recall (backend/chat_auto_recall.py):
--- {message_id: the user message of the turn that carried the recall,
--- persona_id: the persona it was built for, chats: [{sid, date}]}.
+-- {message_id, chats: the LATEST landing (the chip shows it), persona_id: the
+-- persona it was built for, landings: [{message_id: the user message of the
+-- turn that carried a recall, quoted: [user message ids it quoted]}],
+-- seen: [user message ids the agent's own chat-recall reads returned]}.
+-- len(landings) is compared with chat_recall_max; quoted ∪ seen is never quoted
+-- again (already in the model's context). A record without landings/seen
+-- (written before them) reads as one landing that quoted nothing known.
 -- NONE = nothing recalled yet. Written after a send is accepted by the same
 -- guarded write as `memory` (_record_chat_block, routes/chat/
--- completions_harness.py) and ONLY with hits: an empty, gated or failed attempt
--- leaves the row alone, so the next turn tries again; a persona switch
--- overwrites it with the new persona's recall. A branch inherits it when its
--- copied prefix holds the recall turn (routes/chat/branches.py). Titles are
--- resolved at read (GET /chat/sessions/{id}/memory), never stored — as memory's.
+-- completions_harness.py); a landing ONLY with hits: an empty, gated or failed attempt
+-- leaves the row alone, so the next turn tries again; a same-persona landing
+-- is a compare-and-set on the landings count; a persona switch drops only the
+-- newest landing (the plugin replaces only the newest node), written on every
+-- switched turn, recall on or off; `off_at` = the user message of the turn whose
+-- off note is now the newest node — the next switch replaces that note, no landing. `seen` is written
+-- only by the Tool-API chat-recall route. A branch keeps the landings whose
+-- turn its copied prefix holds, and `seen` whole (routes/chat/branches.py).
+-- Titles are resolved at read (GET /chat/sessions/{id}/memory), never stored.
 -- WHY beside `memory`, not inside it: `memory` is replaced WHOLE on a persona
 -- switch and on every rebuild of an empty block, which would drop a recall
 -- nested in it.
@@ -1276,6 +1288,11 @@ DEFINE FIELD IF NOT EXISTS recall.persona_id ON chat_sessions TYPE option<string
 DEFINE FIELD IF NOT EXISTS recall.chats ON chat_sessions TYPE option<array<object>>;
 DEFINE FIELD IF NOT EXISTS recall.chats[*].sid ON chat_sessions TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS recall.chats[*].date ON chat_sessions TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS recall.landings ON chat_sessions TYPE option<array<object>>;
+DEFINE FIELD IF NOT EXISTS recall.landings[*].message_id ON chat_sessions TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS recall.landings[*].quoted ON chat_sessions TYPE option<array<string>>;
+DEFINE FIELD IF NOT EXISTS recall.seen ON chat_sessions TYPE option<array<string>>;
+DEFINE FIELD IF NOT EXISTS recall.off_at ON chat_sessions TYPE option<string>;
 
 -- ARCH: the chat-recall search index — a disposable cache rebuilt from
 -- `messages` by reconciliation (jobs/tasks/chat_index.py), never written by a

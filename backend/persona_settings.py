@@ -77,6 +77,12 @@ class PersonaSettings:
     # only while memory is ON: the recalled exchanges are found through the
     # memory block's own candidates (chat_auto_recall.py).
     chat_recall_budget: int = 0
+    # Auto-recall is attempted on the chat row's first N user messages.
+    chat_recall_turns: int = 5
+    # How many recalls may land in one chat (an empty attempt does not count).
+    chat_recall_max: int = 1
+    # How the recall query is formed (RECALL_QUERY_MODES, chat_auto_recall.py).
+    chat_recall_query: str = "message"
     # False = the default `main-*` skills are NOT preloaded; they stay visible
     # and the agent loads them when a request needs them. Only `skills` names
     # what starts preloaded.
@@ -282,6 +288,7 @@ def _is_bool(value: object) -> bool:
 
 
 MEMORY_ORDERS = ("recent", "document")
+RECALL_QUERY_MODES = ("message", "context", "model")
 
 _INHERITED = "— the inherited value is used"
 
@@ -308,6 +315,18 @@ AGENT_KEYS: dict[str, AgentKey] = {
     "chat_recall_budget": AgentKey(
         "int", 0, _int_from(0), f"chat_recall_budget must be a non-negative integer, got {{value!r}} {_INHERITED}",
         admin="AGENT_DEFAULT_CHAT_RECALL_BUDGET", ceiling="CHAT_RECALL_MAX_TOKENS"),
+    # The chat row's first N user messages a recall is attempted on.
+    "chat_recall_turns": AgentKey(
+        "int", 5, _int_from(1), f"chat_recall_turns must be a positive integer, got {{value!r}} {_INHERITED}",
+        admin="AGENT_DEFAULT_CHAT_RECALL_TURNS"),
+    # How many recalls may LAND in one chat; each adds up to chat_recall_budget tokens.
+    "chat_recall_max": AgentKey(
+        "int", 1, _int_from(1), f"chat_recall_max must be a positive integer, got {{value!r}} {_INHERITED}",
+        admin="AGENT_DEFAULT_CHAT_RECALL_MAX", ceiling="CHAT_RECALL_MAX_LANDINGS"),
+    "chat_recall_query": AgentKey(
+        "choice", "message", lambda value: value in RECALL_QUERY_MODES,
+        f"chat_recall_query must be one of {', '.join(RECALL_QUERY_MODES)}, got {{value!r}} {_INHERITED}",
+        admin="AGENT_DEFAULT_CHAT_RECALL_QUERY", choices=RECALL_QUERY_MODES),
     "chat_memory_order": AgentKey(
         "choice", "recent", lambda value: value in MEMORY_ORDERS,
         f"chat_memory_order must be one of {', '.join(MEMORY_ORDERS)}, got {{value!r}} {_INHERITED}",

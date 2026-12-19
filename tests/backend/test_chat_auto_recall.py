@@ -71,7 +71,7 @@ def test_gate_groups_budget_and_clipping():
                           | {"user": {"id": "u1", "chat_id": "a", "content": long_user,
                                       "created_at": None}},
                           _exchange("a", "u2", 0.8, None)]}]
-    block, chats, rendered, tokens = render_recall(big, 10_000)
+    block, chats, rendered, tokens, _ = render_recall(big, 10_000)
     head, first, second = block.split("\n\n")
     assert head == HEADER and head.startswith("# Earlier conversations")
     assert first.startswith("2026-11-14 · Chat a (chat a) — topic: Dragon - sleep — "
@@ -87,13 +87,15 @@ def test_gate_groups_budget_and_clipping():
     # on; the first exchange goes in whatever the budget says.
     many = [{"sid": s, "title": f"Chat {s}", "date": "2026-11-14", "topic": None,
              "exchanges": [_exchange(s, f"{s}u", 0.5)]} for s in "abcde"]
-    full, chats, rendered, tokens = render_recall(many, 10_000)
+    full, chats, rendered, tokens, quoted = render_recall(many, 10_000)
     assert ([c["sid"] for c in chats], rendered, full.count("\n\n")) == (list("abcde"), 5, 5)
-    cut, chats, rendered, _ = render_recall(many, tokens - 10)
+    assert quoted == [f"{s}u" for s in "abcde"]
+    cut, chats, rendered, _, quoted = render_recall(many, tokens - 10)
     assert ([c["sid"] for c in chats], rendered) == (list("abcd"), 4) and cut == full.rsplit("\n\n", 1)[0]
-    first_only, chats, rendered, _ = render_recall(many, 1)
+    assert quoted == [f"{s}u" for s in "abcd"], "a landing records only the exchanges it quoted"
+    first_only, chats, rendered, _, _ = render_recall(many, 1)
     assert first_only.count("\n\n") == 1 and chats == [{"sid": "a", "date": "2026-11-14"}]
-    assert render_recall([], 2000) == ("", [], 0, 0)
+    assert render_recall([], 2000) == ("", [], 0, 0, [])
 
 
 async def _session(db, sid, uid, pid, persona, **fields):
@@ -130,9 +132,9 @@ async def auto_floor(test_db):
     await test_db.query("DELETE type::record('instance_settings', $k)", {"k": key})
 
 
-# TEST-WHY: refused-principal — a second member's chat, another persona's chat, a deleted message and a small-talk exchange are indexed yet denied a place in the block; the gate costs no embedding call, and the quoted answer brings its question.
+# TEST-WHY: refused-principal — a second member's chat, another persona's chat, a deleted message and a small-talk exchange are indexed yet denied a place in the block; the gate costs no embedding call, the quoted answer brings its question, an exchange already in context is never quoted again, and a query model's NONE costs no embedding.
 async def test_block_quotes_only_this_persons_live_chats_of_the_persona(
-    test_db, admin_user, regular_user, project_with_doc, embed, auto_floor,
+    test_db, admin_user, regular_user, project_with_doc, embed, auto_floor, monkeypatch,
 ):
     pid, _, a = project_with_doc
     b = regular_user[0]
@@ -210,6 +212,61 @@ async def test_block_quotes_only_this_persons_live_chats_of_the_persona(
     small = await recall("Привет! Как у тебя дела сегодня?")
     assert (small.block, small.chats, small.best_score, small.groups) == ("", [], None, 0)
     assert embed.await_count == 1, "the greeting passes the gate: one embedding call, nothing quoted"
+
+    # Already in the model's context: an excluded exchange is dropped before grouping
+    # and the budget, so the dragon alone is quoted.
+    query = "where does the dragon sleep, and the comet over the harbor?"
+    rest = await build_recall_block(
+        test_db, session_id="rfresh", session=session, user_id=a, project_id=pid,
+        persona_id="P", text=query, budget=2000, exclude={"r1m2"})
+    assert rest.quoted == ("r1m0",) and "comet" not in rest.block.lower()
+
+    # `model` mode: unset ⇒ a warning and the message searched as is; NONE ⇒ gated,
+    # no embedding; a query line ⇒ it is embedded instead of the message.
+    import json
+    from unittest.mock import AsyncMock, MagicMock
+
+    import chat_auto_recall
+    import settings
+
+    async def set_model(value):
+        await test_db.query(
+            "UPSERT type::record('instance_settings', $k) SET key = $k, value = $v, updated_by = 'test'",
+            {"k": "CHAT_RECALL_QUERY_MODEL", "v": json.dumps(value)})
+        settings.drop_cache()
+
+    answer = {"v": "NONE"}
+
+    async def post(url, json, headers):
+        resp = MagicMock(status_code=200)
+        resp.json.return_value = {"choices": [{"message": {"content": answer["v"]}}]}
+        return resp
+
+    client = AsyncMock()
+    client.post = post
+    cm = AsyncMock()
+    cm.__aenter__ = AsyncMock(return_value=client)
+    cm.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr("pipeline.extractor.utils.httpx.AsyncClient", lambda **kw: cm)
+    await set_model("")
+
+    async def by_model():
+        return await build_recall_block(
+            test_db, session_id="rfresh", session=session, user_id=a, project_id=pid,
+            persona_id="P", text=query, budget=2000, mode="model",
+            previous_user="tell me of the sea", previous_answer="The sea is wide.")
+
+    unset = await by_model()
+    assert unset.warning == chat_auto_recall.QUERY_MODEL_UNSET and unset.block
+    await set_model("local/test")
+    embed.reset_mock()
+    none = await by_model()
+    assert (none.block, none.quoted, none.warning) == ("", (), None) and embed.await_count == 0
+    answer["v"] = "where does the dragon sleep?"
+    line = await by_model()
+    assert line.quoted and line.quoted[0] == "r1m0" and embed.await_count == 1
+    await test_db.query("DELETE type::record('instance_settings', 'CHAT_RECALL_QUERY_MODEL')")
+    settings.drop_cache()
 
 
 @pytest.fixture

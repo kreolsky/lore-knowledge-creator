@@ -79,6 +79,8 @@ export interface TurnPrep {
   memoryBlock: string
   /** The persona's auto-recall block ('' = none this turn; preload.ts). */
   recallBlock: string
+  /** The backend's `recall_append`: the recall block is a further landing (preload.ts). */
+  recallAppend: boolean
   /** The persona both blocks belong to ('' = Default; preload.ts). */
   memoryPersona: string
   /** False = finished turns' tool trace is collapsed at a turn's first step (tool-trace.ts). */
@@ -364,7 +366,7 @@ function sessionSetup(entry: SessionAgent): (agentCtx: Context) => void {
       // kinds, so one node's replacement never moves the other's seq.
       const actions = [
         memoryAction(prep.memoryBlock, prep.memoryPersona, step, () => surfaceMemoryNodes(agent.session, MEMORY_KIND), MEMORY_KIND, MEMORY_OFF_NOTE),
-        memoryAction(prep.recallBlock, prep.memoryPersona, step, () => surfaceMemoryNodes(agent.session, RECALL_KIND), RECALL_KIND, RECALL_OFF_NOTE),
+        memoryAction(prep.recallBlock, prep.memoryPersona, step, () => surfaceMemoryNodes(agent.session, RECALL_KIND), RECALL_KIND, RECALL_OFF_NOTE, prep.recallAppend),
       ]
       for (const action of actions) {
         if (!action) continue

@@ -66,6 +66,10 @@ async def chat_memory(session_id: str, user: dict = Depends(get_current_user), d
     """
     session = await _require_session_access(session_id, user)
     memory, recall = session.get("memory"), session.get("recall")
+    # A recall record without `message_id` holds only `seen` (the agent's own
+    # reads, routes/tool_api/chat_recall.py) — nothing was recalled yet.
+    if recall and not recall.get("message_id"):
+        recall = None
     if not memory and not recall:
         return {"memory": None, "recall": None}
     visible, _ = await visible_for_chat(

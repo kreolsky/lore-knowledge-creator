@@ -187,3 +187,22 @@ def test_regimes_under_parse():
         p = resolved(f"---\n{on}regimes_under: {bad}\n---\nb")
         assert p.regimes_under is None
         assert len(p.warnings) == 1 and p.warnings[0].startswith("regimes_under")
+
+
+# TEST-WHY: pure-logic-edge — the three auto-recall keys: defaults are the original sequence (5 messages, one landing, the message as the query), 0 / a bad mode fall to the layer below with a named complaint, and chat_recall_max is clamped to CHAT_RECALL_MAX_LANDINGS.
+def test_recall_window_cap_and_query_mode():
+    default = resolved("Just text")
+    assert (default.chat_recall_turns, default.chat_recall_max, default.chat_recall_query) == (5, 1, "message")
+    admin = {"AGENT_DEFAULT_CHAT_RECALL_TURNS": 20, "AGENT_DEFAULT_CHAT_RECALL_MAX": 2,
+             "AGENT_DEFAULT_CHAT_RECALL_QUERY": "context", "CHAT_RECALL_MAX_LANDINGS": 4}
+    on = resolved("---\nchat_recall_turns: 50\nchat_recall_max: 3\nchat_recall_query: model\n---\nb", admin)
+    assert (on.chat_recall_turns, on.chat_recall_max, on.chat_recall_query, on.warnings) == (50, 3, "model", ())
+    inherited = resolved("Just text", admin)
+    assert (inherited.chat_recall_turns, inherited.chat_recall_max, inherited.chat_recall_query) == (20, 2, "context")
+    bad = resolved("---\nchat_recall_turns: 0\nchat_recall_query: smart\n---\nb", admin)
+    assert (bad.chat_recall_turns, bad.chat_recall_query) == (20, "context")
+    assert bad.complaint("chat_recall_turns") == f"chat_recall_turns must be a positive integer, got 0 {INHERITED}"
+    assert bad.complaint("chat_recall_query").startswith("chat_recall_query must be one of message, context, model")
+    clamped = resolved("---\nchat_recall_max: 9\n---\nb", admin)
+    assert clamped.chat_recall_max == 4
+    assert clamped.complaint("chat_recall_max") == "chat_recall_max 9 is above the admin ceiling — 4 is used"

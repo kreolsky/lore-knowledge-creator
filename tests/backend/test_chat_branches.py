@@ -153,7 +153,7 @@ async def test_branch_inherits_both_records_only_after_their_turns(
     copies = {r["origin_id"]: str(r["mid"]) for r in await _branch_msgs(test_db, b_id)}
     assert copies.keys() == {"u1", "a1", "u2", "a2"}
     assert (row["memory"]["message_id"], row["memory"]["chats"]) == (copies["u1"], memory["chats"])
-    assert row["recall"] == recall | {"message_id": copies["u2"]}
+    assert row["recall"] == recall | {"message_id": copies["u2"], "landings": [{"message_id": copies["u2"], "quoted": []}]}
 
     resp = await client.post(
         f"/api/chat/sessions/{sid}/branches",

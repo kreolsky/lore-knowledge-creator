@@ -17,6 +17,7 @@ See SYSTEM: chat-sessions (entry: sessions.py).
 import logging
 from uuid import uuid4
 
+from chat_auto_recall import recall_landings
 from chat_sessions.conversation import inherit_conversation_fields, origin_of
 from chat_sessions.recall import schedule_chat_index
 from chat_sessions.serialize import build_session_ref_map, serialize_session
@@ -187,9 +188,6 @@ async def _copy_prefix(new_id: str, chain: list[dict]) -> dict[str, str]:
     return copies
 
 
-# The chat row's block records a branch inherits (chat_sessions.memory,
-# chat_sessions.recall) — the same rule for each.
-_RECORD_FIELDS = ("memory", "recall")
 
 
 def _inherited_records(session: dict, chain: list[dict], copies: dict[str, str]) -> dict[str, dict]:
@@ -203,15 +201,40 @@ def _inherited_records(session: dict, chain: list[dict], copies: dict[str, str])
     block, so its first turn must build one.
     """
     ids = [str(extract_id(r["id"])) for r in chain]
+
+    def in_log(message_id: str | None) -> bool:
+        if message_id not in copies:
+            return False
+        return any(r.get("driver_seq") is not None for r in chain[ids.index(message_id) + 1:])
+
     out: dict[str, dict] = {}
-    for field in _RECORD_FIELDS:
-        record = session.get(field)
-        if not record or record.get("message_id") not in copies:
-            continue
-        after = chain[ids.index(record["message_id"]) + 1:]
-        if any(r.get("driver_seq") is not None for r in after):
-            out[field] = record | {"message_id": copies[record["message_id"]]}
+    memory = session.get("memory")
+    if memory and in_log(memory.get("message_id")):
+        out["memory"] = memory | {"message_id": copies[memory["message_id"]]}
+    if (recall := _inherited_recall(session.get("recall"), in_log, copies)) is not None:
+        out["recall"] = recall
     return out
+
+
+def _inherited_recall(record: dict | None, in_log, copies: dict[str, str]) -> dict | None:
+    """The recall record of a branch: the landings whose turn the copied log
+    holds (ids remapped; `quoted` kept — it points into OTHER chats), `seen`
+    whole, `message_id` from the newest kept landing. None kept ⇒ no record.
+    WHY `seen` whole: the copied log holds the tool results that produced it
+    only up to the fork — an over-exclusion costs at most a missed quote.
+    WHY `chats` only when the newest landing survives: only the newest
+    landing's chats are stored; an older one's chip shows none."""
+    landings = recall_landings(record)
+    kept = [{**ln, "message_id": copies[ln["message_id"]]} for ln in landings if in_log(ln.get("message_id"))]
+    if not kept:
+        return None
+    newest_kept = in_log(landings[-1].get("message_id"))
+    off_at = record.get("off_at")
+    return {k: v for k, v in record.items() if k != "off_at"} | {
+        "message_id": kept[-1]["message_id"], "landings": kept,
+        "chats": record.get("chats") if newest_kept else [],
+        # The off note is the branch's newest node only if its turn was copied.
+        **({"off_at": copies[off_at]} if off_at and in_log(off_at) else {})}
 
 
 @router.post("/sessions/{session_id}/branches", status_code=201)

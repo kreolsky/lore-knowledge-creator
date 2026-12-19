@@ -16,7 +16,8 @@ import { useUIStore } from '../store/ui-store';
 import { useIsProjectOwner } from '../hooks/useIsProjectOwner';
 import { useTranslation } from '../i18n';
 import { useSimpleVoiceRecording } from '../hooks/useSimpleVoiceRecording';
-import { attachImage } from '../chat/attach-image';
+import { handleFilePaste, routeIncomingFiles } from '../chat/route-incoming-files';
+import { AttachButton } from './chat/shared/AttachButton';
 import { insertAtCaret, dictationTarget } from '../utils/insert-at-caret';
 
 const STICK_EPSILON = 48;
@@ -138,14 +139,7 @@ export function NoteChatView() {
   }, [handleSend, recording]);
 
   const handlePaste = useCallback((e: React.ClipboardEvent) => {
-    const items = e.clipboardData.items;
-    for (const item of items) {
-      if (item.type.startsWith('image/')) {
-        e.preventDefault();
-        const file = item.getAsFile();
-        if (file) void attachImage(file, noteAttachSurface);
-      }
-    }
+    handleFilePaste(e, { surface: noteAttachSurface });
   }, []);
 
   // WHY: the scroll-to-bottom button shows exactly when auto-follow is off — one
@@ -231,6 +225,7 @@ export function NoteChatView() {
         onSend={handleSend}
         onKeyDown={handleKeyDown}
         onPaste={handlePaste}
+        leftControls={<AttachButton imagesOnly onFiles={files => routeIncomingFiles(files, { surface: noteAttachSurface })} />}
         isStreaming={false}
         canSend={text.trim().length > 0 && pressingImages === 0}
         // WHY: a phone has no {mod}Enter — the hotkey hint is noise there.

@@ -66,7 +66,9 @@ change a document". The safety rules are NOT in it — they stay whatever this k
   looked up earlier — it remembers the conversation, not every search result".
 - Memory: `chat_memory_budget` (0 = off; recommend `4000` when the role needs continuity),
   `chat_recall_budget` (works only with memory on; recommend `2000` when it should quote
-  past exchanges), `chat_memory_order: document` when chats under the current document
+  past exchanges), `chat_recall_turns` / `chat_recall_max` / `chat_recall_query`
+  (`message` | `context` | `model`) only when the user wants recall beyond the chat's
+  start (defaults 5 / 1 / `message`), `chat_memory_order: document` when chats under the current document
   should come first. Omit the keys when memory is not wanted.
 - A role that mostly talks: `preload_defaults: false` (the document skills load on
   demand instead of every turn). `deny: [main-edit]` only for an explicit hard ban.

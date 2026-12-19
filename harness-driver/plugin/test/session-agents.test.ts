@@ -136,7 +136,7 @@ function prep(text: string, over: Partial<TurnPrep> = {}): TurnPrep {
     selection: { provider: 'mock', model: 'm1' },
     systemPrompt: 'SYSTEM one',
     timeStamps: [],
-    servedNames: new Set(), skills: [], activated: new Set(), preloads: [], shortTools: new Map(), memoryBlock: '', recallBlock: '', memoryPersona: '', keepToolTrace: true,
+    servedNames: new Set(), skills: [], activated: new Set(), preloads: [], shortTools: new Map(), memoryBlock: '', recallBlock: '', recallAppend: false, memoryPersona: '', keepToolTrace: true,
     standingCtx: {
       loreSessionId: 'lore-x', agentKey: 'k', mutating: new Set(), holdable: new Set(), perCallApproval: new Set(),
      

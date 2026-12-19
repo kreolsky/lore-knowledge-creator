@@ -13,6 +13,9 @@ import { useTranslation, type TranslationKey } from '../../i18n';
 const KEY_LABELS: Record<string, TranslationKey> = {
   chat_memory_budget: 'agentKeyMemoryBudget',
   chat_recall_budget: 'agentKeyRecallBudget',
+  chat_recall_turns: 'agentKeyRecallTurns',
+  chat_recall_max: 'agentKeyRecallMax',
+  chat_recall_query: 'agentKeyRecallQuery',
   chat_memory_order: 'agentKeyMemoryOrder',
   keep_tool_trace: 'agentKeyKeepToolTrace',
   preload_defaults: 'agentKeyPreloadDefaults',

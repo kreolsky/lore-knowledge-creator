@@ -14,7 +14,7 @@ async def _mk_chat(client, token, pid, doc_id):
     return resp.json()["session_id"]
 
 
-# TEST-WHY: refused-principal — a recorded chat the visibility wall no longer returns is left out of the read, a non-member is denied the record, and each record is written once per persona.
+# TEST-WHY: refused-principal — a recorded chat the visibility wall no longer returns is left out of the read, a non-member is denied the record, and a further recall landing records only over the record it was built from.
 async def test_records_are_written_once_and_read_through_the_wall(
     client, admin_user, regular_user, project_with_doc, test_db,
 ):
@@ -31,10 +31,14 @@ async def test_records_are_written_once_and_read_through_the_wall(
 
     recall = {"message_id": "u1", "persona_id": "P",
               "chats": [{"sid": kept, "date": "2026-11-20"}, {"sid": gone, "date": "2026-11-20"}]}
-    stored = await _record_chat_block(sid, "recall", recall, None)
-    again = await _record_chat_block(sid, "recall", recall | {"message_id": "u2"}, stored)
-    assert again["message_id"] == "u1", "a second send of the same persona keeps the first record"
-    switched = await _record_chat_block(sid, "recall", recall | {"persona_id": "Q"}, again)
+    first = recall | {"landings": [{"message_id": "u1", "quoted": ["x1"]}]}
+    stored = await _record_chat_block(sid, "recall", first, None)
+    second = recall | {"message_id": "u2", "landings": first["landings"] + [{"message_id": "u2", "quoted": []}]}
+    again = await _record_chat_block(sid, "recall", second, stored)
+    assert again["message_id"] == "u2", "a further landing over the record it was built from records"
+    racing = await _record_chat_block(sid, "recall", second | {"message_id": "u3"}, stored)
+    assert racing["message_id"] == "u2", "a landing built from a stale record is refused"
+    switched = await _record_chat_block(sid, "recall", first | {"persona_id": "Q"}, again)
     assert switched["persona_id"] == "Q", "a persona switch records its own recall"
 
     off = await _record_chat_block(

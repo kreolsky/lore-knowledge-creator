@@ -40,6 +40,43 @@ AGENT_DEFAULT_CHAT_RECALL_BUDGET = setting(
     help="Auto-recall budget by default; works only while memory is on. 0 = off. "
          "Clamped to the auto-recall cap.",
 )
+# WHY no ceiling on the window: its cost is per-turn latency, already bounded
+# by the 3 s recall attempt (chat_auto_recall.RECALL_TIMEOUT_S).
+AGENT_DEFAULT_CHAT_RECALL_TURNS = setting(
+    "AGENT_DEFAULT_CHAT_RECALL_TURNS", int, default=5, min=1, max=100_000,
+    label="Auto-recall window, messages",
+    help="Auto-recall is attempted on a chat's first N user messages. 5 = only the chat's "
+         "start; a large number = every message.",
+)
+# Why a ceiling: every landing adds up to chat_recall_budget tokens to the chat's context.
+CHAT_RECALL_MAX_LANDINGS = setting(
+    "CHAT_RECALL_MAX_LANDINGS", int, default=10, min=1, max=100,
+    label="Auto-recall cap, recalls per chat",
+    help="Ceiling on chat_recall_max at every layer. The context grows by up to "
+         "chat_recall_max × chat_recall_budget tokens per chat.",
+)
+AGENT_DEFAULT_CHAT_RECALL_MAX = setting(
+    "AGENT_DEFAULT_CHAT_RECALL_MAX", int, default=1, min=1, max=100,
+    ceiling="CHAT_RECALL_MAX_LANDINGS",
+    label="Auto-recalls per chat",
+    help="How many recalls may land in one chat (an empty attempt does not count). "
+         "1 = once per chat. An exchange already quoted in the chat is never quoted again.",
+)
+AGENT_DEFAULT_CHAT_RECALL_QUERY = setting(
+    "AGENT_DEFAULT_CHAT_RECALL_QUERY", str, default="message", choices=("message", "context", "model"),
+    label="Auto-recall query",
+    help="message = the user's message is searched as is; context = the message plus the "
+         "previous user message; model = CHAT_RECALL_QUERY_MODEL rewrites the exchange into one "
+         "query (or none for «спасибо»). Without that model, model mode warns and searches the message.",
+)
+CHAT_RECALL_QUERY_MODEL = setting(
+    "CHAT_RECALL_QUERY_MODEL", str, default="",
+    label="Auto-recall query model",
+    help="Router model that writes the auto-recall query in `model` mode — a fast local "
+         "model at its lowest reasoning (gray: local/orange/instant, 0.8–2.3 s). No fallback to the chat "
+         "model: empty = model mode warns and searches the message as is. Runs inside the "
+         "6 s model-mode recall bound (3 s in the other modes).",
+)
 AGENT_DEFAULT_CHAT_MEMORY_ORDER = setting(
     "AGENT_DEFAULT_CHAT_MEMORY_ORDER", str, default="recent", choices=("recent", "document"),
     label="Memory order",

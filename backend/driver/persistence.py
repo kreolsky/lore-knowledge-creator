@@ -134,6 +134,24 @@ async def _mint_claim_rows(driver_session_id: str, claim: dict) -> dict | None:
     return head
 
 
+async def forget_recall_landings(chat_id: str) -> None:
+    """After a dsh compaction the chat row's auto-recall landings and `seen` are
+    cleared: the compaction runs inside the same chat (driver/lore_events.py
+    `_compaction_mint_event`), and the `lore-recall` nodes and tool results it
+    summarized leave the model view (plugin preload.ts ARCH), so neither the
+    landings cap nor `exclude` may keep counting them. `message_id`/`chats` stay
+    — the chip still names the latest recall.
+    WHY a failed write is only logged: the cost is fewer recalls after this
+    compaction, never a wrong answer."""
+    try:
+        db = await get_db()
+        await db.query(
+            "UPDATE type::record('chat_sessions', $sid) SET recall.landings = [], recall.seen = [], recall.off_at = NONE "
+            "WHERE recall IS NOT NONE", {"sid": chat_id})
+    except Exception:  # noqa: BLE001 — see WHY
+        logger.exception("chat recall reset after compaction failed session=%s", chat_id)
+
+
 async def _persist_content(message_id: str, content: str) -> None:
     db = await get_db()
     await db.query(

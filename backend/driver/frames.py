@@ -136,11 +136,20 @@ async def _dsh_event_arm(turn: _TurnProjection, ev: dict) -> list[dict]:
     if kind == "turn/end":
         return await _turn_end_arm(turn, ev, data)
     if kind == "compaction/end":
-        mint = _compaction_mint_event(ev, turn.turn_no)
-        return [ev] if mint is None else [ev, mint]
+        return await _compaction_end_arm(turn, ev)
     if kind == "session/title":
         return await _session_title_arm(turn.session_id, data)
     return [ev]
+
+
+async def _compaction_end_arm(turn: _TurnProjection, ev: dict) -> list[dict]:
+    """The frame plus its compaction mint; a compaction that summarized
+    something also clears the chat's recall landings (persistence)."""
+    mint = _compaction_mint_event(ev, turn.turn_no)
+    if mint is None:  # a failed compaction summarized nothing
+        return [ev]
+    await persistence.forget_recall_landings(turn.session_id)
+    return [ev, mint]
 
 
 async def _turn_end_arm(turn: _TurnProjection, ev: dict, data: dict) -> list[dict]:

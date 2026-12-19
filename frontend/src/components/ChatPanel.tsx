@@ -9,10 +9,11 @@
  * file; both show in ChatInput's chip strip.
  */
 
-import { useCallback, useEffect } from 'react';
+import { useEffect } from 'react';
 import { ChatHeader } from './chat/ChatHeader';
 import { MessageList } from './chat/MessageList';
 import { ChatInput } from './chat/ChatInput';
+import { useChatFileSink } from './chat/useChatFileSink';
 import { ChatClarifyPopover } from './chat/ChatClarifyPopover';
 import { ChildRunView } from './chat/ChildRunView';
 import { ChatUnavailableNotice, useChatUnavailable } from './chat/ChatUnavailableNotice';
@@ -45,17 +46,11 @@ export function ChatPanel() {
   const documentId = useAppStore(s => s.currentDocument?.document_id);
   const chatMode = useUIStore(selectChatMode);
   const loadSessions = useChatStore(s => s.loadSessions);
-  const addPendingFile = useChatStore(s => s.addPendingFile);
-  // Files land in the sender's sandbox workspace — a full-access privilege
-  // (the upload route refuses everyone else the same way).
-  const takesFiles = useAppStore(s => s.accessLevel === 'full');
-  const addFile = useCallback((file: File) => {
-    if (projectId && takesFiles) addPendingFile(projectId, file);
-  }, [projectId, takesFiles, addPendingFile]);
+  const addFile = useChatFileSink();
   const chatUnavailable = useChatUnavailable();
   const { isDragging, dragHandlers } = useImageDropHandlers({
     surface: chatAttachSurface,
-    addFile: takesFiles ? addFile : undefined,
+    addFile,
     enabled: !chatUnavailable,
   });
 

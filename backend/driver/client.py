@@ -400,7 +400,7 @@ def _build_turn_payload(
     prompt: str | list = "", assistant_msg_id: str = "",
     time_stamps: list[str] | None = None,
     skills: dict | list | None = None,
-    preload_skills: list[str] | None = None, memory_block: str = "", recall_block: str = "",
+    preload_skills: list[str] | None = None, memory_block: str = "", recall_block: str = "", recall_append: bool = False,
     memory_persona: str = "", reasoning_effort: str | None = None, keep_tool_trace: bool = True,
     skill_allow: list[str] | None = None, skill_deny: list[str] | None = None,
     ai_api_url: str = "", ai_api_key: str = "",
@@ -430,7 +430,7 @@ def _build_turn_payload(
         "skills": skills if skills else [],
         **_persona_skill_fields(preload_skills, skill_allow, skill_deny),
         "memory_block": memory_block, "memory_persona": memory_persona, "recall_block": recall_block,
-        "keep_tool_trace": keep_tool_trace,
+        "recall_append": recall_append, "keep_tool_trace": keep_tool_trace,
         # ARCH: present ONLY when the session
         # pins an effort — ABSENT = Default (no reasoning_effort on the wire,
         # the provider's default applies), never a null/'' placeholder (the

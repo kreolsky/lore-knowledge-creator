@@ -150,3 +150,13 @@ test('surfaceMemoryNodes reads only its kind off the active surface', () => {
   assert.deepEqual(surfaceMemoryNodes(session, MEMORY_KIND), [{ seq: 1, persona: 'a', off: false }])
   assert.deepEqual(surfaceMemoryNodes(session, RECALL_KIND), [{ seq: 2, persona: 'b', off: true }])
 })
+
+// TEST-WHY: pure-logic-edge — a further landing (`recall_append`) appends beside the earlier recall nodes, while a switch still replaces only the NEWEST node; without the flag a same-persona block stays a no-op.
+test('a further recall landing appends; a switch replaces only the newest node', () => {
+  const nodes = () => [{ seq: 3, persona: 'a', off: false }, { seq: 9, persona: 'a', off: false }]
+  assert.equal(memoryAction('A2', 'a', 1, nodes, RECALL_KIND, RECALL_OFF_NOTE), null, 'no flag ⇒ as before')
+  assert.equal(memoryAction('A2', 'a', 1, nodes, RECALL_KIND, RECALL_OFF_NOTE, true)?.kind, 'append')
+  assert.equal(memoryAction('', 'a', 1, nodes, RECALL_KIND, RECALL_OFF_NOTE, true), null, 'no block ⇒ nothing')
+  const toB = memoryAction('B', 'b', 1, nodes, RECALL_KIND, RECALL_OFF_NOTE, true)
+  assert.ok(toB?.kind === 'replace' && toB.seq === 9, 'the newest node is the one replaced')
+})

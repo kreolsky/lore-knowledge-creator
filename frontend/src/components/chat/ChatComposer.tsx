@@ -66,7 +66,7 @@ interface Props {
   onScrollToBottom?: () => void;
   // AI-only: the agent's task list, in flow between the message stream and the form.
   dock?: ReactNode;
-  // AI-only slots (omitted by notes)
+  // leftControls: AI + notes (paperclip); topControls: AI only
   topControls?: ReactNode;
   leftControls?: ReactNode;
   warnings?: ReactNode;

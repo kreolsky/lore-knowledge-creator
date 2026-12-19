@@ -89,14 +89,46 @@ async def tool_search_my_chats(
     if body.message_id is not None:
         sessions = await visible_sessions(db, user_id, project_id, exclude,
                                           viewer_doc_id=anchor)
-        return await _read_window(db, sessions, body.message_id, body.offset)
+        window = await _read_window(db, sessions, body.message_id, body.offset)
+        await _mark_seen(db, ctx, [m["message_id"] for m in window["messages"] if m["role"] == "user"])
+        return window
     # INVARIANT: the search spans every persona of the caller's chats — no origin_persona_id filter.
     # Why: the information is the user's, not the persona's; a persona reaching the user's chat with
     # another persona on request is a convenience (operator). Only the preloaded blocks are per persona.
-    return await search_chats(
+    found = await search_chats(
         db, user_id, project_id, body.query, exclude=exclude, scope=body.scope,
         anchor_doc_id=anchor, under_document_id=body.under_document_id,
         viewer_doc_id=anchor)
+    await _mark_seen(db, ctx, [h["message_id"] for h in found["hits"] if h["role"] == "user"])
+    return found
+
+
+#: The newest `recall.seen` ids kept on a chat row.
+RECALL_SEEN_MAX = 2000
+
+
+async def _mark_seen(db, ctx: dict, user_ids: list[str]) -> None:
+    """Append the user message ids this read returned to the CALLING chat's
+    `recall.seen`, so its auto-recall never quotes them again (they are in the
+    model's context now — chat_auto_recall `exclude`; the turn drops `seen` for
+    a persona with `keep_tool_trace: false`). An answer hit counts only through
+    its question's id, which a search hit does not carry — that exchange may be
+    quoted once more (accepted: a duplicate costs tokens, never a wrong answer).
+
+    WHY a failed write does not fail the read: the agent already has the
+    answer; the cost is one possibly repeated quote, and the reason is logged."""
+    sid = ctx.get("session_id")
+    if not sid or not user_ids:
+        return
+    try:
+        await db.query(
+            "UPDATE type::record('chat_sessions', $sid) SET recall.seen = "
+            "array::slice(array::union(recall.seen ?? [], $ids), -$max) "
+            "WHERE user_id = $uid",
+            {"sid": sid, "ids": user_ids, "max": RECALL_SEEN_MAX, "uid": ctx["user"]["user_id"]},
+        )
+    except Exception:  # noqa: BLE001 — see WHY
+        logger.exception("chat recall seen write failed session=%s", sid)
 
 
 async def _current_conversation(db, ctx: dict) -> tuple[set[str], str | None]:
@@ -450,6 +482,8 @@ async def tool_read_my_chat(
         budget = max(budget - _chars(toc), CHAT_READ_PAGE_CHARS // 2)
     page, next_turn = _read_page(turns, body.from_turn, budget)
     result["turns"] = page
+    if body.chat_id is not None:
+        await _mark_seen(db, ctx, [m["message_id"] for t in page for m in t if m["role"] == "user"])
     if next_turn is not None:
         result["next_turn"] = next_turn
     return result

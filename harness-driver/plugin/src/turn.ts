@@ -21,7 +21,7 @@ import {
   type Gateway, type ModelApi,
 } from './caps.ts'
 import { parseTimeStamps } from './time-stamps.ts'
-import { parseBlock, parseMemoryPersona, parsePreloadNames, resolvePreloads } from './preload.ts'
+import { parseBlock, parseMemoryPersona, parsePreloadNames, parseRecallAppend, resolvePreloads } from './preload.ts'
 import { parseMcpServers, visibleMcpServers, withMcpSkills } from './mcp-servers.ts'
 import type { EventsChannel, SessionEventTap } from './ws-events.ts'
 import {
@@ -490,6 +490,7 @@ async function buildTurnPrep(ctx: Context, map: SessionMap, body: Record<string,
     preloads, shortTools: shortToolSkills(servedNames, skills, preloads),
     memoryBlock: parseBlock(body.memory_block),
     recallBlock: parseBlock(body.recall_block),
+    recallAppend: parseRecallAppend(body.recall_append),
     memoryPersona: parseMemoryPersona(body.memory_persona),
     keepToolTrace: body.keep_tool_trace !== false,
     mcpServers,
