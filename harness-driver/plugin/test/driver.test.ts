@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { createSessionEventTap, childSessions, type EventsChannel } from '../src/ws-events.ts'
 import { createSessionStreamBaselines } from '../src/stream-baselines.ts'
 import { newTurnMapState } from '../src/map.ts'
-import { READ_TOOL_TIMEOUT_MS, registerLoreTools } from '../src/tools.ts'
+import { READ_TOOL_TIMEOUT_MS, disposeLoreTools, loreToolRegistry, registerLoreTools } from '../src/tools.ts'
 import {
   clearSessionToolCtx, clearTurnRequestCtx, loreTurnCtxFor,
   setSessionToolCtx, stampTurnRequestCtx,
@@ -311,13 +311,6 @@ test('ROUTE_BY_API: one map — the caps api names the route', () => {
   assert.equal(ROUTE_BY_API['openai-completions'], 'lore')
 })
 
-// dsh's default transient codes plus MALFORMED_RESPONSE — a route-wide retry
-// for tool-call arguments that are not JSON (ROUTE_RETRY_POLICY in ensure.ts).
-const RETRY_POLICY = {
-  mode: 'normal',
-  retryableCodes: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'MALFORMED_RESPONSE'],
-}
-
 /** A duck-typed settings seam holding several provider routes; `update`
  * records the patch verbatim and deep-merges like the real service. */
 function fakeMultiRouteSettings() {
@@ -347,7 +340,6 @@ test('an anthropic-api model lands under providers.anthropic with the scaffold a
       requestImageMaxBytes: 4194304,
       defaultContextWindow: 128000,
       defaultMaxTokens: 32768,
-      retryPolicy: RETRY_POLICY,
       models: [{
         id: 'deepseek-a/flash',
         reasoningEfforts: { low: 'low', high: 'high', max: 'max' },
@@ -405,7 +397,6 @@ test('an openai model on lore produces today\'s payload unchanged', async () => 
       compat: { supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'openai' },
       defaultContextWindow: 128000,
       defaultMaxTokens: 32768,
-      retryPolicy: RETRY_POLICY,
       models: [{
         id: 'm/x', input: ['text', 'image'], reasoningEfforts: { low: 'low' },
         contextWindow: 128000, maxTokens: 65536,
@@ -856,23 +847,15 @@ test('registerLoreTools declares the hang bound ONLY on read-only proxies', () =
   // A mutating proxy can ASK for approval (approvals.ts parks up to
   // LORE_APPROVAL_MAX_S) — a declared timeoutMs would kill exactly that ask.
   // A read-only proxy never asks: its budget only bounds a HUNG call.
-  const registered: any[] = []
-  const ctx: any = {
-    tools: {
-      register: (def: any) => {
-        registered.push(def)
-        return () => {}
-      },
-    },
-  }
+  disposeLoreTools()
   const mutating = new Set(['edit_document'])
-  registerLoreTools(ctx, [
+  registerLoreTools({} as any, [
     { function: { name: 'read_document', description: 'r', parameters: {} } },
     { function: { name: 'edit_document', description: 'e', parameters: {} } },
   ], true, mutating)
-  const byName = new Map(registered.map((d) => [d.name, d]))
-  assert.equal(byName.get('read_document').timeoutMs, READ_TOOL_TIMEOUT_MS)
-  assert.equal(byName.get('edit_document').timeoutMs, undefined)
+  assert.equal(loreToolRegistry.get('read_document')?.timeoutMs, READ_TOOL_TIMEOUT_MS)
+  assert.equal(loreToolRegistry.get('edit_document')?.timeoutMs, undefined)
+  disposeLoreTools()
 })
 
 // ─── capability: the driver resolves, the payload carries nothing ────────────

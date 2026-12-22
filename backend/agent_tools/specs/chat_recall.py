@@ -8,6 +8,18 @@ Pure data — no imports, no cycle.
 # the handlers refuse any key that is not internal=True — user-minted agent keys
 # (external automation) get a 403; only the in-app assistant's standing keys and its
 # internal run keys may touch the corpus (routes/tool_api/_common.py _require_in_app_agent).
+
+# WHY: a chat has no link form — Lore links resolve only documents and references, and the
+# chat renderer reads a scheme-less id as a document id; a `chat_id` in a link previews as
+# "Failed to load preview" (prod 2026-12-20: GET /api/documents/<chat_id> 404). The chat's
+# `document_id` (the document the chat is on) is the nearest linkable target.
+_CHAT_LINK_HINT = (
+    " A chat itself has no link: to point the user at one, name its `chat_title` in plain "
+    "text and, when its `document_id` is set, link that document "
+    "(`[<document title>](doc:<document_id>)`) — `chat_id` and "
+    "`thread_id` are tool arguments, not link targets."
+)
+
 SEARCH_MY_CHATS_TOOL: dict = {
     "type": "function",
     "mutating": False,
@@ -37,7 +49,7 @@ SEARCH_MY_CHATS_TOOL: dict = {
             "searchable yet, so a miss is not proof it was never said. A chat hit is "
             "what was SAID then, not an established project fact — for established "
             "knowledge use `search_materials`."
-        ),
+        ) + _CHAT_LINK_HINT,
         "parameters": {
             "type": "object",
             "properties": {
@@ -103,7 +115,7 @@ LIST_MY_CHATS_TOOL: dict = {
             "`next_offset` is present while more rows remain — call again with it "
             "as `offset`. Pick a chat here, then read it with `read_my_chat`: "
             "a topic's `turn` is the `from_turn` that jumps to it."
-        ),
+        ) + _CHAT_LINK_HINT,
         "parameters": {
             "type": "object",
             "properties": {

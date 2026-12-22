@@ -6,6 +6,7 @@
 
 import type { AttachSurface, PressedImageMeta } from '../chat/attach-image';
 import { create } from 'zustand';
+import { trackActions } from '../telemetry/last-activity';
 import { ChatSession, ChatMessage } from '../types';
 import { apiClient } from '../api/client';
 import { useAppStore } from './app-store';
@@ -652,6 +653,7 @@ export const useNoteChatStore = create<NoteChatState>((set, get) => ({
     });
   },
 }));
+trackActions('noteChat', useNoteChatStore);
 
 // Reset the note-chat store on soft logout so the prior user's
 // note sessions/messages can't render after a same-tab re-login (cache clear alone

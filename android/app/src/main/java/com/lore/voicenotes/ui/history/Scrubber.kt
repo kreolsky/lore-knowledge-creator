@@ -20,7 +20,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lore.voicenotes.R
-import com.lore.voicenotes.ui.theme.LoreAccentText
+import com.lore.voicenotes.ui.theme.LocalAccent
 import com.lore.voicenotes.ui.theme.LoreStrong
 import com.lore.voicenotes.ui.theme.LoreSurface3
 
@@ -39,6 +39,7 @@ fun Scrubber(
 ) {
     var dragValue by remember { mutableStateOf<Float?>(null) }
     val value = (dragValue ?: progress).coerceIn(0f, 1f)
+    val trackColor = LocalAccent.current.onDark
     val description = stringResource(R.string.player_seek)
 
     Canvas(
@@ -78,7 +79,7 @@ fun Scrubber(
             cornerRadius = corner,
         )
         drawRoundRect(
-            color = LoreAccentText,
+            color = trackColor,
             topLeft = Offset(0f, cy - half),
             size = Size(size.width * value, trackHeight),
             cornerRadius = corner,

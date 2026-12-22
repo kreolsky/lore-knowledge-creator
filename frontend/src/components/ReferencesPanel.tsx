@@ -27,7 +27,6 @@ import { referenceFileUrl, getPublicFileContext } from '../utils/reference-url';
 import { publicPanelReferences } from '../utils/public-ref-scope';
 import { Reference } from '../types';
 import { createMarkdownReference } from './references/create-markdown-reference';
-import { ACTIVE_TOGGLE_CLS } from './references/ref-utils';
 import TranscriptionAgentConfigManager from './transcription/TranscriptionAgentConfigManager';
 import { Button, IconButton, Modal, PanelLoading, PillList } from './ui';
 import { useTranslation } from '../i18n';
@@ -546,7 +545,7 @@ export function ReferencesPanel() {
   const archiveToggle = (
     <IconButton
       title={showArchived ? `${t('hideArchived')} (${archivedCount})` : t('showArchived')}
-      className={showArchived ? ACTIVE_TOGGLE_CLS : undefined}
+      pressed={showArchived} color="accent"
       onClick={() => setShowArchived(!showArchived)}
     >
       <Archive size={13} />
@@ -637,14 +636,14 @@ export function ReferencesPanel() {
                 <>
                   <IconButton
                     title={t('toggleSplitView')}
-                    className={modeActive('split') ? ACTIVE_TOGGLE_CLS : undefined}
+                    pressed={modeActive('split')} color="accent"
                     onClick={() => toggleMode('split')}
                   >
                     <Columns2 size={13} />
                   </IconButton>
                   <IconButton
                     title={t('toggleRefInPanel')}
-                    className={modeActive('panel') ? ACTIVE_TOGGLE_CLS : undefined}
+                    pressed={modeActive('panel')} color="accent"
                     onClick={() => toggleMode('panel')}
                   >
                     <Eye size={13} />

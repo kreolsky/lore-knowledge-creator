@@ -3,14 +3,18 @@ package com.lore.voicenotes.ui.theme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 
-private val DarkColorScheme = darkColorScheme(
-    primary = LoreAccent,
+private fun darkScheme(accent: AccentPreset) = darkColorScheme(
+    primary = accent.fill,
     onPrimary = LoreStrong,
     secondary = LoreMuted,
     onSecondary = LoreBg,
-    tertiary = LoreAccentText,
+    tertiary = accent.onDark,
     onTertiary = LoreBg,
+    // The nav-tab pill (M3 NavigationBarItem indicator) reads these two.
+    secondaryContainer = accent.tint,
+    onSecondaryContainer = LoreStrong,
     background = LoreBg,
     onBackground = LoreText,
     surface = LoreSurface,
@@ -27,10 +31,12 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 @Composable
-fun LoreTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = DarkColorScheme,
-        shapes = LoreShapes,
-        content = content,
-    )
+fun LoreTheme(accent: AccentPreset, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalAccent provides accent) {
+        MaterialTheme(
+            colorScheme = darkScheme(accent),
+            shapes = LoreShapes,
+            content = content,
+        )
+    }
 }

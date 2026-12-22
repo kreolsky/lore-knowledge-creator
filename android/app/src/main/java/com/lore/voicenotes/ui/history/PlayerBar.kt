@@ -31,7 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lore.voicenotes.R
-import com.lore.voicenotes.ui.theme.LoreAccent
+import com.lore.voicenotes.ui.theme.LocalAccent
 import com.lore.voicenotes.ui.theme.LoreBorder
 import com.lore.voicenotes.ui.theme.LoreMuted
 import com.lore.voicenotes.ui.theme.LoreStrong
@@ -79,10 +79,10 @@ fun PlayerBar(
             Modifier
                 .size(34.dp)
                 .clip(CircleShape)
-                .background(if (state.playing) LoreAccent else LoreSurface2)
+                .background(if (state.playing) LocalAccent.current.fill else LoreSurface2)
                 .border(
                     1.dp,
-                    if (state.playing) LoreAccent else LoreBorder,
+                    if (state.playing) LocalAccent.current.fill else LoreBorder,
                     CircleShape,
                 )
                 .clickable(enabled = state.playable, onClick = onPlayPause),

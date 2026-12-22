@@ -1226,6 +1226,7 @@ export const ru: Record<TranslationKey, string> = {
   // instance settings + skills admin
   settingsModels: 'Модели и API',
   settingsAgent: 'Агент',
+  settingsMemory: 'Память',
   settingsTools: 'Инструменты',
   settingsSearch: 'Поиск',
   settingsStorage: 'Хранилище и задания',

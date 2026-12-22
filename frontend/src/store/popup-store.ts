@@ -11,6 +11,7 @@
 // the user stated for floating popups. No queue: release never restores a suppressed popup.
 
 import { create } from 'zustand';
+import { trackActions } from '../telemetry/last-activity';
 import { POPUP_PRIORITY, type PopupId } from '../components/popup-config';
 
 interface PopupSlotState {
@@ -46,3 +47,4 @@ export const usePopupStore = create<PopupSlotState>((set, get) => ({
     set({ activeId: null, activePriority: 0, activeToken: 0 });
   },
 }));
+trackActions('popup', usePopupStore);

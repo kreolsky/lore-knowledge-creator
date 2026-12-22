@@ -305,9 +305,8 @@ async def _load_details(
     outline_cols = ", outline, outline_hidden" if include_outline else ""
     rows = await db.query(
         f"SELECT meta::id(id) AS id, title, media_type, source_url{outline_cols} "
-        "FROM documents WHERE project_id = $pid AND deleted_at IS NONE "
-        "AND meta::id(id) IN $ids",
-        {"pid": project_id, "ids": ids},
+        "FROM $ids.map(|$x| type::record('documents', $x)) WHERE project_id = $pid AND deleted_at IS NONE",
+        {"pid": project_id, "ids": [i for i in ids if i]},
     )
     if not isinstance(rows, list):
         return {}

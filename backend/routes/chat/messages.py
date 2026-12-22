@@ -246,8 +246,8 @@ async def get_message_images(
     """
     await _require_session_access(session_id, user)
     rows = await db.query(
-        "SELECT images FROM messages "
-        "WHERE meta::id(id) = $mid AND chat_id = $cid AND deleted_at IS NONE",
+        "SELECT images FROM type::record('messages', $mid) "
+        "WHERE chat_id = $cid AND deleted_at IS NONE",
         {"mid": message_id, "cid": session_id},
         site="chat",
     ) or []
@@ -436,8 +436,8 @@ async def _soft_delete_leaf_guarded(db, message_id: str) -> None:
             "LET $kids = (SELECT VALUE id FROM messages "
             "WHERE parent_id = $id AND deleted_at IS NONE)",
             "IF array::len($kids) = 0 { "
-            "  UPDATE messages SET deleted_at = time::now() "
-            "  WHERE meta::id(id) = $id AND deleted_at IS NONE "
+            "  UPDATE type::record('messages', $id) SET deleted_at = time::now() "
+            "  WHERE deleted_at IS NONE "
             "} ELSE { THROW 'has_children' }",
         ], {"id": message_id})
     except RuntimeError as e:
@@ -480,7 +480,8 @@ async def _delete_branch(
     if is_owner:
         ids_to_delete: list[str] = _collect_subtree(children, message_id)
         await db.query(
-            "UPDATE messages SET deleted_at = time::now() WHERE meta::id(id) IN $ids AND deleted_at IS NONE",
+            "UPDATE $ids.map(|$x| type::record('messages', $x)) "
+            "SET deleted_at = time::now() WHERE deleted_at IS NONE",
             {"ids": ids_to_delete},
         )
     else:

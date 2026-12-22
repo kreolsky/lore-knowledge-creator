@@ -1,6 +1,7 @@
 """Gateway-only tool declarations — the MCP-surface tools with no Tool-API
-route and no agent-surface presence. MCP is a CLIENT of the registry: its tool
-list and call routing read THIS table like every other surface.
+route and no agent-surface presence (init, get_file, get_artifact_source,
+upload_artifact, attach_file, reprocess_file, preview_extractor). MCP is a
+CLIENT of the registry: its tool list and call routing read THIS table like every other surface.
 
 `request_model` is None for these entries on purpose: their handlers consume
 the RAW MCP args dict (they pre-date the registry's uniform (body, ctx)
@@ -11,10 +12,12 @@ Their specs live in agent_tools.specs.gateway (pure data).
 from agent_tools.registry import ToolEntry, register
 from agent_tools.specs.gateway import (
     ATTACH_FILE_TOOL,
+    GET_ARTIFACT_SOURCE_TOOL,
     GET_FILE_TOOL,
     INIT_TOOL,
     PREVIEW_EXTRACTOR_TOOL,
     REPROCESS_FILE_TOOL,
+    UPLOAD_ARTIFACT_TOOL,
 )
 
 _MCP = frozenset({"mcp"})
@@ -27,6 +30,16 @@ register(ToolEntry(
 register(ToolEntry(
     spec=GET_FILE_TOOL, request_model=None,
     handler_path="mcp_gateway.gateway_tools:_dispatch_get_file",
+    surfaces=_MCP,
+))
+register(ToolEntry(
+    spec=GET_ARTIFACT_SOURCE_TOOL, request_model=None,
+    handler_path="mcp_gateway.gateway_tools:_dispatch_get_artifact_source",
+    surfaces=_MCP,
+))
+register(ToolEntry(
+    spec=UPLOAD_ARTIFACT_TOOL, request_model=None,
+    handler_path="mcp_gateway.gateway_tools:_dispatch_upload_artifact",
     surfaces=_MCP,
 ))
 register(ToolEntry(

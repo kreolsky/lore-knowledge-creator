@@ -150,8 +150,8 @@ async def _user_labels(db, ids: list[str]) -> dict[str, str]:
     if not ids:
         return {}
     rows = await db.query(
-        "SELECT meta::id(id) AS id, name, email FROM users WHERE meta::id(id) IN $ids",
-        {"ids": ids}, site="token_usage_report") or []
+        "SELECT meta::id(id) AS id, name, email FROM $ids.map(|$x| type::record('users', $x))",
+        {"ids": [i for i in ids if i]}, site="token_usage_report") or []
     return {r["id"]: r.get("name") or r.get("email") or r["id"] for r in rows}
 
 

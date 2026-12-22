@@ -17,7 +17,6 @@ import { readRefOpenMode, refIsScope } from '../store/ui-store/documents-slice';
 import { useShallow } from 'zustand/react/shallow';
 import { apiClient } from '../api/client';
 import { getEntityHandle } from '../collab/active-handle-registry';
-import { renameTable, normalizeTableLabel } from './editor/live-preview/table-document-ops';
 import { Mic, Play, Square } from 'lucide-react';
 import { isEditorShell } from '../utils/routing';
 import { Breadcrumb } from './Breadcrumb';
@@ -26,6 +25,29 @@ import { useElapsedTime } from '../hooks/useElapsedTime';
 import { AdminVersion } from './AdminVersion';
 import { emit } from '../events';
 import { formatDuration } from './references/ref-utils';
+
+/** Renames the table focused in the breadcrumb (its anchor label in the parent's Y.Doc). */
+async function renameFocusedTable(
+  documentId: string, tableId: string, oldLabel: string, newTitle: string, failText: string,
+): Promise<void> {
+  // INVARIANT: table ops load on demand, never by a static import here. Why: the header
+  // is in the entry bundle, and table-document-ops imports yjs, whose chunk pulls in
+  // CodeMirror — every page (landing, dashboard, share) then preloaded the editor core.
+  // The vite.config `entry-stays-editor-free` build check fails if it comes back.
+  const ops = await import('./editor/live-preview/table-document-ops').catch(() => null);
+  if (!ops) {
+    useAppStore.getState().showToast(failText, 'error');
+    return;
+  }
+  const normalized = ops.normalizeTableLabel(newTitle);
+  if (!normalized || normalized === oldLabel) return;
+  const handle = getEntityHandle(documentId);
+  if (!handle?.ydoc) {
+    useAppStore.getState().showToast(failText, 'error');
+    return;
+  }
+  ops.renameTable(handle.ydoc, tableId, oldLabel, normalized);
+}
 
 export function Header() {
   const location = useLocation();
@@ -92,14 +114,7 @@ export function Header() {
     // rename there renames the table, never falls through to the document branch below.
     // Why: the fall-through PATCHed the parent document's title with the table's new name.
     if (currentTable && currentTableLabel !== null) {
-      const normalized = normalizeTableLabel(newTitle);
-      if (!normalized || normalized === currentTableLabel) return;
-      const handle = getEntityHandle(currentTable.document_id);
-      if (!handle?.ydoc) {
-        useAppStore.getState().showToast(t('tableRenameFailed'), 'error');
-        return;
-      }
-      renameTable(handle.ydoc, currentTable.table_id, currentTableLabel, normalized);
+      await renameFocusedTable(currentTable.document_id, currentTable.table_id, currentTableLabel, newTitle, t('tableRenameFailed'));
       return;
     }
     if (!activeItem || !newTitle.trim() || newTitle === activeItem.title) return;

@@ -6,7 +6,7 @@ import asyncio
 import logging
 import time
 
-from query_stats import record_query
+from query_stats import current_site, record_query
 from settings_registry import ConfigError
 from surrealdb import AsyncSurreal
 from surrealdb.errors import ConnectionUnavailableError
@@ -88,8 +88,12 @@ def surreal_password() -> str:
 
 
 def surreal_credentials() -> dict[str, str]:
-    """Root signin credentials, the password re-read from its file on every call."""
-    return {"username": config.SURREAL_USER, "password": surreal_password()}
+    """The app user's signin credentials, the password re-read from its file on every call.
+
+    The user is namespace-level (scripts/init_secrets.app_user_surql), so the
+    namespace is part of the signin — and of every reconnect's replay.
+    """
+    return {"namespace": config.SURREAL_NS, "username": config.SURREAL_USER, "password": surreal_password()}
 
 
 def open_surreal(url: str) -> AsyncSurreal:
@@ -314,14 +318,19 @@ class _TimedDB:
         # WHY: surrealdb-py 3 answers one result PER STATEMENT; every call site
         # reads the 2.x shape, the first statement's result.
         results = await self._run_retrying(
-            self._conn.query, sql, params, site, idempotent=idempotent
+            self._conn.query, sql, params, _resolve_site(site), idempotent=idempotent
         )
         return results[0] if results else None
 
     async def query_raw(self, sql, params=None, *, site="unspecified", idempotent=False):
         return await self._run_retrying(
-            self._conn.query_raw, sql, params, site, idempotent=idempotent
+            self._conn.query_raw, sql, params, _resolve_site(site), idempotent=idempotent
         )
+
+
+def _resolve_site(site: str) -> str:
+    """An explicit `site=` wins; otherwise the unit of work's label (query_stats.current_site)."""
+    return current_site.get() if site == "unspecified" else site
 
 
 async def get_db() -> AsyncSurreal:

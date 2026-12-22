@@ -151,12 +151,14 @@ async def build_recall_block(
     persona_id: str, text: str, budget: int, mode: str = "message",
     previous_user: str | None = None, previous_answer: str | None = None,
     exclude: frozenset[str] | set[str] = frozenset(),
+    vectors: asyncio.Task | None = None,
 ) -> RecallResult:
     """The persona's auto-recall block for this turn's `text` (see the module ARCH).
     `mode` forms the query (`message` | `context` | `model`); `previous_user` /
     `previous_answer` are the chat's last exchange (None on the first message ⇒ every
     mode is `message`); `exclude` = user message ids already in the model's context,
-    never quoted again.
+    never quoted again; `vectors` = start_query_embedding's task over the same query
+    (awaited inside the timeout bound), or None to embed here.
 
     Raises on a failure — the embedding call, a timed-out attempt (RECALL_TIMEOUT_S)
     or a query — so the caller turns it into a turn warning; the person must not read
@@ -178,7 +180,7 @@ async def build_recall_block(
         _attempt(db, session_id=session_id, session=session, user_id=user_id,
                  project_id=project_id, persona_id=persona_id, text=text, budget=budget,
                  mode=mode, previous_user=previous_user, previous_answer=previous_answer,
-                 exclude=frozenset(exclude), started=started),
+                 exclude=frozenset(exclude), started=started, vectors=vectors),
         timeout=RECALL_MODEL_TIMEOUT_S if mode == "model" else RECALL_TIMEOUT_S,
     )
 
@@ -215,11 +217,10 @@ async def _query(
     WHY an unset or failed model warns and searches the message: a misconfiguration
     must be loud, and the turn still deserves the recall the message alone gives.
     """
+    known = await query_pieces(text, mode, previous_user)
+    if known is not None:
+        return known, None, None
     pieces = await _query_pieces(text)
-    if previous_user is None or mode == "message":
-        return pieces, None, None
-    if mode == "context":
-        return pieces + (await _query_pieces(previous_user))[:1], None, None
     model = await settings.get("CHAT_RECALL_QUERY_MODEL")
     if not model:
         return pieces, None, QUERY_MODEL_UNSET
@@ -242,10 +243,42 @@ async def _query(
     return [line], line, None
 
 
+async def query_pieces(text: str, mode: str, previous_user: str | None) -> list[str] | None:
+    """The pieces `_query` embeds when forming them takes no model call — every mode
+    on the first message, `message` and `context` after it; None = `model` mode's
+    query line, written by the model."""
+    if mode == "model" and previous_user is not None:
+        return None
+    pieces = await _query_pieces(text)
+    if mode == "context" and previous_user is not None:
+        return pieces + (await _query_pieces(previous_user))[:1]
+    return pieces
+
+
+async def start_query_embedding(pieces: list[str]) -> asyncio.Task:
+    """Embed the query `pieces` in a task — the caller overlaps it with its own reads
+    and hands it to build_recall_block, then settle_query_embedding on every exit.
+
+    WHY the settings read before the task: `settings.get` loads the process cache on
+    first use, and that load is a Surreal read — the task must stay HTTP-only, never a
+    second reader on the shared connection (backend.md: no gather on it)."""
+    instruction = await settings.get("RETRIEVAL_QUERY_INSTRUCTION")
+    return asyncio.create_task(embeddings.embed_texts(pieces, instruction=instruction))
+
+
+def settle_query_embedding(task: asyncio.Task) -> None:
+    """Cancel the task if still running, or retrieve its exception — never a pending
+    or an unretrieved task left behind."""
+    if not task.done():
+        task.cancel()
+    elif not task.cancelled():
+        task.exception()
+
+
 async def _recall(
     db, *, session_id: str, session: dict, user_id: str, project_id: str,
     persona_id: str, pieces: list[str], budget: int, exclude: frozenset[str],
-    query_log: str, started: float,
+    query_log: str, started: float, vectors: asyncio.Task | None,
 ) -> RecallResult:
     """One ungated attempt over the query `pieces`; every exit is exactly one `logger.info`."""
     # see INVARIANT in chat_memory.persona_chats
@@ -259,7 +292,7 @@ async def _recall(
     block, shown, rendered, tokens, quoted, excluded = "", [], 0, 0, [], 0
     floor = await settings.get("CHAT_RECALL_AUTO_MIN_SCORE")
     if sessions:
-        chunks = await _score(db, user_id, project_id, sessions, pieces)
+        chunks = await _score(db, user_id, project_id, sessions, pieces, vectors)
         hits = _collapse(chunks, await live_rows(db, {c["message_id"] for c in chunks}, sessions))
         # The best score is read off the LIVE, quotable exchanges: a chunk whose message
         # is gone since it was indexed is not a hit, and a small-talk exchange is no
@@ -290,11 +323,13 @@ async def _query_pieces(text: str) -> list[str]:
         input_max_chars=await settings.get("EMBEDDING_INPUT_MAX_CHARS"))][:QUERY_MAX_PIECES]
 
 
-async def _score(db, user_id: str, project_id: str, sessions: dict, pieces: list[str]) -> list[dict]:
-    """The chunks of `sessions` nearest to the query `pieces`, best first — the union
-    over the pieces, a message keeping its best chunk's score. Nothing below the search
-    floor (RETRIEVAL_MIN_SCORE, applied by _score_chunks) is ever returned."""
-    vectors = await embeddings.embed_texts(
+async def _score(db, user_id: str, project_id: str, sessions: dict, pieces: list[str],
+                 prefetched: asyncio.Task | None) -> list[dict]:
+    """The chunks of `sessions` nearest to the query `pieces` (embedded by `prefetched`
+    when given), best first — the union over the pieces, a message keeping its best
+    chunk's score. Nothing below the search floor (RETRIEVAL_MIN_SCORE, applied by
+    _score_chunks) is ever returned."""
+    vectors = await prefetched if prefetched is not None else await embeddings.embed_texts(
         pieces, instruction=await settings.get("RETRIEVAL_QUERY_INSTRUCTION"))
     best: dict[str, dict] = {}
     for qvec in vectors:

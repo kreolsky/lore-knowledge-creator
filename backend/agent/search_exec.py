@@ -8,6 +8,7 @@ import logging
 
 import settings
 from artifacts import ARTIFACT_CONTENT_GATE
+from surrealdb import RecordID
 from textmatch import (
     FTS_SCORE_SQL,
     fts_any_token_pred,
@@ -153,10 +154,15 @@ def _candidate_sql(
     """The candidate-pool SELECT + its subtree-scope params (the pool is
     scoped to the subtree when scoped). Content rides along — the snippet and the
     content-tier scoring need it."""
-    scope_clause = (
-        "AND meta::id(id) IN $allowed " if allowed is not None else ""
+    # WHY bound RecordIDs: FROM must stay the table for the full-text `@@` index,
+    # so the key match rides WHERE. Gray, best of 5, identical rows: a 20-doc scope
+    # 15 → 2-6 ms; a scope covering most of a 1133-doc project 30 → 42-67 ms (the
+    # project_id scan beats key lookups there) — record_refs was slower in every case.
+    scope_clause = "AND id IN $allowed " if allowed is not None else ""
+    scope_params: dict = (
+        {"allowed": [RecordID("documents", i) for i in sorted(allowed)]}
+        if allowed is not None else {}
     )
-    scope_params: dict = {"allowed": list(allowed)} if allowed is not None else {}
     select_cands = (
         "SELECT " + cols + " FROM documents "
         "WHERE project_id = $pid AND deleted_at IS NONE "
@@ -599,8 +605,8 @@ async def _attach_outlines(db, project_id: str, hits: list[dict]) -> None:
     if not ids:
         return
     rows = await db.query(
-        "SELECT meta::id(id) AS id, outline, outline_hidden FROM documents "
-        "WHERE project_id = $pid AND deleted_at IS NONE AND meta::id(id) IN $ids",
+        "SELECT meta::id(id) AS id, outline, outline_hidden FROM $ids.map(|$x| type::record('documents', $x)) "
+        "WHERE project_id = $pid AND deleted_at IS NONE",
         {"pid": project_id, "ids": ids},
     )
     outlines = {r["id"]: r for r in rows or [] if isinstance(r, dict) and r.get("outline")}
@@ -634,9 +640,9 @@ async def _filter_accessible(db, project_id: str, hits: list[dict], user: dict) 
     # accepted.
     #
     # WHY the `$ids.map(|$x| type::record(...))` targeting (tombstone_many's
-    # form, db/crud.py) and NOT `meta::id(id) IN $ids` (the _attach_outlines
-    # form): on gray 30 ids took 1.4 ms vs 10.1 ms with identical rows — a
-    # missing id and a foreign project both yield no row.
+    # form, db/crud.py) and NOT a `meta::id(id) IN $ids` key match, which
+    # scans the table: on gray 30 ids took 1.4 ms vs 10.1 ms with identical
+    # rows — a missing id and a foreign project both yield no row.
 
     # Page PIN lock (see SYSTEM: page-lock) — the user's PIN-locked pages are
     # invisible to agent search: the locked set is fetched ONCE per call (never

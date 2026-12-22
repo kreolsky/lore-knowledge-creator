@@ -12770,6 +12770,44 @@
         "summary": "Create Invite"
       }
     },
+    "/api/mcp/artifact-source/{token}": {
+      "get": {
+        "description": "Serve an html page's WHOLE live source by signed token (UNAUTHENTICATED).\n\nThe pull half of the MCP page loop (minted by get_artifact_source under\nper-call auth: RBAC + scope + page lock ran there). Same posture as\nserve_mcp_download: the token is the authorization, binds one page and\nexpires; a bad token is a uniform 403; no app-layer rate limit (edge job;\nblast radius one page's source for the TTL).\n\nThe token also binds the sha256 the mint saw: a page changed since is a\nnamed 409, never a newer body served as the one the tool call promised.\nHosting turned off since the mint is a 404, like the tool itself.",
+        "operationId": "serve_mcp_artifact_source_api_mcp_artifact_source__token__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Serve Mcp Artifact Source"
+      }
+    },
     "/api/mcp/download/{token}": {
       "get": {
         "description": "Serve a reference's bytes by signed download token (UNAUTHENTICATED).\n\n# The only route this plan adds that\n# serves bytes without a session. The token (minted by the authenticated\n# download_reference_file tool) binds exactly one ref_id and expires; it IS the\n# authorization. resolve_reference_file is called with project_id=None — the\n# project check ran at mint time under per-call auth; here the token replaces\n# it (is_reference + containment + exists still enforced).\n\n# INVARIANT (security): a valid token is the ONLY way to reach a file here, and\n# it cannot be widened (single ref_id, short exp). A bad/expired/tampered token\n# is a uniform 403 so a probe learns only \"not valid\".\n\n# ARCH(no-rate-limit): like the public-share byte routes, this unauthenticated\n# surface has NO app-layer rate limit by design — flood protection (a burst of\n# random-token GETs each costing a jwt.decode) is the reverse proxy's job.\n# Blast radius is bounded: a token is single-ref_id + short-lived, and a valid\n# hit serves an immutable write-once binary. Do NOT add a per-key limiter here\n# (there is no key) — rate-limit `/api/mcp/download/*` at the edge in prod.",

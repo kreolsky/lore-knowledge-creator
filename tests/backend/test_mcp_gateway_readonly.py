@@ -18,6 +18,7 @@ import json
 import secrets
 
 import pytest
+from helpers import pin_artifact_origin
 
 # ─── Test helpers ─────────────────────────────────────────────────────────────
 
@@ -173,6 +174,9 @@ def test_tools_list_curated_order(monkeypatch):
     """
     import config
     monkeypatch.setattr(config, "MCP_RUN_EXTRACTOR", False)
+    # Page hosting pinned OFF for the same reason: get_artifact_source rides
+    # ARTIFACT_ORIGIN, which a runner's environment may set.
+    pin_artifact_origin(monkeypatch, "")
     from mcp_gateway.schemas import build_tool_list
 
     names = [t.name for t in build_tool_list()]

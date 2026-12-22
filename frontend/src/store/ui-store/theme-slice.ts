@@ -46,6 +46,7 @@ export type AdminSectionTab =
   | 'embeddings'
   | 'settings:models'
   | 'settings:agent'
+  | 'settings:memory'
   | 'settings:tools'
   | 'settings:search'
   | 'settings:storage'

@@ -28,7 +28,7 @@
  *   cache: every served tool is listed and callable from the first step, the
  *   tools of skills that are not preloaded in a SHORT form (shortenTools);
  *   loading the skill delivers the full text with its body (toolSpecsSection).
- *   Activation bounds only what a delegated child inherits (restrictDenyNames).
+ *   Activation bounds only what a delegated child inherits (childAllowedProxies).
  *   It is detected from the dsh session log itself (the `skill` tool/call +
  *   tool/result rows ARE the persisted activation — the plugin's `registered`
  *   map is a process-lifetime union and would leak activation across sessions
@@ -418,7 +418,7 @@ export const WEB_SEARCH_TOOL = 'web_search'
  * `web_search`, ALWAYS — the tool has no off state (it is always offered to
  * the model; a provider without a key fails its calls loudly).
  * WHY a separate set, not a wider `servedNames`: web_search is not a
- * registered proxy, so the restriction can neither deny nor grant it — it is
+ * registered proxy, so no registry set can hide nor grant it — it is
  * always callable. Folding it into core/active would log it as pruned while
  * the model can still call it.
  */
@@ -447,10 +447,12 @@ export function computeCoreTools(servedNames: Set<string>, skills: ResolvedSkill
 
 /**
  * The ACTIVE set — ONE formula for both consumers (the turn's active-tools
- * log and the delegated child's deny-set): the core plus every ACTIVATED skill's pack
- * tools, clipped to the SERVED names. The dsh `skill` loader needs no forcing
- * here: it is a harness-native tool, never a registered proxy, so the deny
- * list (registered ∖ active) cannot touch it.
+ * log and the delegated child's allowed set, childAllowedProxies): the core
+ * plus every ACTIVATED skill's pack tools, clipped to the SERVED names.
+ * Activation ADDS, so a pack tool an inactive skill also lists (three shipped
+ * packs share `sandbox_bash`) is active once one of its skills is. The dsh
+ * `skill` loader needs no forcing here: it is a harness-native tool, never a
+ * registered proxy, so no proxy set can touch it.
  */
 export function computeActiveTools(
   servedNames: Set<string>, skills: ResolvedSkill[], activated: Set<string>,
@@ -461,45 +463,6 @@ export function computeActiveTools(
     for (const t of s.tools ?? []) active.add(t)
   }
   return [...active].filter((n) => servedNames.has(n))
-}
-
-/**
- * A delegated CHILD's deny list — the EXACT complement of its parent's
- * active set in `registered`, nothing hand-rolled beside it: denying
- * SUBTRACTS, so an activated skill's pack tools leave the deny-set even while
- * an INACTIVE skill still lists them (three shipped packs share
- * `sandbox_bash`; unioning the inactive packs kept it denied after one
- * activation). Unregistered names stay out (restrict fails loud on unknowns,
- * so config drift must be pre-filtered rather than kill the turn), and
- * unserved-but-registered proxies land here because the active set is
- * served-clipped — a name this turn never served is never active, whatever
- * `registered` (a process-lifetime union across sessions) still carries.
- *
- * A driving session's own list is `unservedNames`: sharing that one would hand
- * every child the packs its parent never loaded.
- *
- * Sorted for deterministic logs.
- */
-export function restrictDenyNames(
-  registered: Set<string>, served: Set<string>, skills: ResolvedSkill[],
-  activated: Set<string>,
-): string[] {
-  const active = new Set(computeActiveTools(served, skills, activated))
-  return [...registered].filter((n) => !active.has(n)).sort()
-}
-
-/**
- * A driving session's scoped `tools.restrict({deny})` list. A pack that is
- * not loaded yet is NOT here: the model could always lift that itself.
- *
- * INVARIANT(security): a session denies every registered tool this turn does
- * not serve: deny = registered ∖ served.
- * Why: `tools.restrict` hides a tool from the prompt AND rejects its
- * execution, and `served` already excludes the packs of admin-disabled and
- * persona-hidden skills — this list is what enforces both.
- */
-export function unservedNames(registered: Set<string>, served: Set<string>): string[] {
-  return [...registered].filter((n) => !served.has(n)).sort()
 }
 
 /**

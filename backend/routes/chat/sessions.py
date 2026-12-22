@@ -310,12 +310,19 @@ async def _teardown_harness(session_id: str, session: dict) -> None:
 async def _thread_rows(db, thread_id: str) -> list[dict]:
     """Every live row of a thread: the root itself (a pre-migration root has
     thread_id IS NONE) plus its branches (thread_id = the root's id)."""
-    return await db.query(
-        "SELECT * FROM chat_sessions "
-        "WHERE (thread_id = $tid OR (thread_id IS NONE AND meta::id(id) = $tid)) "
-        "AND deleted_at IS NONE",
+    # WHY two reads: one OR'd predicate with the key match scans the table;
+    # the branches read uses idx_chatsessions_thread and the pre-migration
+    # root is one record read. Disjoint (thread_id set vs NONE), so no row twice.
+    branches = await db.query(
+        "SELECT * FROM chat_sessions WHERE thread_id = $tid AND deleted_at IS NONE",
         {"tid": thread_id},
     ) or []
+    legacy_root = await db.query(
+        "SELECT * FROM type::record('chat_sessions', $tid) "
+        "WHERE thread_id IS NONE AND deleted_at IS NONE",
+        {"tid": thread_id},
+    ) or []
+    return branches + legacy_root
 
 
 @router.delete("/sessions/{session_id}")

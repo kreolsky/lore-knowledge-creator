@@ -256,7 +256,7 @@ export const ProjectShell = forwardRef<ProjectShellHandle, ProjectShellProps>(fu
     side: 'left',
     defaultWidth: 220,
     minWidth: 140,
-    maxWidth: 500,
+    maxWidth: 400, // WHY: = .sidebar max-width, else the floating resizer rides past the clamped edge
     initialWidth: (chatMode ? chatsLeftWidth ?? leftWidth : leftWidth) ?? undefined,
     isOpen: floating ? hoverOpen : sidebarOpen,
     // WHY two widths: the chat list and the document tree want different room; docs mode's

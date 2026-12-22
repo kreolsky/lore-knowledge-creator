@@ -27,6 +27,7 @@ vi.mock('../store/app-store', () => {
     updateReference: mocks.updateReference,
     removeReference: mocks.removeReference,
     showToast: mocks.showToast,
+    currentUser: { user_id: 'u1' },
   };
   return {
     useAppStore: Object.assign(

@@ -5,6 +5,7 @@
 # before storage. Prevents MIME spoofing (e.g. uploading a script as image/png).
 
 import asyncio
+import hashlib
 import logging
 import mimetypes
 import os
@@ -12,6 +13,8 @@ from pathlib import Path
 from uuid import uuid4
 
 import settings
+from agent.doc_state import resolve_live_doc_state
+from artifacts import artifact_enabled, is_artifact_row
 from cascade import _cascade_delete_document
 from collab.events import merge_live_content
 from documents.service import (
@@ -22,7 +25,7 @@ from documents.service import (
 )
 from docx_convert import WEB_CONVERTER_TIMEOUT, post_docx_to_converter
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from files_service import (
     extract_and_replace_images,
     reprocess_reference,
@@ -52,7 +55,7 @@ from access import (
 )
 from auth import get_current_user
 from config import AUDIO_MIMES
-from db import extract_id, get_db, serialize_record
+from db import extract_id, fetch_one, get_db, serialize_record
 from event_bus import emit
 from models import is_ref_row
 from routes._guards import guard_row, require_reference
@@ -405,6 +408,49 @@ async def serve_mcp_staged_download(token: str):
         media_type="application/zip",
         filename=filename,
         headers={"Cache-Control": "private, max-age=60"},
+    )
+
+
+@router.get("/api/mcp/artifact-source/{token}")
+async def serve_mcp_artifact_source(token: str):
+    """Serve an html page's WHOLE live source by signed token (UNAUTHENTICATED).
+
+    The pull half of the MCP page loop (minted by get_artifact_source under
+    per-call auth: RBAC + scope + page lock ran there). Same posture as
+    serve_mcp_download: the token is the authorization, binds one page and
+    expires; a bad token is a uniform 403; no app-layer rate limit (edge job;
+    blast radius one page's source for the TTL).
+
+    The token also binds the sha256 the mint saw: a page changed since is a
+    named 409, never a newer body served as the one the tool call promised.
+    Hosting turned off since the mint is a 404, like the tool itself.
+    """
+    from mcp_gateway.download import verify_artifact_source_token
+
+    document_id, sha256 = verify_artifact_source_token(token)
+    doc = await fetch_one("documents", document_id) if artifact_enabled() else None
+    if not doc or doc.get("deleted_at") or not is_artifact_row(doc):
+        raise HTTPException(status_code=404, detail="Page not found")
+    live, _ = await resolve_live_doc_state(document_id)
+    if hashlib.sha256(live.encode("utf-8")).hexdigest() != sha256:
+        raise HTTPException(status_code=409, detail={
+            "code": "changed_since_mint",
+            "detail": "the page changed since the URL was minted — call "
+                      "get_artifact_source again",
+        })
+    # INVARIANT(security): the source is served as text/plain + attachment +
+    # nosniff, NEVER text/html. Why: this is the APP origin, which carries the
+    # session cookie — page markup rendered here would run an agent-written
+    # script with the viewer's session (artifacts.py: pages render only on
+    # the cookieless ARTIFACT_ORIGIN).
+    return Response(
+        content=live.encode("utf-8"),
+        media_type="text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{document_id}.html"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+        },
     )
 
 

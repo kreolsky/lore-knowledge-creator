@@ -17,6 +17,7 @@ import json
 import logging
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from query_stats import set_site
 from ws_utils import authenticate_project_ws, receive_loop
 
 from event_bus import on as _bus_on
@@ -106,6 +107,7 @@ def _get_or_create(project_id: str) -> ProjectSession:
 @router.websocket("/ws/project/{project_id}")
 async def project_ws(ws: WebSocket, project_id: str):
     """Lightweight WS for project-level notifications (tree changes, lifecycle)."""
+    set_site("ws:project")  # query_stats label for this socket's task
     # ARCH: Auth before accept — reject unauthenticated connections without
     # allocating resources (H-5). Prologue shared with the collab socket
     # (ws_utils.authenticate_project_ws); the access level is unused here.

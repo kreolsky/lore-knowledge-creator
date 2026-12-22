@@ -19,7 +19,7 @@
 // SYSTEM: block-replace-field — shared StateField factory for multi-line block decorations
 
 import { syntaxTree } from '@codemirror/language';
-import { Decoration, DecorationSet, EditorView } from '@codemirror/view';
+import { DecorationSet, EditorView } from '@codemirror/view';
 import { EditorState, StateField } from '@codemirror/state';
 
 export interface BlockReplaceState {

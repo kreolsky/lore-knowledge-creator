@@ -81,10 +81,9 @@ async def _attach_candidate_bodies(
 
     budget_chars = await settings.get("MEMORY_MERGE_CANDIDATE_CHARS")
     rows = await db.query(
-        "SELECT meta::id(id) AS id, content FROM documents WHERE project_id = $pid "
-        "AND meta::id(id) IN $ids AND is_memory = true "
-        "AND deleted_at IS NONE",
-        {"pid": project_id, "ids": [c["id"] for c in candidates]},
+        "SELECT meta::id(id) AS id, content FROM $ids.map(|$x| type::record('documents', $x)) "
+        "WHERE project_id = $pid AND is_memory = true AND deleted_at IS NONE",
+        {"pid": project_id, "ids": [c["id"] for c in candidates if c.get("id")]},
     )
     body_by_id = {r["id"]: (r.get("content") or "") for r in (rows or [])}
     out: list[dict] = []

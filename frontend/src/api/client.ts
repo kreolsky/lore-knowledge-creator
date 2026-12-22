@@ -1,6 +1,8 @@
 /** Thin HTTP client wrapping fetch with credentials, typed HTTP errors, retry, and AbortSignal. */
 // SYSTEM: api-client — HTTP client with cookie auth, retry
 
+import { markEndpoint } from '../telemetry/last-activity';
+
 const BASE_HEADERS = { 'Content-Type': 'application/json' };
 const MAX_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 1000;
@@ -72,7 +74,7 @@ interface RequestOptions {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- system boundary: callers rely on untyped JSON
-async function handleResponse(res: Response): Promise<any> {
+async function handleResponse(res: Response, endpoint: string): Promise<any> {
   if (res.status === 401) {
     if (!redirecting) { redirecting = true; window.location.href = '/'; }
     throw new AuthError();
@@ -95,8 +97,12 @@ async function handleResponse(res: Response): Promise<any> {
     throw new RequestTooLargeError(limitMb);
   }
   if (!res.ok) throw new HttpError(res.status, await res.text().catch(() => ''));
-  if (res.status === 204) return undefined;
-  return res.json();
+  if (res.status === 204) { markEndpoint(endpoint); return undefined; }
+  const body = await res.json();
+  // WHY after the parse: the caller's store update and its synchronous re-render run in this
+  // continuation, which is the freeze a lag-frame row attributes to the endpoint.
+  markEndpoint(endpoint);
+  return body;
 }
 
 // INVARIANT(data-loss): only idempotent methods are retried on 502/503.
@@ -130,7 +136,7 @@ async function fetchWithRetry(
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
       const res = await fetch(input, fetchOpts);
-      return await handleResponse(res);
+      return await handleResponse(res, `${method} ${input}`);
     } catch (err) {
       lastErr = err;
       if (!isRetryable(err, method) || attempt === MAX_RETRIES) throw err;

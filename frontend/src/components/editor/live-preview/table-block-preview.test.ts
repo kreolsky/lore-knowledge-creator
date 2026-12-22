@@ -15,11 +15,11 @@ import * as Y from 'yjs';
 import { addRow, createTable } from './table-block-model';
 import { tableDocSource } from './table-doc-source';
 import { TableBlockWidget } from './table-block-widget';
+import { mountsByWrap } from './table-widget-registry';
 import { releaseHandle, publishHandle } from '../../../editor/active-editor';
 import type { EntityYjsState } from '../../../collab/yjs-provider';
 
 interface PreviewWidget {
-  doc: Y.Doc | null;
   toDOM(view: EditorView): HTMLElement;
   destroy(dom: HTMLElement): void;
   readonly estimatedHeight: number;
@@ -54,7 +54,7 @@ describe('TableBlockWidget — snapshot preview (readonly)', () => {
     const widget = new TableBlockWidget(id, 't') as unknown as PreviewWidget;
     const wrap = widget.toDOM(makeView(previewDoc));
 
-    expect(widget.doc).toBe(previewDoc); // facet wins, not the live handle
+    expect(mountsByWrap.get(wrap)?.doc).toBe(previewDoc); // facet wins, not the live handle
     // Cells rendered statically from the checkpoint's captured text.
     const cells = wrap.querySelectorAll('.cm-table-block-cell-static');
     expect(cells.length).toBe(4);

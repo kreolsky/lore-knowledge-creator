@@ -33,7 +33,14 @@ import time
 from datetime import datetime
 
 import settings
+from agent.tool_api_surface import replace_document_body
 from api_key_auth import resolve_key_principal
+from artifacts import (
+    ARTIFACT_MEDIA_TYPE,
+    artifact_enabled,
+    assert_artifact_size,
+    is_artifact_row,
+)
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from files_util import (
     DOCX_MIME,
@@ -51,12 +58,17 @@ from mcp_gateway.staging import (
     stage_artifact,
     sweep_staging,
 )
-from mcp_gateway.upload import MCP_UPLOAD_ROUTE_PREFIX, verify_upload_token
+from mcp_gateway.upload import (
+    ARTIFACT_UPLOAD_KIND,
+    MCP_UPLOAD_ROUTE_PREFIX,
+    verify_upload_token,
+)
 from tiers import require_tier
 from transcription import enqueue_transcription
 
 import event_bus
 from db import fetch_one
+from routes.tool_api._common import _apply_create_document_direct
 from table_serialize import import_gfm_tables
 from ydoc_store import set_content
 
@@ -113,6 +125,8 @@ async def redeem_mcp_upload(token: str, file: UploadFile = File(...)):
     claims = verify_upload_token(token)
     if claims.get("kind") == STAGE_UPLOAD_KIND:
         return await _redeem_staged_subtree(claims, file)
+    if claims.get("kind") == ARTIFACT_UPLOAD_KIND:
+        return await _redeem_artifact_upload(claims, file)
 
     _claims, kind, mime, original_name, title = await _resolve_redeem_inputs(
         claims, file,
@@ -210,6 +224,85 @@ async def _redeem_staged_subtree(claims: dict, file: UploadFile) -> dict:
     artifact_id = new_artifact_id("import")
     stage_artifact(artifact_id, data)
     return {"staged_id": artifact_id, "accepted": True}
+
+
+async def _read_artifact_body(file: UploadFile) -> str:
+    """The page bytes, checked BEFORE the dedup slot (a client error leaves no
+    locking sentinel): length known and non-zero, within the live page cap
+    (refused before the part is read), UTF-8, not blank."""
+    size = getattr(file, "size", None)
+    if size is None:
+        raise HTTPException(status_code=411, detail="Content-Length is required for this upload")
+    if size == 0:
+        raise HTTPException(status_code=400, detail="Empty upload — no file bytes received")
+    await assert_artifact_size(size)
+    try:
+        content = (await file.read()).decode("utf-8")
+    except UnicodeDecodeError:
+        raise HTTPException(status_code=422, detail="the page file is not UTF-8 text")
+    if not content.strip():
+        raise HTTPException(status_code=400, detail="the page file is empty")
+    return content
+
+
+async def _redeem_artifact_upload(claims: dict, file: UploadFile) -> dict:
+    """upload_artifact redeem: replace the bound page (bound to its base) or
+    create one under the bound parent — every target decision is a mint-time
+    claim. The jti slot stores the DOCUMENT id in both forms, so a replay
+    answers deduplicated:true and writes nothing.
+
+    WHY the slot when the replace core is content-idempotent: a History restore
+    to the base makes live == base again, so without it a replay inside the TTL
+    re-applies the agent's bytes over the person's revert.
+    """
+    if not artifact_enabled():
+        # Hosting turned off after the mint: a validly signed URL still writes nothing.
+        raise HTTPException(status_code=404, detail="Not found")
+    content = await _read_artifact_body(file)
+    dedup_key = _dedup_key(claims)
+    replay_id = await _claim_dedup(dedup_key, _dedup_ttl(claims))
+    if replay_id is not None:
+        node = await fetch_one("documents", replay_id)
+        if not node or node.get("deleted_at"):
+            raise HTTPException(status_code=404, detail="The original upload for this URL was removed")
+        return {"status": "applied", "document_id": replay_id, "deduplicated": True}
+    try:
+        result = await _write_artifact(claims, content)
+    except Exception:  # noqa: BLE001 — release the claim on ANY failure, then re-raise
+        await _release_dedup(dedup_key)
+        raise
+    await _write_dedup(dedup_key, result["document_id"], claims)
+    return {**result, "deduplicated": False}
+
+
+async def _write_artifact(claims: dict, content: str) -> dict:
+    """The winner's write: replace in place through the one whole-body core,
+    or create through the create_document primitive. No inbox flag, no
+    byline — a page write, like create_document / edit_document."""
+    if "base_sha256" not in claims:
+        created = await _apply_create_document_direct(
+            title=claims["title"], content=content, parent_id=claims["parent_id"],
+            project_id=claims["project_id"],
+            user=await resolve_key_principal(
+                claims["user_id"], internal=claims.get("internal") is True,
+            ),
+            scope_root=claims.get("scope_root") or None,
+            media_type=ARTIFACT_MEDIA_TYPE,
+        )
+        return {"status": "applied", "document_id": created["document_id"], "changed": True}
+    doc_id = claims["document_id"]
+    row = await fetch_one("documents", doc_id)
+    if (not row or row.get("deleted_at") or row.get("project_id") != claims["project_id"]
+            or not is_artifact_row(row)):
+        raise HTTPException(status_code=409, detail={
+            "code": "target_changed",
+            "detail": "the page this URL was minted for is gone or no longer an "
+                      "html page — check the tree and mint again",
+        })
+    return await replace_document_body(
+        doc_id=doc_id, new_content=content, project_id=claims["project_id"],
+        base_sha256=claims["base_sha256"],
+    )
 
 
 async def _resolve_redeem_inputs(claims: dict, file: UploadFile):

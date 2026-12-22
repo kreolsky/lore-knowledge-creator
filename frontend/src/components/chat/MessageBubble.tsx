@@ -111,7 +111,6 @@ export const MessageBubble = memo(function MessageBubble({
   hasChildren = false,
   isStreaming = false,
   nodes = [],
-  isLast = false,
   isFirst = false,
   forkNav,
   isAgent = false,

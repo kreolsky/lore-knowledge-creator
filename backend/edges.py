@@ -41,7 +41,7 @@ from edge_kinds import (
 )
 from fastapi import HTTPException
 
-from db import extract_id, fetch_many, fetch_one, get_db
+from db import extract_id, fetch_one, get_db
 from mentions import extract_external_links
 from scope import subtree_doc_ids
 
@@ -105,7 +105,7 @@ async def _stored_triples(
     triples: list[tuple[str, str, str]] = []
     if direction in ("out", "both"):
         rows = await db.query(
-            "SELECT out, kind FROM doc_mentions WHERE in = type::record('documents', $did)",
+            "SELECT out, kind FROM type::record('documents', $did)->doc_mentions",
             {"did": document_id},
         )
         for r in (rows or []):
@@ -115,7 +115,7 @@ async def _stored_triples(
                 triples.append(("out", kind, tid))
     if direction in ("in", "both"):
         rows = await db.query(
-            "SELECT in, kind FROM doc_mentions WHERE out = type::record('documents', $did)",
+            "SELECT in, kind FROM type::record('documents', $did)<-doc_mentions",
             {"did": document_id},
         )
         for r in (rows or []):
@@ -229,6 +229,21 @@ async def _session_entries(db, note_rows: list) -> list[dict]:
     return out
 
 
+async def _alive_peers(db, peer_ids: list[str]) -> dict[str, dict]:
+    """{id: row} of the live peer documents, with only the columns the walled
+    entries read (project_id for the wall, the rest for _peer_entry).
+
+    # WHY a projection, not fetch_many: a heavily linked hub has hundreds of
+    # peers, and the full rows (content) were megabytes read to keep five fields.
+    """
+    rows = await db.query(
+        "SELECT id, project_id, title, is_reference, updated_at "
+        "FROM $ids.map(|$x| type::record('documents', $x)) WHERE deleted_at IS NONE",
+        {"ids": peer_ids},
+    )
+    return {rid: r for r in (rows or []) if (rid := extract_id(r.get("id")))}
+
+
 def _validate_query(direction: str, kinds: list[str] | None) -> list[str]:
     """Reject unknown direction/kind with 422; return the effective kind list."""
     if direction not in ("in", "out", "both"):
@@ -312,7 +327,7 @@ async def collect_edges(
 
     peer_ids = {peer_id for _d, _k, peer_id in triples}
     allowed = await _scope_allowed(scope_root, sorted(peer_ids), project_id)
-    alive = await fetch_many("documents", sorted(peer_ids)) if peer_ids else {}
+    alive = await _alive_peers(db, sorted(peer_ids)) if peer_ids else {}
     entries = _walled_document_entries(
         triples, alive=alive, allowed_peers=allowed, project_id=project_id,
     )

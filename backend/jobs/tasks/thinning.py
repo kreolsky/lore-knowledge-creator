@@ -147,8 +147,8 @@ async def _flush_thin_deletes(db, ids: list[str]) -> int:
     if not ids:
         return 0
     await db.query(
-        "UPDATE checkpoints SET deleted_at = time::now() "
-        "WHERE meta::id(id) IN $ids AND deleted_at IS NONE",
+        "UPDATE $ids.map(|$x| type::record('checkpoints', $x)) SET deleted_at = time::now() "
+        "WHERE deleted_at IS NONE",
         {"ids": ids},
     )
     return len(ids)

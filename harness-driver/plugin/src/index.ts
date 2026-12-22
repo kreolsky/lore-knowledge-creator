@@ -43,7 +43,7 @@ import { attachEventsChannel, createSessionEventTap, loadWs, relayAssistantStrea
 import { createSessionStreamBaselines } from './stream-baselines.ts'
 import { registerLoreApprovalBridge } from './approvals.ts'
 import { registerNoRetryAfterText } from './no-retry-after-text.ts'
-import { disposeLoreTools, loreTurnCtxFor } from './tools.ts'
+import { disposeLoreTools, loreToolRegistry, loreTurnCtxFor } from './tools.ts'
 import { disposeSessionAgents, installChildRestriction } from './session-agents.ts'
 import { SessionMap } from './sessions.ts'
 import { registerSessionTitle } from './session-title.ts'
@@ -95,7 +95,11 @@ export function apply(ctx: Context): void {
   registerLoreApprovalBridge(ctx, loreTurnCtxFor)
   // A chat-turn request that failed after printing reply text is not retried.
   registerNoRetryAfterText(ctx, loreTurnCtxFor)
-  // Every delegated child is clipped to its parent's served set at creation.
+  // Every Lore proxy lives in ONE per-Agent registry (tools.ts
+  // loreToolRegistry): included once here, each Agent sees only the names a
+  // claim or a child's creation sets for it.
+  ctx.tools.include(loreToolRegistry)
+  // Every delegated child gets its parent's allowed set at creation.
   const offChildren = installChildRestriction(ctx)
   // The standing event channel rides the SAME server and the SAME secret
   // gate; ws resolves lazily (see ws-events.ts's loadWs ARCH) — a missing ws

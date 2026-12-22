@@ -238,6 +238,9 @@ async def _token_to_root(token: str) -> str:
     not the access credential under the re-keyed model (the document_id is).
     """
     db = await get_db()
+    # INVARIANT(security): share tokens are stored and matched in plain text, never hashed.
+    # Why: an owner must be able to see an existing share link again (operator ruling);
+    # the accepted cost is that a database backup holds live read links.
     rows = await db.query(
         "SELECT document_id FROM document_shares "
         "WHERE token = $t AND deleted_at IS NONE LIMIT 1",
@@ -313,16 +316,16 @@ async def _handle_tree(document_id: str) -> dict:
         # that built `doc_ids`. Without this filter they leak into the public tree and
         # render as document nodes (reported bug). Mirrors the authed tree query
         # (projects.py: "AND is_reference = false"). References have their own panel.
-        "SELECT id, title, parent_id, sort_key, media_type, created_at, updated_at FROM documents "
-        "WHERE project_id = $pid AND deleted_at IS NONE "
-        "AND is_reference = false AND meta::id(id) IN $ids ORDER BY sort_key",
-        {"pid": ctx["project_id"], "ids": ctx["doc_ids"]},
+        "SELECT id, title, parent_id, sort_key, media_type, created_at, updated_at "
+        "FROM $ids.map(|$x| type::record('documents', $x)) WHERE project_id = $pid AND deleted_at IS NONE "
+        "AND is_reference = false ORDER BY sort_key",
+        {"pid": ctx["project_id"], "ids": [i for i in dict.fromkeys(ctx["doc_ids"]) if i]},
     )
     # WHY project_name: the public header shows the owning project's name (breadcrumb
     # root). Only the name is disclosed — the subtree content is already public, and
     # no project id / navigation leaks (the anonymous surface has no /projects/ path).
     proj = await db.query(
-        "SELECT name FROM projects WHERE meta::id(id) = $pid LIMIT 1",
+        "SELECT name FROM type::record('projects', $pid)",
         {"pid": ctx["project_id"]},
     )
     project_name = (proj[0]["name"] if proj else "") or ""

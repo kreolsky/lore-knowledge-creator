@@ -60,6 +60,9 @@ def artifact_origin() -> str:
 #: kind; the i18n keys and user-visible strings are untouched.
 ARTIFACT_MEDIA_TYPE = "html"
 
+#: File suffixes that import as an html page (import_file, subtree zip import).
+HTML_SUFFIXES = (".html", ".htm")
+
 
 def is_artifact_row(row: dict | None) -> bool:
     """Whether `row` is an html artifact (a missing media_type = plain doc)."""
@@ -92,7 +95,9 @@ async def artifact_max_bytes() -> int:
     writer: agent create, import_file, edit growth, replace_artifact_page,
     the human Source view. Read-side cost is bounded elsewhere: read_document
     pages by offset/limit (default window AGENT_READ_SLICE_CHARS, config/agent_line.py),
-    so a page is never returned whole. Resolved through settings at CALL time
+    so a tool answer never carries a whole page; the one whole-source read is
+    MCP get_artifact_source — by signed URL, as a text/plain attachment, never
+    as a tool result. Resolved through settings at CALL time
     (config is the default⊕env leg), so an admin change reaches every writer
     on its next read — and ONE config pin sizes every writer in a test.
     """

@@ -10,6 +10,7 @@ from urllib.parse import unquote
 import settings
 from agent import doc_state
 from agent.collab_writes import create_document_via_collab
+from artifacts import ARTIFACT_MEDIA_TYPE, HTML_SUFFIXES
 from fastapi import HTTPException
 from files_util import mime_for_filename, save_upload, validate_magic
 from markdown_grammar import EMBED_RE
@@ -50,14 +51,17 @@ async def _create_import_docs(
 
     Returns (docs, path→doc_id map for every importable file/dir, root_id).
     A dir becomes a document (its INDEX.md/README.md is CONTENT, not a child);
-    an `X.md` file becomes a leaf titled `X`; every non-md file stays an asset
-    (imported as a reference in pass B, never a document)."""
+    an `X.md` file becomes a leaf titled `X`; an `X.html`/`X.htm` file outside
+    `_assets/` becomes an html page titled `X`, created WITH its verbatim
+    content (text None — pass B never rewrites a page, mirroring the
+    exporter); every other file stays an asset (imported as a reference in
+    pass B, never a document)."""
     state = _ImportState(project_id=project_id, user=user, scope_root=scope_root)
     await _walk_zip_docs(root, "", parent_id, state)
     if not state.docs:
         raise HTTPException(
             status_code=400,
-            detail="Archive holds no Markdown files to import",
+            detail="Archive holds no documents to import",
         )
     root_id: str | None = None
     top_dirs = list(root.dirs)
@@ -78,10 +82,12 @@ class _ImportState:
     paths: dict = field(default_factory=dict)
 
     async def create(self, title: str, parent: str | None, dir_path: str,
-                     text: str | None) -> str:
+                     text: str | None, html: str | None = None) -> str:
         created = await create_document_via_collab(
-            title=title, content="", parent_id=parent, project_id=self.project_id,
-            user=self.user, scope_root=self.scope_root,
+            title=title, content=html or "", parent_id=parent,
+            project_id=self.project_id, user=self.user,
+            scope_root=self.scope_root,
+            media_type=ARTIFACT_MEDIA_TYPE if html is not None else "markdown",
         )
         doc_id = created["doc_id"]
         self.docs.append(_ImportDoc(doc_id=doc_id, title=title,
@@ -92,7 +98,7 @@ class _ImportState:
 async def _walk_zip_docs(
     node: _ZipTree, dir_path: str, parent: str | None, st: _ImportState,
 ) -> None:
-    """Create a document per directory / md file, depth-first, children
+    """Create a document per directory / md / html file, depth-first, children
     alphabetical — mirrors the exporter's sibling order. A DIR doc's
     dir_path is its OWN dir (its INDEX.md lives inside it; links and assets
     resolve relative to it). An `_assets` directory is NOT a document — it
@@ -123,6 +129,11 @@ async def _walk_zip_docs(
                 _decode_md(node.files[name], name),
             )
             st.paths[child_path] = doc_id
+        elif name.lower().endswith(HTML_SUFFIXES):
+            st.paths[child_path] = await st.create(
+                name.rsplit(".", 1)[0], parent, dir_path, None,
+                html=_decode_md(node.files[name], name),
+            )
 
 
 class _AssetImporter:
@@ -378,7 +389,7 @@ async def import_subtree_zip(
     Round-trip losses mirror the exporter: ids, manual order, anything outside
     the archive."""
     root = read_zip_tree(zip_bytes)
-    await _prevalidate_tree(root)
+    await _prevalidate_tree(root, parent_id)
     docs, paths, root_id = await _create_import_docs(
         root, project_id=project_id, parent_id=parent_id, user=user,
         scope_root=scope_root,

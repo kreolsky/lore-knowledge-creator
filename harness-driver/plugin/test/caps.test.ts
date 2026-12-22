@@ -260,11 +260,12 @@ test('gatewayOf: the request values win; the harness env is only the fallback', 
 
 // ─── the pi-ai level translation (the adapter twin of the backend filter) ─────
 
-test('piAiEffortKey: identity for pi-ai names, none→off, unknown null', () => {
-  for (const level of ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']) {
+test('piAiEffortKey: identity for declarable names; off, none and unknown null', () => {
+  for (const level of ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']) {
     assert.equal(piAiEffortKey(level), level, `${level} is its own pi-ai key`)
   }
-  assert.equal(piAiEffortKey('none'), 'off', 'the gateway synonym maps onto off')
+  assert.equal(piAiEffortKey('off'), null, 'off is never declared (pi-ai sends it on Default)')
+  assert.equal(piAiEffortKey('none'), null, 'nor its gateway synonym')
   assert.equal(piAiEffortKey('ultra'), null, 'an unnameable spelling answers null')
   assert.equal(piAiEffortKey(''), null)
 })
@@ -275,11 +276,18 @@ test('reasoningEffortsDeclaration: identity levels pass through verbatim', () =>
     { low: 'low', medium: 'medium', xhigh: 'xhigh' })
 })
 
-test('reasoningEffortsDeclaration: none becomes off with the gateway wire spelling', () => {
-  // luna's offer — Off is selectable, the wire carries the gateway's own word.
-  assert.deepEqual(
-    reasoningEffortsDeclaration(['none', 'low', 'high'], 'openai/luna'),
-    { off: 'none', low: 'low', high: 'high' })
+test('reasoningEffortsDeclaration: none is dropped — Default must stay field-free', () => {
+  // pi-ai sends a declared off value on every turn without an effort, so a
+  // declared `off: none` would make every Default turn an Off turn.
+  const original = console.error
+  console.error = () => {}
+  try {
+    assert.deepEqual(
+      reasoningEffortsDeclaration(['none', 'low', 'high'], 'gemini/flash'),
+      { low: 'low', high: 'high' })
+  } finally {
+    console.error = original
+  }
 })
 
 test('reasoningEffortsDeclaration: an unnameable level is dropped and logged once', () => {
@@ -294,7 +302,7 @@ test('reasoningEffortsDeclaration: an unnameable level is dropped and logged onc
     console.error = original
   }
   assert.equal(errors.length, 1, 'one line per model, not per level')
-  assert.match(errors[0]!, /"ultra", "mega" of m\/x has no pi-ai key — not offered/)
+  assert.match(errors[0]!, /"ultra", "mega" of m\/x not declarable — not offered/)
 })
 
 test('reasoningEffortsDeclaration: empty (or all-unnameable) offers are undefined', () => {
@@ -303,29 +311,20 @@ test('reasoningEffortsDeclaration: empty (or all-unnameable) offers are undefine
   assert.equal(reasoningEffortsDeclaration(['ultra'], 'm/x'), undefined)
 })
 
-test('reasoningEffortsDeclaration: an offer naming nothing beyond off declares nothing', () => {
-  // pi-ai refuses an off-only declaration (catalog.ts:688) and a failed
-  // catalog resolution takes the WHOLE provider route out (adapter.ts:135) —
-  // so an off-only offer declares nothing and the model runs non-reasoning;
-  // its turns die one-model-loud, never route-wide.
+test('reasoningEffortsDeclaration: an offer of only off/none declares nothing', () => {
+  // An empty declaration is one pi-ai refuses, and a failed catalog
+  // resolution takes the WHOLE provider route out — the model runs
+  // non-reasoning instead; its turns die one-model-loud, never route-wide.
   const errors: string[] = []
   const original = console.error
   console.error = (line: unknown) => { errors.push(String(line)) }
   try {
-    assert.equal(reasoningEffortsDeclaration(['none'], 'm/none-only'), undefined,
-      'the none synonym alone is no offer')
-    assert.equal(reasoningEffortsDeclaration(['off'], 'm/off-literal'), undefined,
-      'a literal off alone is no offer either')
-    assert.equal(reasoningEffortsDeclaration(['none', 'ultra'], 'm/mixed'), undefined,
-      'an unnameable level does not rescue the off-only offer')
-    assert.deepEqual(reasoningEffortsDeclaration(['none', 'low'], 'm/ok'),
-      { off: 'none', low: 'low' },
-      'off rides along when a level beyond it is nameable')
+    assert.equal(reasoningEffortsDeclaration(['none'], 'm/none-only'), undefined)
+    assert.equal(reasoningEffortsDeclaration(['off'], 'm/off-literal'), undefined)
+    assert.equal(reasoningEffortsDeclaration(['none', 'ultra'], 'm/mixed'), undefined)
   } finally {
     console.error = original
   }
-  assert.equal(errors.length, 3, 'one line per refused offer')
-  assert.match(errors[0]!, /names no pi-ai level beyond off.*runs non-reasoning/)
-  assert.match(errors[2]!, /"ultra".*unnameable/, 'the off-only line names unnameable levels')
+  assert.equal(errors.length, 3, 'one line per offer')
+  assert.match(errors[2]!, /"none", "ultra" of m\/mixed not declarable/)
 })
-

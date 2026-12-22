@@ -133,7 +133,7 @@ export function ChatComposer({
   const panelBorderClass =
     variant === 'note'
       ? 'border-[var(--warm-sep)]'
-      : 'border-border';
+      : chatMode ? 'border-transparent' : 'border-border';
 
   // Send pressed WHILE recording (compact layout): stop, transcribe, then send what
   // the transcription produced. Armed until the transcription finishes; sends only if
@@ -238,7 +238,7 @@ export function ChatComposer({
       {dock && (
         <div className={`flex-shrink-0 px-3 pb-2${chatMode ? ' mx-auto w-full max-w-[var(--content-max-width)]' : ''}`}>{dock}</div>
       )}
-      {!compactLayout && <div ref={dragHandleRef} className="resizer-v" />}
+      {!compactLayout && <div ref={dragHandleRef} className={`resizer-v${chatMode ? ' resizer-v--quiet' : ''}`} />}
       <div
         className={`chat-selection flex-shrink-0 border-t pb-safe ${panelBg} ${panelBorderClass}`}
         style={compactLayout ? undefined : { minHeight: inputHeight }}

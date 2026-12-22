@@ -81,12 +81,13 @@ async def _validate_subjects(db: AsyncSurreal, subjects: list[str]) -> list[str]
     mod_uids = [s.removeprefix(MOD_PREFIX) for s in subjects if s.startswith(MOD_PREFIX)]
     group_ids = [s.removeprefix(GROUP_PREFIX) for s in subjects if s.startswith(GROUP_PREFIX)]
     live_mods = await db.query(
-        "SELECT VALUE meta::id(id) FROM users WHERE meta::id(id) IN $ids "
-        "AND role = 'moderator' AND deleted_at IS NONE",
-        {"ids": mod_uids},
+        "SELECT VALUE meta::id(id) FROM $ids.map(|$x| type::record('users', $x)) "
+        "WHERE role = 'moderator' AND deleted_at IS NONE",
+        {"ids": [u for u in mod_uids if u]},
     ) if mod_uids else []
     live_groups = await db.query(
-        "SELECT VALUE meta::id(id) FROM groups WHERE meta::id(id) IN $ids", {"ids": group_ids},
+        "SELECT VALUE meta::id(id) FROM $ids.map(|$x| type::record('groups', $x))",
+        {"ids": [g for g in group_ids if g]},
     ) if group_ids else []
     unknown = malformed + [
         moderator_subject(u) for u in mod_uids if u not in set(live_mods or [])
@@ -158,7 +159,7 @@ async def _with_creator_names(db: AsyncSurreal, rows: list[dict]) -> list[dict]:
     names = {
         r["uid"]: r["name"]
         for r in await db.query(
-            "SELECT meta::id(id) AS uid, name FROM users WHERE meta::id(id) IN $ids",
+            "SELECT meta::id(id) AS uid, name FROM $ids.map(|$x| type::record('users', $x))",
             {"ids": uids},
         ) or []
     }

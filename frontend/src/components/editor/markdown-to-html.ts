@@ -31,10 +31,22 @@ export function islandToken(i: number): string {
   return `${ISLAND}${i}${ISLAND}`;
 }
 
-// Reverses escapeHtml for the one consumer that needs source characters back (math source).
+// Reverses escapeHtml for the consumers that need source characters back (math source,
+// the link-target check).
 const UNESCAPE: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
 function unescapeHtml(s: string): string {
   return s.replace(/&(?:amp|lt|gt|quot|#39);/g, (m) => UNESCAPE[m]);
+}
+
+const ALLOWED_LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+/** Is this (HTML-escaped) link target an absolute http(s)/mailto URL? Parsed, not pattern-matched:
+ *  `java<TAB>script:` and other obfuscations fail the protocol check like any other scheme. */
+function isAllowedLinkTarget(escapedUrl: string): boolean {
+  try {
+    return ALLOWED_LINK_PROTOCOLS.has(new URL(unescapeHtml(escapedUrl)).protocol);
+  } catch {
+    return false; // not an absolute URL — rendered as text
+  }
 }
 
 // ─── Cell / table helpers ─────────────────────────────────────────────────────
@@ -360,12 +372,13 @@ function runPipeline(md: string, islands: readonly Island[], images: ReadonlyMap
     .replace(/\*(.+?)\*/g, '<em>$1</em>')
     // Strikethrough
     .replace(/~~(.+?)~~/g, '<del>$1</del>')
-    // Links — protocol blocklist (XSS gate); internal schemes reduce to visible
-    // text; external http(s) → target=_blank rel=noopener.
+    // Links — protocol ALLOWLIST (XSS gate): only an absolute http(s)/mailto URL
+    // stays a link; internal schemes, relative targets and every other scheme
+    // reduce to visible text. External links → target=_blank rel=noopener.
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_match, text: string, url: string) => {
       const trimmed = url.trim();
-      if (/^(javascript|data|vbscript):/i.test(trimmed)) return text;
       if (parseInAppLink(trimmed)) return text;
+      if (!isAllowedLinkTarget(trimmed)) return text;
       return `<a href="${url}" target="_blank" rel="noopener">${text}</a>`;
     });
 

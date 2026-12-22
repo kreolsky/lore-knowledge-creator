@@ -37,7 +37,56 @@ type AppSet = (
   partial: Partial<AppState> | ((state: AppState) => Partial<AppState> | AppState),
 ) => void;
 
-export function createSessionSlice(set: AppSet): SessionSlice {
+// INVARIANT(security): the screen lock is a per-user flag in THIS browser's localStorage,
+// `lore.screenLock.<user_id>`; it is set by setPinLocked(true) and removed only by
+// setPinLocked(false) (the PIN screen's unlock) and the soft logout. Why: operator
+// 2026-12-20 — a lock held in tab memory ended on F5 or a new tab, a casual-eyes action
+// (backend/page_lock.py protection level). Per user, so another account signing in on
+// this browser never reads someone else's flag; per browser, so it never locks the
+// user's other devices (a stateless JWT has no session row to carry it).
+const SCREEN_LOCK_PREFIX = 'lore.screenLock.';
+const screenLockKey = (userId: string): string => SCREEN_LOCK_PREFIX + userId;
+
+function writeScreenLock(userId: string | undefined, locked: boolean): void {
+  if (!userId) return;
+  try {
+    if (locked) localStorage.setItem(screenLockKey(userId), '1');
+    else localStorage.removeItem(screenLockKey(userId));
+  } catch (e) {
+    console.warn('[screen-lock] storage unavailable — the lock holds in this tab only', e);
+  }
+}
+
+function readScreenLock(userId: string): boolean {
+  try {
+    return localStorage.getItem(screenLockKey(userId)) !== null;
+  } catch (e) {
+    console.warn('[screen-lock] storage unavailable — booting unlocked', e);
+    return false;
+  }
+}
+
+/**
+ * Another tab changed this user's lock flag (`storage` fires only in OTHER tabs).
+ *
+ * INVARIANT(security): a remote flag REMOVAL reloads the tab and never calls
+ * setPinLocked(false). Why: the removal also comes from a logout on another tab's PIN
+ * screen; unlocking here would open the workspace with the previous store still in
+ * memory. The reload re-runs the /auth/me probe: a dead session lands on the anonymous
+ * page, a PIN-unlocked one boots unlocked because the flag is gone.
+ */
+export function applyRemoteScreenLock(e: StorageEvent, getState: () => AppState): void {
+  const state = getState();
+  const userId = state.currentUser?.user_id;
+  if (!userId || e.key !== screenLockKey(userId)) return;
+  if (e.newValue === null) {
+    window.location.reload();
+    return;
+  }
+  if (!state.pinLocked) state.setPinLocked(true);
+}
+
+export function createSessionSlice(set: AppSet, get: () => AppState): SessionSlice {
   return {
     currentUser: null,
     users: [],
@@ -65,17 +114,25 @@ export function createSessionSlice(set: AppSet): SessionSlice {
     // adding a line here — clearUserScopedCaches fires the whole registry.
     setCurrentUser: (user) => {
       if (!user) {
+        writeScreenLock(get().currentUser?.user_id, false);
         clearLastSavedBlobs();
         clearUserScopedCaches();
         set({ currentUser: null, pinLocked: false, unlockedDocIds: [], pageLockLeftAt: {} });
-      } else {
-        set({ currentUser: user });
+        return;
       }
+      const flagged = readScreenLock(user.user_id);
+      // WHY: a flag on a user with no PIN (the PIN was removed on another device) is
+      // dropped, never honoured — the PIN screen would have no way to open.
+      if (flagged && !user.has_pin) writeScreenLock(user.user_id, false);
+      set(flagged && user.has_pin
+        ? { currentUser: user, pinLocked: true, unlockedDocIds: [], pageLockLeftAt: {} }
+        : { currentUser: user });
     },
     setPinLocked: (locked) => {
       // WHY: the lock replaces the whole tree, tearing down the collab provider — the
       // row names that trigger next to the provider's own `disconnect`.
       sendTelemetry({ category: 'collab', kind: 'pin-lock', detail: { locked } });
+      writeScreenLock(get().currentUser?.user_id, locked);
       set(locked ? { pinLocked: true, unlockedDocIds: [], pageLockLeftAt: {} } : { pinLocked: false });
     },
     // PIN success is presence: besides opening the id, it ends the id's grace window

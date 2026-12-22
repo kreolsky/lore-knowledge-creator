@@ -774,8 +774,8 @@ async def cabinet_view(db: AsyncSurreal, user: dict) -> list[dict]:
         if sid not in by_id
     ]
     hidden_rows = await db.query(
-        "SELECT * FROM mcp_servers WHERE meta::id(id) IN $ids ORDER BY name",
-        {"ids": hidden_ids},
+        "SELECT * FROM $ids.map(|$x| type::record('mcp_servers', $x)) ORDER BY name",
+        {"ids": list(dict.fromkeys(hidden_ids))},
     ) if hidden_ids else []
     creator_ids = sorted({
         r.get("created_by") for r in [*rows, *hidden_rows] if r.get("created_by")
@@ -783,7 +783,7 @@ async def cabinet_view(db: AsyncSurreal, user: dict) -> list[dict]:
     names = {
         r["uid"]: r["name"]
         for r in await db.query(
-            "SELECT meta::id(id) AS uid, name FROM users WHERE meta::id(id) IN $ids",
+            "SELECT meta::id(id) AS uid, name FROM $ids.map(|$x| type::record('users', $x))",
             {"ids": creator_ids},
         ) or []
     }

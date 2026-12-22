@@ -1,7 +1,7 @@
 /**
  * Plaque over a reference opened INSIDE the Refs tab ('panel' open mode) — the
  * reference twin of the open-chat header (ChatHeader.tsx):
- * `[← Refs] [parent slot] title … [eye (pressed)] [download ▾] [restore?] [trash]`.
+ * `[← Refs] [parent slot] title … [eye (pressed)] [restore?] [trash] [download ▾]`.
  * Owns no state but the armed trash; every action is a callback of ReferencesPanel —
  * including the title rename (double-click, same shape as the chat header), whose
  * state is the panel's `renamingId`/`renameValue` shared with RefCard.
@@ -12,7 +12,7 @@ import { useAppStore } from '../../store/app-store';
 import { useArmedAction } from '../../hooks/useArmedAction';
 import { Button, IconButton, DownloadMenu, InlineRenameInput } from '../ui';
 import { useTranslation } from '../../i18n';
-import { referenceDownloadProps, ACTIVE_TOGGLE_CLS } from './ref-utils';
+import { referenceDownloadProps } from './ref-utils';
 import { hasReferenceContent, type Reference } from '../../types';
 
 interface Props {
@@ -104,18 +104,11 @@ export function RefPanelPlaque({
 
       {/* The pressed eye = the panel toggle in its active state; clicking it turns panel
           mode off and the reference re-opens in the center. */}
-      <IconButton className={ACTIVE_TOGGLE_CLS} title={t('toggleRefInPanel')} onClick={onExitPanel}>
+      <IconButton pressed color="accent" title={t('toggleRefInPanel')} onClick={onExitPanel}>
         <Eye size={14} />
       </IconButton>
-      <DownloadMenu
-        documentId={reference.reference_id}
-        hasText={hasReferenceContent(reference)}
-        original={download.original}
-        exportFormats={download.exportFormats}
-        iconOnly
-      />
       {/* Restore sits directly LEFT of the trash (the pair reads as one archive control);
-          the download menu moves left to make room. */}
+          download sits after the trash, at the far right. */}
       {canEdit && archived && (
         <IconButton title={t('restoreReference')} onClick={() => onRestore(reference)}>
           <ArchiveRestore size={14} />
@@ -137,6 +130,13 @@ export function RefPanelPlaque({
           <Trash2 size={14} />
         </IconButton>
       )}
+      <DownloadMenu
+        documentId={reference.reference_id}
+        hasText={hasReferenceContent(reference)}
+        original={download.original}
+        exportFormats={download.exportFormats}
+        iconOnly
+      />
     </div>
   );
 }

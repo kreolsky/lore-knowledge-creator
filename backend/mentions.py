@@ -149,8 +149,10 @@ async def _rebuild_mentions(
     # joined string works, which run_in_transaction builds (and re-issues on a
     # write conflict). The RELATE list is built from interpolated record IDs
     # (each passed through validate_record_id) rather than bind params.
+    # WHY the traversal form: `DELETE <edge> WHERE in = …` scans the whole edge
+    # table; `<record>->edge` walks only this source's edges (cascade.py, same class).
     stmts = [
-        f"DELETE {edge_table} WHERE in = type::record('{source_table}', '{safe_id}')",
+        f"DELETE type::record('{source_table}', '{safe_id}')->{edge_table}",
     ]
     for mid, kind in pairs:
         stmts.append(
@@ -188,7 +190,7 @@ async def rebuild_doc_mentions(
         if rows and rows[0] == ARTIFACT_MEDIA_TYPE:
             await run_in_transaction(
                 db,
-                ["DELETE doc_mentions WHERE in = type::record('documents', $id)"],
+                ["DELETE type::record('documents', $id)->doc_mentions"],
                 {"id": entity_id},
             )
             return []

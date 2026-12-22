@@ -200,8 +200,9 @@ if not os.environ.get("PYTEST_XDIST_WORKER"):
     # No atexit/unlink: the flock + fd are released by the OS on process death.
 # No `docker compose exec` inherits these anymore — SURREAL_URL/USER/PASS left
 # the compose env with the wiring constants (plan component-wiring-not-settings
-# step 4): the test DB signs in as root with the password file secrets-init
-# generated (/secrets/surreal/pass — the container mounts the secrets volume).
+# step 4): the test DB signs in as the app user with the password file
+# secrets-init generated (/secrets/app/surreal-pass — the container mounts the
+# secrets volume); _define_test_app_user defines that user on lore_test.
 # Per-worker storage subtree, mirroring the DB (_WORKER_IDX) and Redis (15 - idx)
 # isolation above. Why: every worker reuses the SAME project ids (project_with_doc
 # hardcodes "test-project-001") in its OWN DB, so a SHARED storage root lets one
@@ -354,6 +355,30 @@ _DELETE_ALL_SQL = "; ".join(f"DELETE {t}" for t in _EDGE_TABLES + _DATA_TABLES)
 # loop at connect time; using a cached connection from a different loop causes
 # "Future attached to a different loop" errors.
 _conns_by_loop_id: dict[int, AsyncSurreal] = {}
+_app_user_defined = False
+
+
+async def _define_test_app_user() -> None:
+    """Define the app's sign-in user on the test namespace, once per worker.
+
+    WHY through root: the app user is namespace-level and secrets-init defines
+    it only on the live namespace; the suite signs in with the SAME credentials
+    (db.pool.open_surreal) on lore_test, so the user must exist there too.
+    Rendered by the same function secrets-init uses, so the two cannot differ.
+    """
+    global _app_user_defined
+    if _app_user_defined:
+        return
+    import config
+    from scripts.init_secrets import app_user_surql
+
+    root = AsyncSurreal(config.SURREAL_URL, timeout=None, streaming=False, auth={
+        "username": "root", "password": config.SURREAL_ROOT_PASS_FILE.read_text().strip()})
+    try:
+        await root.query(app_user_surql("lore_test", config.SURREAL_PASS_FILE.read_text().strip()))
+    finally:
+        await root.close()
+    _app_user_defined = True
 
 
 async def _connect_test_db() -> AsyncSurreal:
@@ -377,6 +402,7 @@ async def _connect_test_db() -> AsyncSurreal:
 
     for attempt in range(3):
         try:
+            await _define_test_app_user()
             conn = open_surreal(config.SURREAL_URL)
             await conn.use("lore_test", TEST_DB_NAME)
             return conn

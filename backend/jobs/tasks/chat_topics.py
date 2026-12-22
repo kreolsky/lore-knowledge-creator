@@ -17,8 +17,8 @@
 # CHAT_TOPICS_IDLE_MIN; the window is the next unfrozen exchanges up to a count
 # and a size (next_window), a full window freezes, a partial one only labels. A
 # toc of an older TOC_VERSION is re-labelled whole, after every due tail, and
-# stays readable until its replacement is complete. The model is the one the
-# chat ran on. The exchange rendering is the bench's chunk-v8
+# stays readable until its replacement is complete. The model is CHAT_TOPICS_MODEL
+# when set, else the one the chat ran on (_labeller_model). The exchange rendering is the bench's chunk-v8
 # (scripts/chat-topics-bench/bench.py); the prompt is NOT the measured chunk-v8 —
 # the bench's numbers do not describe it until it is re-run.
 """
@@ -70,6 +70,7 @@ from jobs.tasks.chat_topics_answer import (
     render_exchange,
     window_count,
 )
+from jobs.tasks.chat_topics_backoff import backed_off, note_outcome
 from jobs.tasks.chat_topics_seed import save_toc, seed_branch_tocs
 
 logger = logging.getLogger(__name__)
@@ -433,9 +434,12 @@ async def _load_toc(db, chat: dict, exchanges: list[dict]) -> dict:
 
 
 async def _labeller_model(db, chat: dict, user_id: str, model: str) -> str | None:
-    """The model the chat ran on; CHAT_MODEL when unrecorded; None for a
-    user's own connection (byok), which the worker cannot call yet, and for a
-    model the user may no longer run."""
+    """CHAT_TOPICS_MODEL when set (see its WHY); else the model the chat
+    ran on; CHAT_MODEL when unrecorded; None for a user's own connection (byok),
+    which the worker cannot call yet, and for a model the user may no longer run."""
+    configured = await settings.get("CHAT_TOPICS_MODEL")
+    if configured:
+        return configured
     if model.startswith(_BYOK_PREFIX):
         logger.info("chat topics: chat %s ran on %s (byok) — not labelled", chat["sid"], model)
         return None
@@ -477,9 +481,10 @@ def _router_refused(exc: Exception) -> bool:
 
 
 def new_run() -> dict:
-    """One task run's shared counters: model calls, tocs saved, a call failed, a
-    re-label that did not fit the calls left, the models the router refused."""
-    return {"calls": 0, "saved": 0, "failed": False, "deferred": False, "refused": set()}
+    """One task run's shared counters: model calls, tocs saved, a call failed (and
+    how many), a re-label that did not fit the calls left, the models the router refused."""
+    return {"calls": 0, "saved": 0, "failed": False, "errors": 0, "deferred": False,
+            "refused": set()}
 
 
 async def _label_window(run: dict, chat: dict, toc: dict, exchanges: list[dict],
@@ -500,6 +505,7 @@ async def _label_window(run: dict, chat: dict, toc: dict, exchanges: list[dict],
         else:
             logger.exception("chat topics: labelling failed chat=%s model=%s", chat["sid"], model)
             run["failed"] = True
+            run["errors"] += 1
         return None
     idle = datetime.now(timezone.utc) - chat["last_at"]
     full = len(window) == CHAT_TOPICS_WINDOW or len(window) < len(rest)
@@ -580,10 +586,11 @@ async def label_chat(db, chat: dict, user_id: str, project_id: str, run: dict,
 # ─── tasks ───────────────────────────────────────────────────────────────────
 
 
-async def _pair_pass(db, user_id: str, project_id: str, run: dict, first: set[str]) -> int:
+async def _pair_pass(db, redis, user_id: str, project_id: str, run: dict,
+                     first: set[str]) -> int:
     """One seed + verify + label pass, the chats in `first` taken first, stale
-    tocs with no due tail last, chats on a model the router refused skipped;
-    counts into `run`, returns how many tocs were pruned."""
+    tocs with no due tail last, chats on a model the router refused or backed off
+    (chat_topics_backoff) skipped; counts into `run`, returns how many tocs were pruned."""
     verified, chats = await pair_chats(
         db, user_id, project_id, await memory_personas(db, user_id, project_id))
     await seed_branch_tocs(db, user_id, project_id, chats)
@@ -600,10 +607,18 @@ async def _pair_pass(db, user_id: str, project_id: str, run: dict, first: set[st
                 continue
             model = None
             if what != "freeze":
+                if await backed_off(redis, chat):
+                    continue
                 model = await _labeller_model(db, chat, user_id, chat["model"])
                 if model is None or model in run["refused"]:
                     continue
+            errors, saved = run["errors"], run["saved"]
             await label_chat(db, chat, user_id, project_id, run, model)
+            # WHY per chat, not per call: a failed re-label followed by a failed tail
+            # call is one failed attempt at this chat, not two. A saved toc wins over a
+            # failed re-label — such a chat must keep gaining topics (label_chat).
+            if run["errors"] > errors or run["saved"] > saved:
+                await note_outcome(redis, chat, failed=run["saved"] == saved)
     return dropped
 
 
@@ -617,7 +632,7 @@ async def chat_topics_pair_task(ctx, user_id: str, project_id: str) -> None:
     dropped = 0
     for _ in range(CHAT_TOPICS_RERUNS):
         first |= await take_topics_first(ctx, user_id, project_id)
-        dropped += await _pair_pass(db, user_id, project_id, run, first)
+        dropped += await _pair_pass(db, ctx.get("redis"), user_id, project_id, run, first)
         # WHY: a post that lands after this check and before arq finishes the
         # job sets a flag no pass consumes (the next run clears it at start) —
         # milliseconds wide; the hourly sweep reconciles it (see the INVARIANT

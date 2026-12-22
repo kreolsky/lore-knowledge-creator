@@ -15,9 +15,10 @@ async def build_ref_map(db, *doc_ids: str | None) -> dict[str, dict]:
     if not ids:
         return {}
     rows = await db.query(
-        "SELECT meta::id(id) AS id, is_reference, parent_id, title FROM documents "
-        "WHERE meta::id(id) IN $ids AND is_reference = true AND deleted_at IS NONE",
-        {"ids": list(ids)},
+        "SELECT meta::id(id) AS id, is_reference, parent_id, title "
+        "FROM $ids.map(|$x| type::record('documents', $x)) "
+        "WHERE is_reference = true AND deleted_at IS NONE",
+        {"ids": [i for i in ids if i]},
     )
     out: dict[str, dict] = {}
     for rr in (rows or []):

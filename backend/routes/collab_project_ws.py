@@ -23,6 +23,7 @@ from collab.session import (
     ConnectedClient,
 )
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from query_stats import set_site
 from ws_utils import authenticate_project_ws
 
 from access import get_document_access
@@ -176,6 +177,7 @@ async def _route_binary_message(
 
 @router.websocket("/ws/collab/project/{project_id}")
 async def collab_project_ws(ws: WebSocket, project_id: str):
+    set_site("ws:collab")  # query_stats label for this socket's task
     # WHY: accept before the close — a close sent before accept surfaces in the browser
     # as a failed handshake (1006), and the client could not tell "reload" from a blip.
     if ws.query_params.get("proto") != str(COLLAB_PROTOCOL):

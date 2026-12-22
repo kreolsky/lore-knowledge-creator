@@ -4,7 +4,7 @@
  */
 
 import { forwardRef } from 'react';
-import { accentFill } from './fills';
+import { accentFill, dangerFill, highlightFill } from './fills';
 
 interface ButtonProps {
   variant?: 'primary' | 'ghost' | 'yellow' | 'yellow-strong' | 'dashed' | 'danger' | 'subtle' | 'highlight' | 'composer' | 'panel';
@@ -34,8 +34,7 @@ const variants: Record<string, string> = {
   // see SYSTEM: note-chat — the strong warm fill at rest: a lone note action that must
   // stand out (the public guest's "Add note" bar under the pointer).
   'yellow-strong': 'bg-[var(--warm-strong)] text-[var(--warm-ink)] hover:brightness-95',
-  danger:
-    'bg-[var(--red-fill)] text-white hover:brightness-108',
+  danger: dangerFill,
   subtle: 'bg-surface2 text-text-muted hover:bg-[var(--subtle-hover-bg)] hover:text-text',
   // SYSTEM: ui-primitives — composer selectors (model / mode / system-prompt).
   // ARCH: darker-than-field in BOTH themes via --composer-control-bg (index.css):
@@ -43,8 +42,7 @@ const variants: Record<string, string> = {
   composer: 'bg-[var(--composer-control-bg)] text-text-muted hover:bg-surface3 hover:text-text',
   // A control resting on a surface2 panel: one tone darker at rest, two on hover.
   panel: 'bg-surface3 text-text-muted hover:bg-surface4 hover:text-text',
-  highlight:
-    'bg-[var(--color-highlight-agent)] text-white hover:brightness-108',
+  highlight: highlightFill,
   dashed:
     // text-ui-base = the document-row font (13px, index.css .doc-item): the
     // dashed button is a tree row action ("Add document", section-shell back

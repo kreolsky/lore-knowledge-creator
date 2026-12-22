@@ -15,7 +15,7 @@ tools (gated first, then always-served).
 The base entries iterate the spec LISTS (READ_TOOLS + MUTATE_TOOLS) so the
 declaration never drifts from the spec constants' own order.
 """
-from artifacts import html_node_sentence
+from artifacts import artifact_enabled, html_node_sentence
 
 from agent_tools.registry import ToolEntry, register
 from agent_tools.specs.chat_recall import (
@@ -190,6 +190,9 @@ _MCP_MUTATING_DESCRIPTIONS: dict[str, str] = {
         "bytes or base64 in text (files live on nodes, not in the buffer). Remote "
         "image URLs are not supported inline; attach the file and reference it by id."
         + html_node_sentence()
+        # MCP-only: the /mcp JSON cap (1 MiB) bounds an inline page; the byte
+        # channel is bounded by the page cap instead.
+        + (" A page over ~900 KB: upload_artifact." if artifact_enabled() else "")
         + " Read-write key: applies immediately, reversible in the Lore History panel."
     ),
     "edit_table_cell": (

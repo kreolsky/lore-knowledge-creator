@@ -383,8 +383,8 @@ export class CombinedMatchIndex {
 // cell marks travel two StateEffect hops, each owned by its publisher:
 //  - setCellMarksByTable (HOST view): the index publishes the grouped per-table
 //    sets into cellMarksByTableField; cellMarksRelay (table-relays, the
-//    widgetsByWrap owner) hands each mounted widget its table's entry, and a
-//    widget mounting later — scrolled into view, or a structural rebuild —
+//    mountsByWrap reader) hands each mounted table its table's entry, and a
+//    table mounting later — scrolled into view, or a structural rebuild —
 //    pulls the same field at build time.
 //  - setCellMatches (CELL view): one cell's ranges as `cm-searchMatch` marks in
 //    cellMatchesField — mounted in editorExperience mode 'cell', so a mounted

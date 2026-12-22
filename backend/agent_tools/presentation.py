@@ -46,9 +46,9 @@ async def doc_refs(
         return {}
     rows = await db.query(
         "SELECT meta::id(id) AS id, title" + (", content" if with_content else "")
-        + " FROM documents WHERE project_id = $pid "
-        "AND meta::id(id) IN $ids AND deleted_at IS NONE",
-        {"pid": project_id, "ids": unique},
+        + " FROM $ids.map(|$x| type::record('documents', $x)) WHERE project_id = $pid "
+        "AND deleted_at IS NONE",
+        {"pid": project_id, "ids": [i for i in unique if i]},
     ) or []
     refs: dict[str, dict] = {}
     for row in rows:

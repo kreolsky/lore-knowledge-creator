@@ -17,6 +17,7 @@
 
 import { useEffect } from 'react';
 import { create } from 'zustand';
+import { trackActions } from '../telemetry/last-activity';
 import { off, on } from '../events';
 import { t } from '../i18n';
 import { useAppStore } from './app-store';
@@ -95,6 +96,7 @@ export const useInboxStore = create<InboxState>((set, get) => ({
 
   getToggles: (projectId, documentId) => get().toggles[`${projectId}:${documentId}`] ?? null,
 }));
+trackActions('inbox', useInboxStore);
 
 // The summary counts keys are plural ('notes'/'refs'); the read call's kind
 // is singular ('note'/'ref') — one mapping, here, at the seam.

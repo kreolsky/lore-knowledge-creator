@@ -1,4 +1,4 @@
-/** Host-view relays into mounted table widgets: find marks, link context, find navigation. */
+/** Host-view relays into mounted tables: find marks, link context, find navigation. */
 import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import { linkContextChanged } from './effects';
 import {
@@ -9,7 +9,9 @@ import {
   type MatchRange,
 } from '../find-matches';
 import type { RowId, ColId } from './table-block-model';
-import { findTableWidget, widgetsByWrap } from './table-widget-registry';
+import { findTableMount, mountsByWrap } from './table-widget-registry';
+import { dropCellEditors, rerenderLazyCells } from './table-mount';
+import { revealCellMatch } from './table-mount-cells';
 
 /** Shared empty per-table marks entry — the relay's "this table has no match". */
 export const NO_CELL_MARKS: ReadonlyMap<string, readonly MatchRange[]> = new Map();
@@ -25,11 +27,11 @@ export function sameRanges(a: readonly MatchRange[] | undefined, b: readonly Mat
 /**
  * Relay: the combined find index published per-cell marks on the host
  * (`setCellMarksByTable` → `cellMarksByTableField`) — hand each mounted table
- * widget its table's entry. Same shape as cellLinkContextRelay: the index owns
- * the data, the widget owns its cells. Widgets mounting later pull the same
+ * its table's entry. Same shape as cellLinkContextRelay: the index owns
+ * the data, the mount owns its cells. Tables mounting later pull the same
  * field at build time (cellMarksFor), so the relay only covers updates.
  * `currentCellMatchField` (the panel's CURRENT cell match) rides the same fan-out:
- * each widget gets its own table's entry, every other widget gets null.
+ * each mount gets its own table's entry, every other mount gets null.
  */
 export const cellMarksRelay = ViewPlugin.define((view: EditorView) => ({
   update(update: ViewUpdate) {
@@ -44,10 +46,10 @@ export const cellMarksRelay = ViewPlugin.define((view: EditorView) => ({
     const byTable = marks ? update.state.field(cellMarksByTableField, false) : null;
     const cur = current ? update.state.field(currentCellMatchField, false) : undefined;
     for (const wrap of view.dom.querySelectorAll<HTMLElement>('.cm-table-block-wrap')) {
-      const widget = widgetsByWrap.get(wrap);
-      if (!widget) continue;
-      if (byTable) widget.applyCellMarks(byTable.get(widget.tableId) ?? NO_CELL_MARKS);
-      if (current) widget.applyCurrentCellMatch(cur && cur.tableId === widget.tableId ? cur : null);
+      const mount = mountsByWrap.get(wrap);
+      if (!mount) continue;
+      if (byTable) mount.painter.applyCellMarks(byTable.get(mount.tableId) ?? NO_CELL_MARKS);
+      if (current) mount.painter.applyCurrentCellMatch(cur && cur.tableId === mount.tableId ? cur : null);
     }
   },
 }));
@@ -59,7 +61,7 @@ const nextFrame = (): Promise<void> =>
  * Reveal one find match inside a table cell — the Find panel's navigation path
  * (see FindReplacePanel). Resolves true when the match was reached (mounted +
  * selected after measure, or scrolled-to static), false when it is gone (an
- * orphan anchor, or the widget could not mount after the scroll). Off-viewport
+ * orphan anchor, or the table could not mount after the scroll). Off-viewport
  * tables are brought in first: scroll the host to the anchor, give CM6 a frame
  * to mount the widget DOM, then reach through it.
  */
@@ -67,20 +69,20 @@ export async function revealCellMatchInView(
   view: EditorView,
   match: { tableId: string; rowId: RowId; colId: ColId; from: number; to: number },
 ): Promise<boolean> {
-  let widget = findTableWidget(view, match.tableId);
-  if (!widget) {
+  let mount = findTableMount(view, match.tableId);
+  if (!mount) {
     const anchor = collectAnchorSpans(view.state.doc.toString()).find(a => a.id === match.tableId);
     if (!anchor) return false; // orphan anchor — no table to reach
     view.dispatch({ effects: EditorView.scrollIntoView(anchor.from, { y: 'center' }) });
     await nextFrame();
-    widget = findTableWidget(view, match.tableId);
-    if (!widget) return false;
+    mount = findTableMount(view, match.tableId);
+    if (!mount) return false;
   }
-  // The relay may have run before this widget's DOM existed (the scroll just
+  // The relay may have run before this table's DOM existed (the scroll just
   // mounted it) — re-apply the host's current cell match; idempotent.
   const cur = view.state.field(currentCellMatchField, false);
-  widget.applyCurrentCellMatch(cur && cur.tableId === match.tableId ? cur : null);
-  return widget.revealCellMatch(match.rowId, match.colId, match.from, match.to);
+  mount.painter.applyCurrentCellMatch(cur && cur.tableId === match.tableId ? cur : null);
+  return revealCellMatch(mount, match.rowId, match.colId, match.from, match.to);
 }
 
 /** Relays a host's embed-map refresh (`linkContextChanged`, dispatched to the host view
@@ -93,7 +95,8 @@ export const cellLinkContextRelay = ViewPlugin.define((view) => ({
       // WHY a microtask: dropping a focused cell publishes the focus slot, and its subscribers must not run inside this host's update.
       queueMicrotask(() => {
         for (const wrap of view.dom.querySelectorAll<HTMLElement>('.cm-table-block-wrap')) {
-          widgetsByWrap.get(wrap)?.dropCellEditors();
+          const mount = mountsByWrap.get(wrap);
+          if (mount) dropCellEditors(mount);
         }
       });
     }
@@ -104,7 +107,8 @@ export const cellLinkContextRelay = ViewPlugin.define((view) => ({
     // WHY the lazy placeholders too: they are copies rendered once, so a cell image whose
     // URL reached the map after the table rendered (a cold open) stayed blank until clicked.
     for (const wrap of view.dom.querySelectorAll<HTMLElement>('.cm-table-block-wrap')) {
-      widgetsByWrap.get(wrap)?.rerenderLazyCells();
+      const mount = mountsByWrap.get(wrap);
+      if (mount) rerenderLazyCells(mount);
     }
   },
 }));

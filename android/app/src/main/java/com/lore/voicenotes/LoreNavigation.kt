@@ -47,7 +47,7 @@ import com.lore.voicenotes.ui.history.PlayerBarViewModel
 import com.lore.voicenotes.ui.history.TranscriptionDetailScreen
 import com.lore.voicenotes.ui.record.RecordScreen
 import com.lore.voicenotes.ui.settings.SettingsScreen
-import com.lore.voicenotes.ui.theme.LoreAccentText
+import com.lore.voicenotes.ui.theme.LocalAccent
 import com.lore.voicenotes.ui.theme.LoreBg
 import com.lore.voicenotes.ui.theme.LoreRed
 import kotlinx.serialization.Serializable
@@ -207,7 +207,7 @@ private fun HistoryTabBadge(state: NavBadgeState) {
             Modifier
                 .offset(x = (-1).dp, y = (-3).dp)
                 .size(7.dp)
-                .background(LoreAccentText, CircleShape)
+                .background(LocalAccent.current.onDark, CircleShape)
                 .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
         )
     }

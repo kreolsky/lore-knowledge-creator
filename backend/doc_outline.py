@@ -99,8 +99,8 @@ async def refresh_outline(entity_id: str) -> None:
 
     db = await get_db()
     rows = await db.query(
-        "SELECT meta::id(id) AS id, title, content, outline, outline_hidden FROM documents "
-        "WHERE meta::id(id) = $id AND deleted_at IS NONE",
+        "SELECT meta::id(id) AS id, title, content, outline, outline_hidden "
+        "FROM type::record('documents', $id) WHERE deleted_at IS NONE",
         {"id": entity_id},
     )
     if not isinstance(rows, list) or not rows:

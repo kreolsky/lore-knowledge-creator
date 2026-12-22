@@ -10,7 +10,7 @@
 // would not fire here), translate coords via posAtCoords, place the caret, then
 // emulate drag-select by tracking mousemove until mouseup.
 
-import { ViewPlugin, EditorView } from '@codemirror/view';
+import { ViewPlugin } from '@codemirror/view';
 import { EditorSelection } from '@codemirror/state';
 
 export const paddingClickFocus = ViewPlugin.define((view) => {

@@ -34,6 +34,7 @@ const ICON_SIZE = 15;
 interface ImageAnchor {
   left: number;
   top: number;
+  bottom: number;
 }
 
 interface ImagePanel {
@@ -87,8 +88,26 @@ function readPanel(view: EditorView): ImagePanel | null {
     renderedWidth: embed ? Math.round(rect.right - rect.left) : null,
     fileUrl,
     downloadName,
-    anchor: { left: rect.left, top: rect.top },
+    anchor: { left: rect.left, top: rect.top, bottom: rect.bottom },
   };
+}
+
+/**
+ * Pins the bar inside the image's top-left corner, clamped to the editor's
+ * visible box (not the window).
+ * WHY the scroller box: clamped to the window, an image scrolled under the
+ * page header pinned the bar ON TOP of the header/toolbars. Within the box
+ * the bar rides the visible part of the image and hides once it has none.
+ */
+function placeBar(el: HTMLElement, anchor: ImageAnchor, scroller: HTMLElement): void {
+  const box = scroller.getBoundingClientRect();
+  const top = Math.max(box.top, 0) + 6;
+  const bottom = Math.min(box.bottom, window.innerHeight) - 6;
+  el.style.visibility = anchor.bottom > top && anchor.top < bottom ? '' : 'hidden';
+  const x = Math.max(8, Math.min(anchor.left + 6, window.innerWidth - el.offsetWidth - 8));
+  const y = Math.max(top, Math.min(anchor.top + 6, bottom - el.offsetHeight));
+  el.style.left = `${x}px`;
+  el.style.top = `${y}px`;
 }
 
 export default function ImageToolbar() {
@@ -185,16 +204,11 @@ export default function ImageToolbar() {
     return () => document.removeEventListener('mousedown', onDown, true);
   }, [panel, hide, getEditorView]);
 
-  // Final position post-measure: inside the image's top-left corner, clamped
-  // to the viewport.
+  // Final position post-measure.
   useLayoutEffect(() => {
-    const el = barRef.current;
-    if (!panel || !el) return;
-    const x = Math.max(8, Math.min(panel.anchor.left + 6, window.innerWidth - el.offsetWidth - 8));
-    const y = Math.max(8, Math.min(panel.anchor.top + 6, window.innerHeight - el.offsetHeight - 8));
-    el.style.left = `${x}px`;
-    el.style.top = `${y}px`;
-  }, [panel, sizeError]);
+    const scroller = getEditorView()?.scrollDOM;
+    if (panel && barRef.current && scroller) placeBar(barRef.current, panel.anchor, scroller);
+  }, [panel, sizeError, getEditorView]);
 
   const view = getEditorView();
   if (!panel || !view || !canEdit) return null;

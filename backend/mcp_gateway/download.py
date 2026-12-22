@@ -1,4 +1,5 @@
-"""MCP get_file — signed-URL transport for a node's stored file bytes (download).
+"""MCP get_file + get_artifact_source — signed-URL transport for a node's stored
+file bytes and an html page's whole source (download).
 
 # D4: the byte channel is symmetric — attach_file
 # mints an upload URL, get_file mints a download URL. The tool mints a short-lived
@@ -74,4 +75,53 @@ def verify_download_token(token: str) -> str:
     return ref_id
 
 
-__all__ = ["mint_download_token", "verify_download_token"]
+_ARTIFACT_SOURCE_KIND = "mcp_artifact_source"
+_SOURCE_INVALID = "Source link invalid or expired"
+
+
+async def mint_artifact_source_token(document_id: str, sha256: str) -> tuple[str, str]:
+    """Mint a short-lived JWT binding one html page AND the sha256 of the
+    source the mint saw. Returns (token, iso_expires).
+
+    The serve route answers the live source only while it still hashes to
+    `sha256` — the URL delivers exactly the bytes the tool call promised, or a
+    named 409, never a newer body under the old hash. TTL as mint_download_token.
+    """
+    ttl = await settings.get("MCP_DOWNLOAD_TOKEN_TTL_S")
+    now = datetime.now(timezone.utc)
+    exp = now + timedelta(seconds=ttl)
+    token = jwt.encode(
+        {"kind": _ARTIFACT_SOURCE_KIND, "document_id": document_id,
+         "sha256": sha256, "exp": exp, "iat": now},
+        SECRET_KEY,
+        algorithm=ALGORITHM,
+    )
+    return token, exp.isoformat()
+
+
+def verify_artifact_source_token(token: str) -> tuple[str, str]:
+    """Verify a page-source token → (document_id, sha256). Uniform 403 on any
+    failure, like verify_download_token."""
+    try:
+        payload = jwt.decode(
+            token, SECRET_KEY, algorithms=[ALGORITHM],
+            options={"require": ["exp"]},
+        )
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=403, detail=_SOURCE_INVALID)
+    # INVARIANT(security): reject any token whose kind is not mcp_artifact_source.
+    # Why: every MCP byte token is signed with the SAME key — a get_file token
+    # must never read a page source here, nor a source token a stored file there.
+    if payload.get("kind") != _ARTIFACT_SOURCE_KIND:
+        raise HTTPException(status_code=403, detail=_SOURCE_INVALID)
+    document_id, sha256 = payload.get("document_id"), payload.get("sha256")
+    if not (isinstance(document_id, str) and document_id
+            and isinstance(sha256, str) and sha256):
+        raise HTTPException(status_code=403, detail=_SOURCE_INVALID)
+    return document_id, sha256
+
+
+__all__ = [
+    "mint_artifact_source_token", "mint_download_token",
+    "verify_artifact_source_token", "verify_download_token",
+]

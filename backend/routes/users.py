@@ -262,7 +262,7 @@ async def _names_of(db: AsyncSurreal, ids: set[str | None]) -> dict[str, str]:
     if not wanted:
         return {}
     rows = await db.query(
-        "SELECT meta::id(id) AS uid, name FROM users WHERE meta::id(id) IN $ids",
+        "SELECT meta::id(id) AS uid, name FROM $ids.map(|$x| type::record('users', $x))",
         {"ids": wanted},
     )
     return {r["uid"]: r["name"] for r in (rows or [])}

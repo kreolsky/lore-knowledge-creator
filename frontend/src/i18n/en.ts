@@ -1230,6 +1230,7 @@ export const en = {
   // instance settings + skills admin
   settingsModels: 'Models & APIs',
   settingsAgent: 'Agent',
+  settingsMemory: 'Memory',
   settingsTools: 'Tools',
   settingsSearch: 'Search',
   settingsStorage: 'Storage & Jobs',

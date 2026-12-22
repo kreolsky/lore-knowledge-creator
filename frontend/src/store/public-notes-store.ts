@@ -12,6 +12,7 @@
  * nudge (usePublicDocSocket) and after every own write; nothing here is optimistic.
  */
 import { create } from 'zustand';
+import { trackActions } from '../telemetry/last-activity';
 import {
   publicNotesByDoc, publicDocumentByDoc, createPublicNote, replyPublicNote,
   deletePublicNoteMessage, deletePublicNote, type PublicNote, type PublicNoteSelection,
@@ -275,6 +276,7 @@ export const usePublicNotesStore = create<PublicNotesState>((set, get) => ({
     set({ ...INITIAL, authorName: get().authorName });
   },
 }));
+trackActions('publicNotes', usePublicNotesStore);
 
 /** A guest may note here: comments are on, and the editor shows the document itself. */
 export function publicCanNote(): boolean {

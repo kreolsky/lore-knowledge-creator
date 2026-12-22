@@ -60,7 +60,7 @@ from page_lock import locked_doc_ids
 
 import event_bus
 from db import get_db
-from db.tree import get_descendant_ids
+from db.tree import get_subtrees_ids
 from scope import resolve_search_subtree
 
 logger = logging.getLogger(__name__)
@@ -238,17 +238,16 @@ TRASH_FOLDER_TITLE = ".trash"
 
 
 async def _trashed_ids(db, project_id: str) -> set[str]:
-    """Ids of every live `.trash` folder of the project and of its descendants."""
+    """Ids of every live `.trash` folder of the project and of its descendants.
+
+    No `.trash` folder ⇒ no tree read at all; otherwise ONE project tree read
+    for every folder (get_subtrees_ids)."""
     folders = await db.query(
-        "SELECT meta::id(id) AS id FROM documents WHERE project_id = $pid "
+        "SELECT VALUE meta::id(id) FROM documents WHERE project_id = $pid "
         "AND title = $title AND deleted_at IS NONE",
         {"pid": project_id, "title": TRASH_FOLDER_TITLE},
     ) or []
-    hidden: set[str] = set()
-    for folder in folders:
-        hidden.add(folder["id"])
-        hidden.update(await get_descendant_ids(folder["id"], project_id))
-    return hidden
+    return await get_subtrees_ids(folders, project_id)
 
 
 def _json_equal(stored, wanted) -> bool:

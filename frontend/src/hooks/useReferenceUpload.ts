@@ -92,9 +92,10 @@ export function useReferenceUpload() {
               media_type: status.media_type || ref.media_type,
             });
           }
-        } catch (err: any) {
+        } catch (err) {
           hasError = true;
-          if (err?.status === 401 || err?.status === 403) {
+          const status = (err as { status?: unknown } | null)?.status;
+          if (status === 401 || status === 403) {
             useAppStore.getState().showToast(t('failedToPollReference'), 'error');
           }
         }

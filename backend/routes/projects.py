@@ -12,7 +12,7 @@ from model_access import PUBLIC_SUBJECT, own_group_subject, user_subjects
 from project_members_service import group_member_ids
 from share_guard import system_root_id
 from sort_keys import key_between
-from surrealdb import AsyncSurreal
+from surrealdb import AsyncSurreal, RecordID
 from textmatch import FTS_SCORE_SQL, anchor_pattern, fts_any_token_pred, fts_operand
 
 from access import (
@@ -126,7 +126,7 @@ async def _enrich_projects(db: AsyncSurreal, projects: list[dict], user: dict, m
         # WHY: owner ids are bound, never embedded — one malformed stored owner_id must
         # not fail the list.
         owner_rows = await db.query(
-            "SELECT meta::id(id) AS uid, name FROM users WHERE meta::id(id) IN $ids",
+            "SELECT meta::id(id) AS uid, name FROM $ids.map(|$x| type::record('users', $x))",
             {"ids": owner_ids},
         )
         owner_map = {r["uid"]: r["name"] for r in (owner_rows or [])}
@@ -595,8 +595,10 @@ async def search_documents(
     scope_clause = ""
     scope_params: dict = {}
     if under_allowed is not None:
-        scope_clause = "AND meta::id(id) IN $allowed "
-        scope_params = {"allowed": list(under_allowed)}
+        # Bound RecordIDs, as the agent search's scope (WHY + timings: _candidate_sql
+        # in agent/search_exec.py) — FROM stays the table for the full-text index.
+        scope_clause = "AND id IN $allowed "
+        scope_params = {"allowed": [RecordID("documents", i) for i in sorted(under_allowed)]}
 
     # ARCH(match-count): every returned card is ANCHORED — match_count counts the
     # anchor pattern (whole query verbatim, else the snippet-anchor ladder

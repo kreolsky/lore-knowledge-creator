@@ -27,7 +27,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
   // top-level sibling that bypassed this gate entirely, so a locked member's
   // document stayed reachable at its canonical URL (lessons/2026-03-20-security
   // -review-pin-lock.md). Moving /docs/:id out from under this gate reopens that
-  // hole — Layout.test.tsx pins it.
+  // hole — Layout.test.tsx pins it. The lock also survives a reload / new tab via the
+  // per-user flag (operator 2026-12-20; session-slice writeScreenLock).
   if (pinLocked) return <PinLockScreen />;
   if (inEditorShell) {
     return (

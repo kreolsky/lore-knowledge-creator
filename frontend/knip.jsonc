@@ -3,6 +3,8 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "project": ["src/**/*.{ts,tsx,js,css}"],
   // WHY: hand-kept declarations of the committed dsh bundles; tsc resolves them through
-  // the `.js` import beside them, which knip does not follow to the `.d.ts`.
-  "ignore": ["src/dsh/*.d.ts"]
+  // the `.js` import beside them, which knip does not follow to the `.d.ts`. The bundles
+  // themselves are generated upstream (read-only): their JSDoc `import('mdast')` types read
+  // as unlisted dependencies and unresolved imports, noise that would hide a real hit.
+  "ignore": ["src/dsh/*.d.ts", "src/dsh/*.js"]
 }

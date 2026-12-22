@@ -15,7 +15,7 @@ import {
   assembleTurnPrompt, catalogServedNames, computeActiveTools, computeCoreTools, disabledPackTools,
   frameSkillBody, parseSkillEntries,
   loreSkillProvider, LORE_SKILL_PROVIDER, parseSkillDoc, resolveSkillCatalog,
-  restrictDenyNames, restoreActivatedSkills, SKILL_FILES_SENTENCE, skillEntryMatches,
+  restoreActivatedSkills, SKILL_FILES_SENTENCE, skillEntryMatches,
   skillLoadCallName, skillLoadResultName, skillsDelta, splitVisibleSkills, withheldPackTools,
   type ResolvedSkill,
 } from '../src/skills.ts'
@@ -336,8 +336,8 @@ test('disabled skill: its pack is withheld from served, so neither core nor load
   assert.deepEqual([...withheld], ['get_memory_facts'], 'a tool an enabled pack lists stays loadable')
   const served = new Set([...payload].filter((n) => !withheld.has(n)))
   assert.deepEqual(computeCoreTools(served, skills), ['search_materials'])
-  const deny = restrictDenyNames(payload, served, skills, new Set(['other']))
-  assert.deepEqual(deny, ['get_memory_facts'], 'the disabled pack tool is denied even with every skill active')
+  assert.deepEqual(computeActiveTools(served, skills, new Set(['other'])).sort(), ['search_materials', 'shared_tool'],
+    'the disabled pack tool stays inactive even with every skill active')
   // A live project copy of the disabled name overrides it — nothing withheld.
   const overridden = WIRE([{ location: 'p', content: doc('name: memory\ndescription: d\ntools:\n  - get_memory_facts\n') }],
     wire.shipped, [], ['memory'])
@@ -415,111 +415,46 @@ test('a hidden skill\'s pack is withheld; a tool a visible skill also lists stay
   assert.deepEqual([...served].sort(), ['attach_file', 'edit_document', 'read_document'])
   assert.deepEqual(computeCoreTools(served, persona.visible), [], 'the core stays empty')
   // Forged activations of hidden skills lift nothing: a hidden pack's tools
-  // stay denied beside the visible-but-unactivated packs' own.
-  const deny = restrictDenyNames(payload, served, persona.visible, new Set(['tables', 'main-config']))
-  assert.deepEqual(deny, [
-    'attach_file', 'create_table', 'edit_document', 'list_secrets', 'read_document', 'save_skill'])
-  const live = restrictDenyNames(
-    payload, served, persona.visible, new Set(['main-read', 'main-edit', 'main-files', 'tables', 'main-config']))
-  assert.deepEqual(live, ['create_table', 'list_secrets', 'save_skill'],
-    'hidden tools stay denied even under a forged activation')
+  // stay inactive beside the visible-but-unactivated packs' own.
+  assert.deepEqual(computeActiveTools(served, persona.visible, new Set(['tables', 'main-config'])), [])
+  const live = computeActiveTools(
+    served, persona.visible, new Set(['main-read', 'main-edit', 'main-files', 'tables', 'main-config']))
+  assert.deepEqual(live.sort(), ['attach_file', 'edit_document', 'read_document'],
+    'hidden tools stay inactive even under a forged activation')
 })
 
-// ─── restrictDenyNames: the dsh served/inactive split ────────────────────────
+// ─── computeActiveTools: core + activated packs, served-clipped ───────────────
 
-test('unactivated pack tools are denied; activated ones are not', () => {
-  const registered = new Set(['search_materials', 'web_search', 'consolidate_memory'])
-  const deny = restrictDenyNames(registered, registered,
+test('unactivated pack tools are inactive; activated ones are active', () => {
+  const served = new Set(['search_materials', 'web_search', 'consolidate_memory'])
+  const active = computeActiveTools(served,
     [skill('web-search', ['web_search']), skill('memory-consolidation', ['consolidate_memory'])],
     new Set(['memory-consolidation']))
-  assert.deepEqual(deny, ['web_search'])
+  assert.deepEqual(active.sort(), ['consolidate_memory', 'search_materials'])
 })
 
-test('names not registered are dropped (tools.restrict fails loud on unknowns)', () => {
-  const registered = new Set(['web_search'])
-  const deny = restrictDenyNames(registered, registered,
-    [skill('drift', ['ghost_tool', 'web_search'])], new Set())
-  assert.deepEqual(deny, ['web_search'])
-})
-
-test('no skills → nothing denied (every served tool active)', () => {
-  assert.deepEqual(restrictDenyNames(new Set(['a']), new Set(['a']), [], new Set()), [])
-})
-
-test('a tool another session registered but THIS turn does not serve is denied', () => {
-  const registered = new Set(['web_search', 'stale_proxy'])
-  const served = new Set(['web_search'])
-  // web_search is an UNACTIVATED pack tool here, so it denies alongside the
-  // unserved stale proxy — the served clip only bounds the ACTIVE half.
-  assert.deepEqual(
-    restrictDenyNames(registered, served, [skill('web-search', ['web_search'])], new Set()),
-    ['stale_proxy', 'web_search'],
-  )
-  // Activated, the pack tool frees; the stale proxy stays denied.
-  assert.deepEqual(
-    restrictDenyNames(registered, served, [skill('web-search', ['web_search'])], new Set(['web-search'])),
-    ['stale_proxy'],
-  )
+test('no skills → every served tool active', () => {
+  assert.deepEqual(computeActiveTools(new Set(['a']), [], new Set()), ['a'])
 })
 
 test('a pack tool SHARED with an inactive skill is freed by activation', () => {
-  const registered = new Set(['sandbox_bash', 'web_search', 'net_probe'])
   const served = new Set(['sandbox_bash', 'web_search', 'net_probe'])
   const skills = [
     skill('web-search', ['web_search', 'sandbox_bash']),
     skill('net-probe', ['net_probe', 'sandbox_bash']),
   ]
-  // No activation: every pack tool denied (the shared sandbox_bash included).
-  assert.deepEqual(
-    restrictDenyNames(registered, served, skills, new Set()),
-    ['net_probe', 'sandbox_bash', 'web_search'],
-  )
-  // Activating ONE frees the shared tool AND its pack sibling.
-  assert.deepEqual(
-    restrictDenyNames(registered, served, skills, new Set(['web-search'])),
-    ['net_probe'],
-  )
-})
-
-test("activation frees the shared tool; the inactive pack's other tool stays denied", () => {
-  const registered = new Set(['sandbox_bash', 'web_search', 'net_probe'])
-  const served = new Set(['sandbox_bash', 'web_search', 'net_probe'])
-  const skills = [
-    skill('web-search', ['web_search', 'sandbox_bash']),
-    skill('net-probe', ['net_probe', 'sandbox_bash']),
-  ]
-  assert.deepEqual(
-    restrictDenyNames(registered, served, skills, new Set(['net-probe'])),
-    ['web_search'],
-  )
+  assert.deepEqual(computeActiveTools(served, skills, new Set()), [], 'no activation: every pack tool inactive')
+  assert.deepEqual(computeActiveTools(served, skills, new Set(['web-search'])).sort(), ['sandbox_bash', 'web_search'],
+    'activating ONE frees the shared tool AND its pack sibling')
+  assert.deepEqual(computeActiveTools(served, skills, new Set(['net-probe'])).sort(), ['net_probe', 'sandbox_bash'],
+    "the inactive pack's other tool stays inactive")
 })
 
 test('an ACTIVATED skill cannot conjure an unserved pack tool back', () => {
-  const registered = new Set(['web_search'])
   const served = new Set(['web_search'])
   assert.deepEqual(computeActiveTools(
     served, [skill('web-search', ['web_search', 'ghost_tool'])], new Set(['web-search']),
   ).sort(), ['web_search'])
-})
-
-test('INVARIANT: deny and active partition registered exactly — ONE formula, both consumers', () => {
-  const registered = new Set(['search_materials', 'sandbox_bash', 'web_search', 'net_probe', 'stale_proxy'])
-  const served = new Set(['search_materials', 'sandbox_bash', 'web_search', 'net_probe'])
-  const skills = [
-    skill('web-search', ['web_search', 'sandbox_bash']),
-    skill('net-probe', ['net_probe']),
-    skill('stale', ['stale_tool']),
-  ]
-  const activated = new Set(['web-search'])
-  const active = computeActiveTools(served, skills, activated)
-  const deny = restrictDenyNames(registered, served, skills, activated)
-  for (const n of registered) {
-    assert.ok(active.includes(n) !== deny.includes(n),
-      `${n} must sit in exactly one of active/deny`)
-  }
-  assert.deepEqual([...deny, ...active].sort(), [...registered].sort())
-  assert.deepEqual([...active].sort(), ['sandbox_bash', 'search_materials', 'web_search'])
-  assert.deepEqual(deny, ['net_probe', 'stale_proxy'])
 })
 
 // ─── restore: the dsh session log is the activation store ────────────────────

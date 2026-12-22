@@ -30,7 +30,7 @@ import settings
 from agent.collab_writes import create_document_via_collab
 from agent.context import get_agent_context, owned_session_row
 from api_key_auth import agent_author_name
-from artifacts import ARTIFACT_MEDIA_TYPE, assert_artifact_creatable
+from artifacts import ARTIFACT_MEDIA_TYPE, HTML_SUFFIXES, assert_artifact_creatable
 
 # docx_convert is a stateless leaf (imports only config + httpx) — importing it at
 # module level matches routes.files and keeps `post_docx_to_converter` patchable by
@@ -378,9 +378,6 @@ async def _create_binary_reference(
     return {"status": "applied", "reference_id": ref_id, "document_id": ref_id}
 
 
-_HTML_SUFFIXES = (".html", ".htm")
-
-
 async def _import_html_page(
     text: str, *, is_reference: bool, title: str, parent_id: str | None,
     project_id: str, user: dict, scope_root: str | None,
@@ -595,7 +592,7 @@ async def tool_import_file(
     # instead of degrading silently. Gated here, not in _import_document: the
     # executor is shared with the upload widget, whose .html behaviour this
     # tool's page route must not change.
-    if content is not None and filename.strip().lower().endswith(_HTML_SUFFIXES):
+    if content is not None and filename.strip().lower().endswith(HTML_SUFFIXES):
         return await _import_html_page(
             content, is_reference=is_reference,
             title=(body.title or "").strip() or _default_title(filename),

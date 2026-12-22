@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
+import type { User } from '../types';
 
 type Cache = typeof import('./recording-cache');
 
@@ -28,7 +29,8 @@ async function freshModule(): Promise<void> {
   // toasts through; swap its showToast for a spy.
   const { useAppStore } = await import('../store/app-store');
   toastSpy = vi.fn<ShowToast>(() => undefined);
-  useAppStore.setState({ showToast: toastSpy });
+  // The cache owns each take by the signed-in user — no user, no cache.
+  useAppStore.setState({ showToast: toastSpy, currentUser: { user_id: 'u1' } as User });
 }
 
 beforeEach(async () => { await freshModule(); });

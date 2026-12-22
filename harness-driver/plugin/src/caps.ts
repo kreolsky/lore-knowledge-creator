@@ -252,43 +252,40 @@ export async function resolveModelCaps(
 // ── The pi-ai effort-level vocabulary ─────────────────────────────────────────
 //
 // # INVARIANT: this vocabulary is the TWIN of the backend picker filter
-//   (PI_AI_EFFORT_LEVELS + _EFFORT_SYNONYMS in backend/routes/chat/
-//   models_catalog.py). Why: the picker must never offer a level the adapter
-//   would refuse — pi-ai fails an undeclared level with
-//   UNSUPPORTED_REASONING_EFFORT before network I/O — and the adapter must
-//   never declare a level the picker did not offer. The two sets move in ONE
-//   commit or turns start dying at the seam. An offer is nameable iff it
-//   names a level beyond `off`: pi-ai refuses an off-only declaration and a
-//   failed catalog resolution takes the WHOLE provider route out, so an
-//   off-only offer declares nothing — the model runs non-reasoning and its
-//   turns die one-model-loud, never route-wide.
+//   (PI_AI_EFFORT_LEVELS in backend/routes/chat/models_catalog.py). Why: the
+//   picker must never offer a level the adapter would refuse — pi-ai fails an
+//   undeclared level with UNSUPPORTED_REASONING_EFFORT before network I/O —
+//   and the adapter must never declare a level the picker did not offer. The
+//   two sets move in ONE commit or turns start dying at the seam.
+// # INVARIANT: `off` is never declared — neither a literal `off` nor a gateway
+//   synonym such as `none`. Why: pi-ai's openai-completions request builder
+//   sends the declared off value whenever a turn carries NO effort, so a
+//   declared `off: none` turned every Default turn into Off on the wire — and
+//   gemini/flash (Gemini 3.7 Flash via OpenRouter) answers `none` with "Thinking
+//   level MINIMAL is not supported" (2026-12-20). Default must mean "no
+//   reasoning field, the provider decides"; an Off choice cannot coexist with
+//   that in pi-ai, so it is not offered.
 
-/** pi-ai's canonical level names — the KEY space of a reasoningEfforts
- * declaration. The VALUE (wire spelling) is the gateway's own. */
+/** pi-ai's level names Lore may declare — the KEY space of a reasoningEfforts
+ * declaration (pi-ai's `off` excluded, see the INVARIANT above). The VALUE
+ * (wire spelling) is the gateway's own. */
 export const PI_AI_EFFORT_LEVELS: readonly string[] = [
-  'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max',
+  'minimal', 'low', 'medium', 'high', 'xhigh', 'max',
 ]
 
-/** Gateway level spellings outside pi-ai's set that still name a level
- * (key = gateway spelling, value = the pi-ai level it means). */
-const EFFORT_SYNONYMS: Readonly<Record<string, string>> = { none: 'off' }
-
-/** The pi-ai level KEY for a gateway effort spelling, or null when pi-ai
+/** The pi-ai level KEY for a gateway effort spelling, or null when Lore
  * cannot name it (never offered, never declared). */
 export function piAiEffortKey(gatewayLevel: string): string | null {
-  if (PI_AI_EFFORT_LEVELS.includes(gatewayLevel)) return gatewayLevel
-  return EFFORT_SYNONYMS[gatewayLevel] ?? null
+  return PI_AI_EFFORT_LEVELS.includes(gatewayLevel) ? gatewayLevel : null
 }
 
 /** The reasoningEfforts declaration for one model's advertised levels: pi-ai
- * key → the gateway's wire spelling (identity for pi-ai's own names, e.g.
- * `none` → `off: none` — Off offered, the wire carries the gateway's word).
- * A level pi-ai cannot name is dropped with one log line per model — never
+ * key → the gateway's wire spelling (identity). A level Lore cannot name —
+ * `off`/`none` included — is dropped with one log line per model: never
  * offered; the twin backend filter keeps it out of the picker too. undefined
- * for an empty offer (an entry without the field does not reason) and for an
- * offer naming no level beyond `off`: pi-ai refuses an off-only declaration
- * and a failed catalog resolution takes the whole provider route out, so the
- * model runs non-reasoning instead. */
+ * when nothing nameable is left (an entry without the field does not reason;
+ * an empty declaration is one pi-ai refuses, and a failed catalog resolution
+ * takes the whole provider route out) — the model runs non-reasoning. */
 export function reasoningEffortsDeclaration(
   levels: readonly string[], model: string,
 ): Record<string, string> | undefined {
@@ -303,17 +300,11 @@ export function reasoningEffortsDeclaration(
     }
     decl[key] = level
   }
-  if (!Object.keys(decl).some((k) => k !== 'off')) {
-    console.error(`[lore-caps] effort offer of ${model} names no pi-ai level `
-      + `beyond off${dropped.length > 0 ? ` (${dropped.map((l) => `"${l}"`).join(', ')} unnameable)` : ''} `
-      + '— pi-ai refuses an off-only declaration, the model runs non-reasoning')
-    return undefined
-  }
   if (dropped.length > 0) {
     console.error(`[lore-caps] effort level${dropped.length > 1 ? 's' : ''} `
-      + `${dropped.map((l) => `"${l}"`).join(', ')} of ${model} has no pi-ai key — not offered`)
+      + `${dropped.map((l) => `"${l}"`).join(', ')} of ${model} not declarable — not offered`)
   }
-  return decl
+  return Object.keys(decl).length > 0 ? decl : undefined
 }
 
 /** Test seam: drop the TTL caches + any in-flight fetches. */

@@ -43,7 +43,7 @@
  * distinct, so the next pass is a no-op.
  */
 import type { Extension, Transaction } from '@codemirror/state';
-import { ViewPlugin, type ViewUpdate, EditorView } from '@codemirror/view';
+import { ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import { ySyncAnnotation } from 'y-codemirror.next';
 import * as Y from 'yjs';
 import { entityYdoc, getActiveHandle } from '../../../editor/active-editor';

@@ -184,9 +184,16 @@
 - id: fs-observation-policy
   disabled: true
 # The working-directory registry stays (dsh-base: the subagent catalog folds
-# through it); its model-facing `working_directory` tool serves a local FS
-# this composition has none of.
-- id: tool-working-directory
+# through it); its prompt section names a local FS path this composition has
+# none of, so the context plugin is off.
+- id: working-directory-context
+  disabled: true
+# CLI sign-in to the public DeepSeek API and upstream-shipped skills: Lore's
+# model route and skills come from the backend only. deepseek-auth stays —
+# web-search-deepseek injects it.
+- id: cli-account
+  disabled: true
+- id: upstream-skills
   disabled: true
 # ── skills (step 8: dsh's skill/* is the vocabulary) ──────────────────────────
 # The registry + the model-facing `skill` loader tool. Lore's skills arrive

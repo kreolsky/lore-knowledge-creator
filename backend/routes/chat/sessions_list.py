@@ -113,9 +113,9 @@ async def _thread_display_rows(db, roots: list) -> list[tuple[str, dict]]:
     branch_map: dict[str, dict] = {}
     if wanted:
         rows = await db.query(
-            "SELECT * FROM chat_sessions "
-            "WHERE meta::id(id) IN $ids AND deleted_at IS NONE",
-            {"ids": list(wanted)},
+            "SELECT * FROM $ids.map(|$x| type::record('chat_sessions', $x)) "
+            "WHERE deleted_at IS NONE",
+            {"ids": [i for i in wanted if i]},
         )
         for r in (rows or []):
             branch_map[str(extract_id(r.get("id")))] = r
@@ -150,9 +150,9 @@ async def _document_titles(db, rows: list, ref_map: dict) -> dict[str, str]:
     document_titles: dict[str, str] = {}
     if owning_doc_ids:
         title_rows = await db.query(
-            "SELECT meta::id(id) AS id, title FROM documents "
-            "WHERE meta::id(id) IN $ids AND deleted_at IS NONE",
-            {"ids": list(owning_doc_ids)},
+            "SELECT meta::id(id) AS id, title "
+            "FROM $ids.map(|$x| type::record('documents', $x)) WHERE deleted_at IS NONE",
+            {"ids": [i for i in owning_doc_ids if i]},
         )
         for rr in (title_rows or []):
             tid = str(rr.get("id") or "")

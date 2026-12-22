@@ -10,6 +10,7 @@
 // SYSTEM: app-store — global Zustand store (session, collections, references)
 
 import { create } from 'zustand';
+import { trackActions } from '../telemetry/last-activity';
 import { AccessLevel, User, Project, Document, DocumentTreeNode, Reference, Checkpoint, PresenceUser, HeadingItem } from '../types';
 import { useNoteStore } from './note-store';
 import { useUIStore, registerAppBridge } from './ui-store';
@@ -22,7 +23,7 @@ import { registerLogoutHandler } from './logout-handlers';
 import { createCollabUsersSlice } from './app-store/collab-users-slice';
 import { createSnapshotSlice } from './app-store/snapshot-slice';
 import { createDocumentTreeSlice } from './app-store/document-tree-slice';
-import { createSessionSlice } from './app-store/session-slice';
+import { applyRemoteScreenLock, createSessionSlice } from './app-store/session-slice';
 import {
   createReferencesSlice, clearHydrateInFlight, mergeRefLists, commitRefList,
   clearDroppedBodies, stashDroppedBodies, restoreDroppedBodies,
@@ -321,7 +322,7 @@ export interface AppState {
 // ─── Store implementation ───────────────────────────────────────────────────
 
 export const useAppStore = create<AppState>((set, get) => ({
-  ...createSessionSlice(set),
+  ...createSessionSlice(set, get),
   currentProject: null,
   currentDocument: null,
   currentReference: null,
@@ -645,3 +646,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   setAccessLevel: (v) => set({ accessLevel: v }),
   setRecording: (r: AppState['recording']) => set({ recording: r }),
 }));
+trackActions('app', useAppStore);
+
+// Cross-tab screen lock: a lock or unlock in another tab reaches this one (see
+// applyRemoteScreenLock for why an unlock reloads instead of unlocking).
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', e => applyRemoteScreenLock(e, useAppStore.getState));
+}

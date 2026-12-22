@@ -304,8 +304,8 @@ async def _fetch_reembed_parent(db, entity_id: str) -> dict | None:
         # retired fact returns no row here and the caller exits at `if parent is
         # None` — anything that re-embeds it would resurrect a ghost vector next
         # to the fact that replaced it.
-        "SELECT content, content_version, is_memory, is_reference, media_type, title FROM documents "
-        "WHERE meta::id(id) = $id AND deleted_at IS NONE",
+        "SELECT content, content_version, is_memory, is_reference, media_type, title "
+        "FROM type::record('documents', $id) WHERE deleted_at IS NONE",
         {"id": entity_id},
     )
     if not parent:
@@ -573,7 +573,7 @@ def _build_reembed_txn(
     """
     keep_ids = [rid for *_, rid in store if rid is not None]
     stmts = [
-        "LET $cur = (SELECT VALUE content_version FROM documents WHERE meta::id(id) = $id)[0]",
+        "LET $cur = (SELECT VALUE content_version FROM type::record('documents', $id))[0]",
         # INVARIANT(corruption): content_version must still match at write time, else another
         # embed writer already re-embedded newer content — skip rather than write stale chunks.  Why: two embed writers of one document overlap (the inline fact embed plus the debounced job) and the second can slip between the reuse-read above and this write; the server-side LET/IF/THROW CAS rejects it so stored chunks never regress to an older version. No flush bumps content_version — only the chunk arms and _finalize_reembed write it.
         "IF $cur != NONE AND $cur != $ver { THROW 'version_changed' }",
@@ -652,7 +652,7 @@ async def _on_content_flushed(entity_type: str, entity_id: str, project_id: str,
         try:
             db = await get_db()
             status_row = await db.query(
-                "SELECT embedding_status FROM documents WHERE meta::id(id) = $id AND deleted_at IS NONE",
+                "SELECT embedding_status FROM type::record('documents', $id) WHERE deleted_at IS NONE",
                 {"id": entity_id},
             )
             if status_row and status_row[0].get("embedding_status") == "failed":
@@ -778,8 +778,9 @@ async def _hydrate_candidates(
         return []
     rows = {
         r["id"]: r for r in (await db.query(
-            "SELECT meta::id(id) AS id, title FROM documents "
-            "WHERE meta::id(id) IN $ids", {"ids": [i for i, _ in top]},
+            "SELECT meta::id(id) AS id, title "
+            "FROM $ids.map(|$x| type::record('documents', $x))",
+            {"ids": [i for i, _ in top if i]},
         ) or [])
     }
     return [

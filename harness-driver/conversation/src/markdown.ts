@@ -18,4 +18,4 @@
 // WHY: relative into the workspace, same form as src/index.ts — mapped package
 // specifiers would pull the compiled client barrel; the source tree is the
 // cordis-free path to the renderer.
-export { MarkdownText } from '../../packages/client/ui-primitives/src/markdown/MarkdownText.tsx'
+export { MarkdownText } from '../../packages/client/ui-primitives/src/client/markdown/MarkdownText.tsx'

@@ -32,6 +32,7 @@ layout.
 """
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -47,6 +48,9 @@ MCP_UPLOAD_ROUTE_PREFIX = "/api/mcp/upload/"
 
 # Distinguishes this token from download.py's, which is signed with the same key.
 _TOKEN_KIND = "mcp_upload"
+# The html-page upload kind (upload_artifact): one file onto ONE bound page
+# (replace, bound to its base) or under ONE bound parent (create).
+ARTIFACT_UPLOAD_KIND = "mcp_artifact_upload"
 
 
 def _upload_token_claims(
@@ -121,6 +125,72 @@ async def mint_upload_token(
     return token, exp.isoformat(), jti
 
 
+def _artifact_upload_claims(
+    *, project_id: str, user_id: str, scope_root: str | None, internal: bool,
+    target: dict, jti: str, exp, now,
+) -> dict:
+    """The upload_artifact claim dict. `target` is EITHER {document_id,
+    base_sha256} (replace) OR {parent_id, title} (create) — the redeem picks
+    the form by which pair is present. `scope_root` is frozen at mint like
+    attach_file's, and the create redeem re-applies it; `internal` rides only
+    when true (the key principal's role at redeem). Key revocation does not
+    reach a minted URL — see the module's INVARIANT; the TTL is the window.
+    """
+    return {
+        "kind": ARTIFACT_UPLOAD_KIND,
+        "project_id": project_id,
+        "user_id": user_id,
+        "scope_root": scope_root or "",
+        **({"internal": True} if internal else {}),
+        **target,
+        "jti": jti,
+        "exp": exp,
+        "iat": now,
+    }
+
+
+async def mint_artifact_upload_token(
+    *, project_id: str, user_id: str, scope_root: str | None, internal: bool,
+    target: dict,
+) -> tuple[str, str]:
+    """Mint the upload_artifact URL token → (token, iso_exp). Same key, TTL
+    setting and jti replay-safety as mint_upload_token; every authorization
+    decision ran before this call (gateway_tools._authorize_artifact_upload)."""
+    ttl = await settings.get("MCP_UPLOAD_TOKEN_TTL_S")
+    now = datetime.now(timezone.utc)
+    exp = now + timedelta(seconds=ttl)
+    token = jwt.encode(
+        _artifact_upload_claims(
+            project_id=project_id, user_id=user_id, scope_root=scope_root,
+            internal=internal, target=target, jti=uuid.uuid4().hex, exp=exp, now=now,
+        ),
+        SECRET_KEY,
+        algorithm=ALGORITHM,
+    )
+    return token, exp.isoformat()
+
+
+# Required string claims per kind (the staging kind validates its own shape in
+# the branch that consumes it).
+_REQUIRED_CLAIMS: dict[str, tuple[str, ...]] = {
+    _TOKEN_KIND: ("project_id", "document_id", "filename", "mime", "user_id"),
+    "mcp_subtree_stage": (),
+}
+_ARTIFACT_FORMS: tuple[tuple[str, ...], ...] = (
+    ("document_id", "base_sha256"), ("parent_id", "title"),
+)
+
+
+def _artifact_claims_valid(payload: dict) -> bool:
+    """An upload_artifact token carries the common claims and EXACTLY one form."""
+    def present(f: str) -> bool:
+        return isinstance(payload.get(f), str) and bool(payload.get(f))
+
+    if not all(present(f) for f in ("project_id", "user_id", "jti")):
+        return False
+    return sum(all(present(f) for f in form) for form in _ARTIFACT_FORMS) == 1
+
+
 def verify_upload_token(token: str) -> dict:
     """Verify an upload token, returning its bound claims. Raises 403 on any
     failure (expired, tampered, missing exp, wrong kind, wrong shape) — uniform
@@ -135,18 +205,24 @@ def verify_upload_token(token: str) -> dict:
     # INVARIANT(security): reject any token that is not explicitly an upload
     # token of a KNOWN kind. Why: download/staged-download tokens are signed
     # with the SAME key; without this claim a read-only key's download URL
-    # would redeem as a write. The staging kind (mcp_subtree_stage, minted by
-    # mcp_gateway.staging) is the one sibling: it writes only into the staging
-    # root and creates no node — its own claims shape is validated by the
-    # redeem branch that consumes it.
-    if payload.get("kind") not in ("mcp_upload", "mcp_subtree_stage"):
-        raise HTTPException(status_code=403, detail="Upload link invalid or expired")
-    if payload.get("kind") == "mcp_upload":
-        required = ("project_id", "document_id", "filename", "mime", "user_id")
-        if any(not isinstance(payload.get(f), str) or not payload.get(f)
-               for f in required):
+    # would redeem as a write. Two siblings beside mcp_upload: the staging kind
+    # (mcp_subtree_stage, minted by mcp_gateway.staging) writes only into the
+    # staging root and creates no node; the page kind (mcp_artifact_upload,
+    # upload_artifact) writes ONE html page — its claims are checked here.
+    kind = payload.get("kind")
+    if kind == ARTIFACT_UPLOAD_KIND:
+        if not _artifact_claims_valid(payload):
             raise HTTPException(status_code=403, detail="Upload link invalid or expired")
+        return payload
+    if kind not in _REQUIRED_CLAIMS:
+        raise HTTPException(status_code=403, detail="Upload link invalid or expired")
+    if any(not isinstance(payload.get(f), str) or not payload.get(f)
+           for f in _REQUIRED_CLAIMS[kind]):
+        raise HTTPException(status_code=403, detail="Upload link invalid or expired")
     return payload
 
 
-__all__ = ["mint_upload_token", "verify_upload_token", "MCP_UPLOAD_ROUTE_PREFIX"]
+__all__ = [
+    "ARTIFACT_UPLOAD_KIND", "MCP_UPLOAD_ROUTE_PREFIX", "mint_artifact_upload_token",
+    "mint_upload_token", "verify_upload_token",
+]

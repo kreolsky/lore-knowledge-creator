@@ -128,7 +128,9 @@ export const scrollAnchorPlugin = ViewPlugin.fromClass(class {
     if (syntaxTree(update.state) === syntaxTree(update.startState)) return;
     const snapshot = update.view.scrollSnapshot();
     requestAnimationFrame(() => {
-      try { update.view.dispatch({ effects: snapshot }); } catch {}
+      // WHY: the view can be destroyed before the frame fires; restoring a scroll
+      // snapshot on a dead view has nothing to restore, so the throw is dropped.
+      try { update.view.dispatch({ effects: snapshot }); } catch { /* view destroyed */ }
     });
   }
 });

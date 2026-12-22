@@ -370,13 +370,19 @@ async def list_forks(
             detail="note sessions keep their reply tree — branches are AI chats only",
         )
     thread_id = session.get("thread_id") or session_id
-    sess_rows = await db.query(
+    # WHY two reads: same split as sessions._thread_rows — branches by the
+    # thread index plus the pre-migration root (thread_id NONE) as one record read.
+    sess_rows = (await db.query(
         "SELECT meta::id(id) AS id, created_at FROM chat_sessions "
-        "WHERE (thread_id = $tid OR (thread_id IS NONE AND meta::id(id) = $tid)) "
-        "AND deleted_at IS NONE",
+        "WHERE thread_id = $tid AND deleted_at IS NONE",
         {"tid": thread_id},
         site="chat",
-    ) or []
+    ) or []) + (await db.query(
+        "SELECT meta::id(id) AS id, created_at FROM type::record('chat_sessions', $tid) "
+        "WHERE thread_id IS NONE AND deleted_at IS NONE",
+        {"tid": thread_id},
+        site="chat",
+    ) or [])
     if not sess_rows:
         return []
 

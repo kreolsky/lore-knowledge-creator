@@ -87,12 +87,13 @@ async def _validate_subjects(db: AsyncSurreal, subjects: list[str]) -> None:
         if s not in (PUBLIC_SUBJECT, HIDDEN_SUBJECT, TOOLS_SUBJECT) and not s.startswith((MOD_PREFIX, GROUP_PREFIX))
     ]
     live_mods = await db.query(
-        "SELECT VALUE meta::id(id) FROM users WHERE meta::id(id) IN $ids "
-        "AND role = 'moderator' AND deleted_at IS NONE",
-        {"ids": mod_uids},
+        "SELECT VALUE meta::id(id) FROM $ids.map(|$x| type::record('users', $x)) "
+        "WHERE role = 'moderator' AND deleted_at IS NONE",
+        {"ids": [u for u in mod_uids if u]},
     ) if mod_uids else []
     live_groups = await db.query(
-        "SELECT VALUE meta::id(id) FROM groups WHERE meta::id(id) IN $ids", {"ids": group_ids},
+        "SELECT VALUE meta::id(id) FROM $ids.map(|$x| type::record('groups', $x))",
+        {"ids": [g for g in group_ids if g]},
     ) if group_ids else []
     unknown = malformed + [
         moderator_subject(u) for u in mod_uids if u not in set(live_mods or [])
@@ -362,8 +363,8 @@ async def put_group_members(
     await _require_admin_group(db, group_id)
     user_ids = list(dict.fromkeys(body.user_ids))
     live = set(await db.query(
-        "SELECT VALUE meta::id(id) FROM users WHERE meta::id(id) IN $ids AND deleted_at IS NONE",
-        {"ids": user_ids},
+        "SELECT VALUE meta::id(id) FROM $ids.map(|$x| type::record('users', $x)) WHERE deleted_at IS NONE",
+        {"ids": [u for u in user_ids if u]},
     ) or []) if user_ids else set()
     unknown = [u for u in user_ids if u not in live]
     if unknown:

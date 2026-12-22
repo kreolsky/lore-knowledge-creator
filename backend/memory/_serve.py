@@ -95,10 +95,10 @@ async def get_memory_facts(
     """
     db = await get_db()
     rows = await db.query(
-        "SELECT meta::id(id) AS id, title, content, mem FROM documents "
-        "WHERE project_id = $pid AND meta::id(id) IN $ids "
+        "SELECT meta::id(id) AS id, title, content, mem "
+        "FROM $ids.map(|$x| type::record('documents', $x)) WHERE project_id = $pid "
         "AND is_memory = true AND deleted_at IS NONE",
-        {"pid": project_id, "ids": ids},
+        {"pid": project_id, "ids": [i for i in ids if i]},
     )
     by_id = {r.get("id"): r for r in (rows or [])}
     return _page_facts_by_budget(
@@ -158,11 +158,11 @@ async def get_fact_history(
     """
     db = await get_db()
     rows = await db.query(
-        "SELECT meta::id(id) AS id, title, content, mem FROM documents "
-        "WHERE project_id = $pid AND meta::id(id) = $fid "
+        "SELECT meta::id(id) AS id, title, content, mem "
+        "FROM type::record('documents', $fid) WHERE project_id = $pid "
         "AND is_memory = true AND deleted_at IS NONE",
         {"pid": project_id, "fid": fact_id},
-    )
+    ) if fact_id else []
     if not rows:
         # Layer (c) of the address-failure contract: the 404 carries the one-turn
         # recovery action instead of leaving the agent to re-ask blindly.

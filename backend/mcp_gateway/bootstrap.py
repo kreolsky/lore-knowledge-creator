@@ -139,6 +139,11 @@ GOOD PRACTICE (how to reorganize a document)
   importing" → attach_file (mints a short-lived upload URL; POST the bytes to
   it yourself — no tool on this surface accepts file content as an argument,
   at any size).
+- Rework an html page as a file, if you have get_artifact_source /
+  upload_artifact: pull the source → edit it locally → upload_artifact with
+  document_id + base_sha256 (the pull's sha256) → POST the file. The page stays
+  the same document. A new page too large to inline: upload_artifact with
+  parent_id + title.
 - You never need a delete or rollback tool: every write is reversible by the
   user in the Lore History panel, and deleting documents is the user's job.
 
@@ -151,7 +156,8 @@ ERRORS
   403 access denied / read-only key — you lack rights; do not retry.
   404 not found (uniform — also covers cross-project ids) — verify the id.
   409 stale match — old_string/old_value no longer matches; re-read the
-      document and retry with the current verbatim text.
+      document and retry with the current verbatim text — or the page changed
+      since you pulled it (stale_base) — pull again.
   422 an argument value is invalid — fix it per the error and retry. Exception:
       full_rewrite (old_string covers ~the whole document) — do NOT resend it,
       split the change into a sequence of small pointwise edit_document calls.

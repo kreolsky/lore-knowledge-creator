@@ -47,6 +47,10 @@ type RecordingStatus = 'recording' | 'pending-upload';
 
 interface CachedRecording {
   id: string;
+  /** user_id of the session that recorded the take. Only that user's session
+   *  restores it; any other user's next session purges it (purgeForeignRecordings).
+   *  A row from before this field reads as undefined — foreign to everyone. */
+  ownerId: string;
   projectId: string;
   documentId: string;
   createdAt: number;
@@ -104,6 +108,10 @@ let queue: Promise<unknown> = Promise.resolve();
 /** One-shot degradation flag for the TAKE path (header WHY): the first per-op
  *  failure of a recording warns; createSession re-arms it for the next take. */
 let cacheFailed = false;
+
+function currentUserId(): string | null {
+  return useAppStore.getState().currentUser?.user_id ?? null;
+}
 
 function warnCacheFailed(): void {
   if (cacheFailed) return;
@@ -298,10 +306,18 @@ export function createSession(id: string, projectId: string, documentId: string)
   // this call opens.
   cacheFailed = false;
   return enqueue(async () => {
+    const ownerId = currentUserId();
+    if (ownerId === null) {
+      // An unowned take would restore into whoever signs in next — not cached at all;
+      // the take still uploads from memory when recording stops.
+      console.error('recording cache: no signed-in user, take not cached');
+      warnCacheFailed();
+      return;
+    }
     activeId = id;
     tabSessionIds.add(id);
     const now = Date.now();
-    const rec: CachedRecording = { id, projectId, documentId, createdAt: now, updatedAt: now, status: 'recording', chunkCount: 0 };
+    const rec: CachedRecording = { id, ownerId, projectId, documentId, createdAt: now, updatedAt: now, status: 'recording', chunkCount: 0 };
     if (inMemoryMode()) {
       memoryRecords.set(id, rec);
       memoryChunks.set(id, []);
@@ -461,7 +477,11 @@ export function listRestorable(projectId?: string): Promise<RestorableRecording[
     const now = Date.now();
     const locks = readLocks();
     const result: RestorableRecording[] = [];
+    // Belt and braces with purgeForeignRecordings: even if the purge ever runs late,
+    // another user's take is never handed to this session's upload.
+    const ownerId = currentUserId();
     for (const r of all
+      .filter(r => ownerId !== null && r.ownerId === ownerId)
       .filter(r => projectId === undefined || r.projectId === projectId)
       .filter(r => (r.chunkCount ?? 0) > 0) // ?? : v1 rows carry no field
       .filter(r => r.status === 'pending-upload' || isNotLive(r, locks, now))) {
@@ -646,9 +666,34 @@ if (typeof window !== 'undefined') {
   });
 }
 
-// INVARIANT(security): a soft logout drops every cached take. Why: the cache is
-// the previous user's voice at rest on the machine; on a shared profile the next
-// user must not have it re-uploaded into their session.
+/** Drop every take not recorded by `userId` — legacy unowned rows included. Called
+ *  by AuthGuard once per confirmed session, before any restore can be queued. */
+export function purgeForeignRecordings(userId: string): Promise<void> {
+  return enqueue(async () => {
+    let all: CachedRecording[];
+    if (inMemoryMode()) {
+      all = Array.from(memoryRecords.values());
+    } else {
+      try {
+        all = await idbGetAll();
+      } catch (e) {
+        // WHY log-only: maintenance path at session start — no take is rolling yet.
+        console.error('recording cache: foreign purge failed', e);
+        return;
+      }
+    }
+    const foreign = all.filter(r => r.ownerId !== userId);
+    for (const r of foreign) await doDelete(r.id);
+    const unowned = foreign.filter(r => r.ownerId === undefined).length;
+    if (unowned > 0) console.warn(`[recording-cache] dropped ${unowned} unowned takes`);
+  });
+}
+
+// INVARIANT(security): a soft logout drops every cached take, or when the next
+// confirmed session belongs to another user (a session that died without a logout
+// runs no handler) — purgeForeignRecordings. Why: the cache is the previous user's
+// voice at rest on the machine; on a shared profile the next user must not have it
+// re-uploaded into their session.
 registerLogoutHandler(() => { void clearAll(); });
 
 // Boot: sweep dead records and hydrate the unsent counter BEFORE any mutation

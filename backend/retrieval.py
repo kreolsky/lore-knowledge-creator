@@ -103,9 +103,9 @@ async def _load_fact_payloads(db, mem_hits: list[RetrievalHit]) -> list[Retrieva
         return mem_hits
     ids = [h.parent_id for h in mem_hits]
     fact_rows = await db.query(
-        "SELECT meta::id(id) AS id, content, mem FROM documents "
-        "WHERE meta::id(id) IN $ids AND deleted_at IS NONE",
-        {"ids": ids},
+        "SELECT meta::id(id) AS id, content, mem "
+        "FROM $ids.map(|$x| type::record('documents', $x)) WHERE deleted_at IS NONE",
+        {"ids": [i for i in ids if i]},
     )
     bodies = {fr["id"]: (fr.get("content") or "") for fr in (fact_rows or [])}
     source_ids: dict[str, list[str]] = {
@@ -134,9 +134,9 @@ async def _reference_titles(db, ids: set[str]) -> dict[str, str]:
     if not ids:
         return {}
     rows = await db.query(
-        "SELECT meta::id(id) AS id, title FROM documents "
-        "WHERE meta::id(id) IN $ids AND deleted_at IS NONE",
-        {"ids": list(ids)},
+        "SELECT meta::id(id) AS id, title "
+        "FROM $ids.map(|$x| type::record('documents', $x)) WHERE deleted_at IS NONE",
+        {"ids": [i for i in ids if i]},
     )
     return {r["id"]: (r.get("title") or "") for r in (rows or [])}
 
@@ -403,8 +403,8 @@ async def _load_parent_meta(db, rows: list[dict]) -> dict[str, dict]:
     parent_ids = list({r["document_id"] for r in rows})
     title_rows = await db.query(
         "SELECT meta::id(id) AS id, title, is_reference, is_memory "
-        "FROM documents WHERE meta::id(id) IN $ids AND deleted_at IS NONE",
-        {"ids": parent_ids},
+        "FROM $ids.map(|$x| type::record('documents', $x)) WHERE deleted_at IS NONE",
+        {"ids": [i for i in parent_ids if i]},
     )
     return {
         tr["id"]: {

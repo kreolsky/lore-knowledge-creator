@@ -232,7 +232,7 @@ Check: [README → Check that it runs](../README.md#2-check-that-it-runs), then 
 |---|---|---|
 | `docker compose up` fails with `address already in use` or `port is already allocated` | another service uses 5673 | put `LORE_PORT=5674` (any free port) in `.env`, run `docker compose up -d`, use that port |
 | `env_file` / `required` or `subpath is not allowed` error on `up` | `docker compose version` | upgrade Docker Compose to v2.26.0 or newer (and Docker Engine to 26.0 or newer) |
-| after an update the backend log says `the database password file /secrets/surreal/pass is missing or empty` | `docker compose config --services` lists no `secrets-init` | the compose file predates v0.21.0: download it again and run `docker compose up -d --build` ([README → Update](../README.md#update)) |
+| after an update the backend log says `the database password file /secrets/app/surreal-pass is missing or empty` | `docker compose config --services` lists no `secrets-init` | the compose file predates v0.21.0: download it again and run `docker compose up -d --build` ([README → Update](../README.md#update)) |
 | health never returns `"status":"ok"` | `docker compose logs backend` | the log names the failing setting or service |
 | the backend refuses to start: `ARTIFACT_ORIGIN host … equals or is a subdomain` or `ARTIFACT_ORIGIN is set but CORS_ORIGINS is not` | `.env` | [HTML pages](#html-pages): a separate registrable domain, and `CORS_ORIGINS` set |
 | the agent answers *harness service is not reachable*, or health shows `"harness":"unreachable"` | `docker compose logs harness` | the agent is still the previous build: run `docker compose up -d --build` (the agent is built from source, so an update without `--build` keeps the old one) |

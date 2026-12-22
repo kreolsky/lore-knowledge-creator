@@ -168,10 +168,9 @@ async def _unresolvable_fact_errors(
         return {}
     db = await get_db()
     rows = await db.query(
-        "SELECT meta::id(id) AS id FROM documents WHERE project_id = $pid "
-        "AND meta::id(id) IN $ids AND is_memory = true "
-        "AND deleted_at IS NONE",
-        {"pid": project_id, "ids": ids},
+        "SELECT meta::id(id) AS id FROM $ids.map(|$x| type::record('documents', $x)) "
+        "WHERE project_id = $pid AND is_memory = true AND deleted_at IS NONE",
+        {"pid": project_id, "ids": [i for i in ids if i]},
     )
     live = {r["id"] for r in (rows or [])}
     errors: dict[int, str] = {}

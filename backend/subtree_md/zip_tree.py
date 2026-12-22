@@ -9,6 +9,7 @@ from pathlib import PurePosixPath
 
 import settings
 from agent import doc_state
+from artifacts import HTML_SUFFIXES, assert_artifact_creatable, assert_artifact_size
 from fastapi import HTTPException
 from files_util import mime_for_filename, validate_magic
 
@@ -114,13 +115,41 @@ def _decode_md(data: bytes, name: str) -> str:
         )
 
 
-async def _prevalidate_tree(root: _ZipTree) -> None:
+def _check_md_file(name: str, path: str, data: bytes, max_md_mb: int) -> None:
+    """The pass-B md text gates, on the same bytes: stem, size, remote images."""
+    if not name.rsplit(".", 1)[0]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Markdown file has an empty name: {path!r}",
+        )
+    if len(data) > max_md_mb * 1024 * 1024:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File too large (max {max_md_mb}MB): {path}",
+        )
+    doc_state.reject_remote_images(_decode_md(data, path))
+
+
+def _html_page_entry(path: str, data: bytes, dir_path: str,
+                     parent_id: str | None) -> tuple[int, str | None]:
+    """An html page outside `_assets/`: sync gates (UTF-8, non-empty) →
+    (byte size, parent) for the async artifact size + create gates.
+
+    The parent is the import's `parent_id` at the archive root, else the
+    folder's own document (any truthy marker — it exists once pass A runs)."""
+    if not _decode_md(data, path).strip():
+        raise HTTPException(status_code=400, detail=f"content is empty: {path}")
+    return len(data), dir_path or parent_id
+
+
+async def _prevalidate_tree(root: _ZipTree, parent_id: str | None) -> None:
     """Reject every CONTENT the apply passes would refuse — BEFORE a row exists.
 
     Pass A creates rows as it walks; a content gate firing mid-apply leaves
     half a subtree with no rollback. Everything knowable without a host
     document is decided here: md size / UTF-8 / remote images / empty md stem
-    (the pass-B text gates, on the same bytes), and the `_assets` binaries'
+    (the pass-B text gates, on the same bytes), html pages (_html_page_entry
+    + the artifact create/size gates), and the `_assets` binaries'
     image/archive caps + magic (the _AssetImporter gates). Residual, accepted:
     a binary OUTSIDE `_assets/` that a document links relatively is still
     imported — and gated — mid-apply."""
@@ -128,23 +157,17 @@ async def _prevalidate_tree(root: _ZipTree) -> None:
     max_img_mb = await settings.get("MAX_IMAGE_SIZE_MB")
     max_arc_mb = await settings.get("MAX_ARCHIVE_SIZE_MB")
 
+    # (byte size, parent) per html page: the size cap is async, the walk sync.
+    html_pages: list[tuple[int, str | None]] = []
     def _walk(node: _ZipTree, dir_path: str, in_assets: bool) -> None:
         for name, sub in node.dirs.items():
             _walk(sub, f"{dir_path}{name}/", name == "_assets")
         for name, data in node.files.items():
             path = f"{dir_path}{name}"
             if name.lower().endswith((".md", ".markdown")):
-                if not name.rsplit(".", 1)[0]:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Markdown file has an empty name: {path!r}",
-                    )
-                if len(data) > max_md_mb * 1024 * 1024:
-                    raise HTTPException(
-                        status_code=413,
-                        detail=f"File too large (max {max_md_mb}MB): {path}",
-                    )
-                doc_state.reject_remote_images(_decode_md(data, path))
+                _check_md_file(name, path, data, max_md_mb)
+            elif not in_assets and name.lower().endswith(HTML_SUFFIXES):
+                html_pages.append(_html_page_entry(path, data, dir_path, parent_id))
             elif in_assets:
                 mime = mime_for_filename(name)
                 cap_mb = max_img_mb if mime.startswith("image/") else max_arc_mb
@@ -161,3 +184,6 @@ async def _prevalidate_tree(root: _ZipTree) -> None:
                     )
 
     _walk(root, "", False)
+    for size, parent in html_pages:
+        assert_artifact_creatable(parent, False)
+        await assert_artifact_size(size)

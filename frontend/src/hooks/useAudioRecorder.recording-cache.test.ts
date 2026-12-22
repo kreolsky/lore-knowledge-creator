@@ -147,6 +147,7 @@ beforeEach(async () => {
     documents: [{ document_id: 'd1', title: 'Doc' }],
     setRecording: vi.fn(),
     showToast,
+    currentUser: { user_id: 'u1' },
   };
   vi.doMock('../store/app-store', () => ({
     useAppStore: Object.assign(

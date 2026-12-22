@@ -3,11 +3,11 @@
  * size="sm" (22px) for list-item actions, "md" (30px, default) elsewhere.
  * filled — solid background with white text (e.g. armed-delete confirmation).
  * pressed — a toggle in its ON state: held at the hover background, aria-pressed set.
- * pressed + color — the ON state takes that color's tint instead (green = privacy mode; OFF stays plain).
+ * pressed + color — the ON state takes that color instead (green tint = privacy mode; accent = accentFill; OFF stays plain).
  * href (+ download) — renders an <a> with the same look, so a download link is a button out of the box.
  */
 
-import { accentFill } from './fills';
+import { accentFill, dangerFill, greenTint } from './fills';
 
 interface IconButtonProps {
   size?: 'sm' | 'md';
@@ -40,7 +40,8 @@ const pressedIdleNote = 'bg-[var(--warm-strong)] text-text hover:bg-[var(--warm-
 
 // A colored pressed toggle replaces the gray hold entirely, so the two text colors never compete.
 const pressedColors: Record<string, string> = {
-  green: 'bg-green/15 text-green hover:bg-green/25 hover:text-green',
+  green: greenTint,
+  accent: accentFill,
 };
 
 const sizes: Record<string, string> = {
@@ -54,7 +55,7 @@ const colors: Record<string, string> = {
 };
 
 const filledColors: Record<string, string> = {
-  red: 'bg-red text-white hover:bg-red hover:text-white',
+  red: dangerFill,
   accent: accentFill,
 };
 

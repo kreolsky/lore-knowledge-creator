@@ -284,8 +284,8 @@ async def _await_reset_done(timeout: float = 10) -> None:
 async def test_reset_docs(client, admin_user, project_with_doc):
     """Reset deletes every doc_chunks row — the COUNT reaching 0 is the acceptance.
 
-    # INVARIANT: reset's batch DELETE matches rows through meta::id(id) against
-    # bare ids. Why: SurrealDB never equates a record id with its string form,
+    # INVARIANT: reset's batch DELETE matches by bare id through the
+    # record-targeted form. Why: SurrealDB never equates a record id with its string form,
     # so a string-form predicate still answers {started: true} while deleting
     # nothing — {started} alone is never acceptance for reset.
     # Kept meaningful by test_reset_string_form_predicate_deletes_nothing.

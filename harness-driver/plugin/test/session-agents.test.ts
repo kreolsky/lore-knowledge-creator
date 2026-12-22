@@ -14,10 +14,13 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { LlmAdapter, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { SessionId, buildSessionHeader } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
@@ -85,9 +88,11 @@ async function harness(script: Entry[], idleMs = 60_000) {
   contexts.push(ctx)
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(JsonlSessionPersistence, { root })
   await ctx.plugin(AgentLoop, { agents: [] })
@@ -381,7 +386,9 @@ test('each claim swaps in ITS prep: model, prompt, time ground, request ctx', as
   const [first, second] = h.adapter.requests
   assert.equal(first.model, 'm1')
   assert.equal(second.model, 'm2', 'the second step runs the second prep\'s model')
-  const system = (req: GenerateOptions) => textOf(req.messages.find((m: any) => m.role === 'system'))
+  // The LAST system message: a changed prompt section arrives as a replacement
+  // system message after the first (dsh-system-prompt admission).
+  const system = (req: GenerateOptions) => textOf(req.messages.findLast((m: any) => m.role === 'system'))
   assert.match(system(first), /SYSTEM one/)
   assert.match(system(second), /SYSTEM two/, 'the prompt section reads the current prep')
   assert.ok(userTexts(second).includes('[stamp two]'), 'the second turn carries its own time ground')
@@ -432,8 +439,7 @@ test('a resumed log ending in an unclaimed insert starts EMPTY: the next send ru
     ...insert, seq: events.length,
     data: { target: 'next-turn', start: 0, inserted: [stale] },
   }]
-  const detached = (h.ctx as any).sessions.prepare(SessionId('s-restarted'))
-  const writer = await (h.ctx as any).sessionPersistence.create(detached.header)
+  const writer = await (h.ctx as any).sessionPersistence.create(buildSessionHeader(SessionId('s-restarted')))
   await writer.append(seeded)
   await writer.close()
 
@@ -486,37 +492,33 @@ test('a branch forked after a mid-turn insert starts with an EMPTY inbox', async
 
 const { childSessions } = await import('../src/ws-events.ts')
 const {
-  disposeLoreTools, proxyTurnCtxFor, registerLoreTools, setSessionToolCtx, stampTurnRequestCtx,
-  clearSessionToolCtx, clearTurnRequestCtx,
+  disposeLoreTools, loreToolRegistry, proxyTurnCtxFor, registerLoreTools, setSessionToolCtx,
+  stampTurnRequestCtx, clearSessionToolCtx, clearTurnRequestCtx,
 } = await import('../src/tools.ts')
-const { childAllowedProxies, installChildRestriction } = await import('../src/session-agents.ts')
+const { childAllowedProxies, installChildRestriction, setServedTools } = await import('../src/session-agents.ts')
 
 const PROXIES = ['read_document', 'search_materials', 'edit_document', 'create_document',
   'list_secrets', 'http_request', 'sandbox_bash', 'sandbox_run_status', 'sandbox_run_kill', 'memory_write']
 const WRITERS = new Set(['edit_document', 'create_document', 'http_request', 'memory_write',
   'sandbox_bash', 'sandbox_run_kill'])
 
-/** Registers PROXIES on a capturing tool registry; returns the captured definitions. */
-function registerProxies(): Map<string, any> {
-  const defs = new Map<string, any>()
-  const fakeCtx = { tools: { register: (def: any) => { defs.set(def.name, def); return () => {} } } }
-  registerLoreTools(fakeCtx as any,
+/** Registers PROXIES in the Lore tool registry. */
+function registerProxies(): void {
+  registerLoreTools({} as any,
     PROXIES.map((name) => ({ function: { name, description: name, parameters: {} } })), true, WRITERS)
-  return defs
 }
+
+/** The proxy names one Agent's registry view lists. */
+const visibleTo = (agent: object) => loreToolRegistry.getAll(agent as any).map((d) => d.name).sort()
 
 /** The `agent/created` / `agent/disposed` listeners installChildRestriction adds, plus a child agent. */
 function childHarness() {
   const handlers = new Map<string, (p: any) => unknown>()
   const off = installChildRestriction({ on: (name: string, cb: any) => { handlers.set(name, cb); return () => {} } } as any)
   const create = (id: string, parent: string | undefined) => {
-    const restricted: string[][] = []
-    const agent = {
-      session: { id, header: parent ? { parentSession: parent, origin: 'subagent' } : {} },
-      ctx: { tools: { restrict: ({ deny }: { deny: string[] }) => { restricted.push(deny); return () => {} } } },
-    }
+    const agent = { session: { id, header: parent ? { parentSession: parent, origin: 'subagent' } : {} } }
     handlers.get('agent/created')!({ agent, source: 'create' })
-    return { agent, deny: restricted.at(-1) ?? [] }
+    return { agent, visible: visibleTo(agent) }
   }
   return { off, create, dispose: (agent: any) => handlers.get('agent/disposed')!({ agent }) }
 }
@@ -539,34 +541,40 @@ test('a fork (parentSession without origin) is not clipped as a child', () => {
   liveParent('p-f', ['read_document', 'edit_document'])
   const handlers = new Map<string, (p: any) => unknown>()
   installChildRestriction({ on: (name: string, cb: any) => { handlers.set(name, cb); return () => {} } } as any)
-  const restricted: string[][] = []
-  const agent = {
-    session: { id: 'fork-1', header: { parentSession: 'p-f', isSeeded: true } },
-    ctx: { tools: { restrict: ({ deny }: { deny: string[] }) => { restricted.push(deny); return () => {} } } },
-  }
+  const agent = { session: { id: 'fork-1', header: { parentSession: 'p-f', isSeeded: true } } }
+  setServedTools(agent, new Set(['read_document', 'edit_document']))
   handlers.get('agent/created')!({ agent, source: 'create' })
-  assert.deepEqual(restricted, [])
+  assert.deepEqual(visibleTo(agent), ['edit_document', 'read_document'], 'the fork keeps its own set')
   assert.equal(childSessions.has('fork-1'), false)
 })
 
-// TEST-WHY: refused-principal — a delegated child must be denied every tool its parent is denied, every writer except the sandbox trio, and the user's secrets.
-test('a child is denied its parent deny plus every writer but the sandbox trio', () => {
+// TEST-WHY: refused-principal — a driving session must see and resolve exactly its served proxies; another session's proxies and a never-set Agent must get none.
+test('a session sees exactly its served proxies; an unregistered served name is clipped', () => {
+  registerProxies()
+  const agent = {}
+  const set = setServedTools(agent, new Set(['read_document', 'edit_document', 'web_search', '']))
+  assert.deepEqual(set, ['edit_document', 'read_document'], 'unregistered names never reach the registry')
+  assert.deepEqual(visibleTo(agent), ['edit_document', 'read_document'])
+  assert.equal(loreToolRegistry.get('list_secrets', agent as any), undefined, 'an unserved call resolves nothing')
+  assert.deepEqual(visibleTo({}), [], 'an Agent never set sees no proxy')
+  setServedTools(agent, new Set(['read_document']))
+  assert.deepEqual(visibleTo(agent), ['read_document'], 'the next claim replaces, never widens')
+})
+
+// TEST-WHY: refused-principal — a delegated child must see only its parent's served tools minus every writer except the sandbox trio, and never the user's secrets.
+test('a child sees its parent served set minus every writer but the sandbox trio', () => {
   registerProxies()
   liveParent('p-1', ['read_document', 'edit_document', 'create_document',
     'sandbox_bash', 'sandbox_run_status', 'sandbox_run_kill', 'memory_write'])
   const h = childHarness()
-  const { deny } = h.create('c-1', 'p-1')
-  // Parent-denied (unserved): search_materials, list_secrets, http_request.
-  for (const name of ['search_materials', 'list_secrets', 'http_request']) {
-    assert.ok(deny.includes(name), `${name} denied as the parent's`)
-  }
-  for (const name of ['edit_document', 'create_document', 'memory_write']) assert.ok(deny.includes(name), `writer ${name} denied`)
-  for (const name of ['sandbox_bash', 'sandbox_run_status', 'sandbox_run_kill', 'read_document']) {
-    assert.ok(!deny.includes(name), `${name} kept`)
+  const { agent, visible } = h.create('c-1', 'p-1')
+  assert.deepEqual(visible, ['read_document', 'sandbox_bash', 'sandbox_run_kill', 'sandbox_run_status'])
+  for (const name of ['search_materials', 'list_secrets', 'http_request', 'edit_document', 'memory_write']) {
+    assert.equal(loreToolRegistry.get(name, agent as any), undefined, `${name} unresolvable for the child`)
   }
   // A grandchild is never wider than the child it hangs under.
   const grand = h.create('g-1', 'c-1')
-  assert.deepEqual([...grand.deny].sort(), [...deny].sort())
+  assert.deepEqual(grand.visible, visible)
   assert.deepEqual(childSessions.get('g-1')?.parent, 'c-1')
 })
 
@@ -577,16 +585,15 @@ test('a child is denied the served tools of a skill its parent has not loaded', 
   sessionAgents.get('p-u')!.current!.skills = [{
     name: 'sandbox', description: 'd', tools: ['sandbox_bash'], location: 'l', body: 'b', child_docs: [],
   }] as any
-  const { deny } = childHarness().create('c-u', 'p-u')
-  assert.ok(deny.includes('sandbox_bash'), 'the unloaded pack is denied')
-  assert.ok(!deny.includes('read_document'), 'a core tool is kept')
+  const { visible } = childHarness().create('c-u', 'p-u')
+  assert.deepEqual(visible, ['read_document'], 'the unloaded pack is withheld; a core tool is kept')
 })
 
 // TEST-WHY: refused-principal — a child whose parent is not a live Lore session must be denied every Lore proxy (fail closed).
 test('an unknown parent denies every registered proxy', () => {
   registerProxies()
-  const { deny } = childHarness().create('c-x', 'nobody')
-  assert.deepEqual([...deny].sort(), [...PROXIES].sort())
+  const { visible } = childHarness().create('c-x', 'nobody')
+  assert.deepEqual(visible, [])
   assert.equal(childAllowedProxies('nobody', new Set(PROXIES)), null)
 })
 
@@ -614,7 +621,10 @@ test('the bridge resolves a child to its root turn ctx and dies with the child',
 
 // TEST-WHY: refused-principal — a child's sandbox_bash with with_external_agent_key must be denied before any HTTP call.
 test('a child is refused with_external_agent_key before the Tool-API hop', async () => {
-  const defs = registerProxies()
+  registerProxies()
+  // The unscoped view: a call without an Agent reaches every proxy, so the
+  // proxy's own child check is what refuses.
+  const defs = { get: (name: string): any => loreToolRegistry.get(name) }
   childSessions.set('c-3', { parent: 'p-3', allowed: ['sandbox_bash'] })
   for (const value of [true, 'true', 1]) {
     const raw = await defs.get('sandbox_bash').execute(
@@ -626,7 +636,7 @@ test('a child is refused with_external_agent_key before the Tool-API hop', async
     { command: 'env', with_external_agent_key: false }, { agent: { session: { id: 'c-3' } }, callId: 'k' })
   assert.match(String(raw), /no Lore turn context/)
   // A proxy outside the child's captured allowed set (e.g. registered after its
-  // creation) is refused before the ctx lookup, whatever its deny says.
+  // creation) is refused before the ctx lookup, whatever its registry set says.
   const late = await defs.get('edit_document').execute(
     { document_id: 'x' }, { agent: { session: { id: 'c-3' } }, callId: 'k' })
   assert.match(String(late), /edit_document: not available to a delegated subagent/)

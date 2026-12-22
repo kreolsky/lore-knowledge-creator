@@ -184,11 +184,10 @@ async def _write_fact_anchors(
         # copy here would drop that union), and a merge may have RETIRED the
         # fact outright — a retired row answers 404, never takes the write.
         rows = await db.query(
-            "SELECT mem FROM documents "
-            "WHERE meta::id(id) = $fid AND project_id = $pid "
-            "AND is_memory = true AND deleted_at IS NONE",
+            "SELECT mem FROM type::record('documents', $fid) "
+            "WHERE project_id = $pid AND is_memory = true AND deleted_at IS NONE",
             {"fid": fact_id, "pid": project_id},
-        )
+        ) if fact_id else []
         if not rows:
             raise HTTPException(status_code=404, detail="Fact document not found")
         mem = dict(rows[0].get("mem") or {})
@@ -207,11 +206,10 @@ async def _require_anchorable_fact(db, project_id: str, fact_id: str) -> None:
     project — missing, soft-deleted (retired/merged), cross-project and
     non-memory all read the same (no existence oracle)."""
     rows = await db.query(
-        "SELECT VALUE meta::id(id) FROM documents "
-        "WHERE meta::id(id) = $fid AND project_id = $pid "
-        "AND is_memory = true AND deleted_at IS NONE",
+        "SELECT VALUE meta::id(id) FROM type::record('documents', $fid) "
+        "WHERE project_id = $pid AND is_memory = true AND deleted_at IS NONE",
         {"fid": fact_id, "pid": project_id},
-    )
+    ) if fact_id else []
     if not rows:
         raise HTTPException(status_code=404, detail="Fact document not found")
 
@@ -232,9 +230,8 @@ async def _validated_anchor_targets(
     if not anchors:
         return []
     rows = await db.query(
-        "SELECT meta::id(id) AS id, is_reference, is_memory FROM documents "
-        "WHERE meta::id(id) IN $ids AND project_id = $pid "
-        "AND deleted_at IS NONE",
+        "SELECT meta::id(id) AS id, is_reference, is_memory FROM $ids.map(|$x| type::record('documents', $x)) "
+        "WHERE project_id = $pid AND deleted_at IS NONE",
         {"ids": anchors, "pid": project_id},
     ) or []
     by_id = {r["id"]: r for r in rows}

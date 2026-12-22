@@ -15,6 +15,28 @@ export default defineConfig({
     tailwindcss(),
     react(),
     {
+      // INVARIANT: the entry's static import closure reaches no editor-core chunk
+      // (codemirror, collab — yjs lives in collab, beside the CodeMirror binding). Why: index.html modulepreloads that closure, so a stray
+      // static import (Header → table-document-ops → yjs, 2026-11-21) made the landing
+      // page, the dashboard and every share link fetch and parse ~660 KB of editor code.
+      // Fails the build; the fix is a dynamic import() at the use site.
+      name: 'entry-stays-editor-free',
+      apply: 'build',
+      generateBundle(_options, bundle) {
+        const chunks = Object.values(bundle).filter(c => c.type === 'chunk');
+        const byFile = new Map(chunks.map(c => [c.fileName, c]));
+        const seen = new Set<string>();
+        const walk = (file: string) => {
+          if (seen.has(file)) return;
+          seen.add(file);
+          byFile.get(file)?.imports.forEach(walk);
+        };
+        chunks.filter(c => c.isEntry).forEach(c => walk(c.fileName));
+        const banned = [...seen].filter(f => ['codemirror', 'collab'].includes(byFile.get(f)?.name ?? ''));
+        if (banned.length) this.error(`entry statically reaches editor-core chunks: ${banned.join(', ')}`);
+      },
+    },
+    {
       // ARCH: block transforms of anything
       // under e2e/.out. Playwright's outputDir (traces/video/screenshots/storage-state) still lives
       // inside the Vite-served root. server.watch.ignored (below) stops the file
@@ -71,6 +93,10 @@ export default defineConfig({
   },
   build: {
     sourcemap: false,
+    // INVARIANT: fonts are never inlined as data: URIs. Why: the prod CSP is
+    // `font-src 'self'` (nginx.conf); an inlined small font (KaTeX_Size3, <4 KB) was
+    // refused there and big math delimiters fell back to the wrong face.
+    assetsInlineLimit: (file: string) => (/\.(woff2?|ttf|otf|eot)$/.test(file) ? false : undefined),
     rollupOptions: {
       output: {
         // ARCH: split the editor's heavy vendor deps into stable, cacheable

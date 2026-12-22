@@ -319,7 +319,7 @@ export function Editor({ entity, role = 'primary', hideBanner = false }: EditorP
     view?.dom.parentElement?.classList.remove('editor-cm--pending');
     const item = activeItemRef.current;
     if (view && item && roleRef.current === 'primary') {
-      markContentShown(view, 'reference_id' in item ? item.reference_id : item.document_id, view.state.doc.length);
+      markContentShown(view, 'reference_id' in item ? item.reference_id : item.document_id, view.state.doc.length, useUIStore.getState().sidebarTab);
     }
   }, []);
 
@@ -394,7 +394,6 @@ export function Editor({ entity, role = 'primary', hideBanner = false }: EditorP
   // Per-document dedup in checkpointContent prevents double WS flush under React strict mode.
   // A persist failure toasts in content-sync; nothing to act on here.
   // WHY: fires on preview ENTER only; checkpoint is read at that moment, its identity is no trigger.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!snapshotPreview) return;
     checkpoint(activeItemRef.current).catch(() => {});

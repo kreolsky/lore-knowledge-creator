@@ -67,17 +67,28 @@ REDIS_URL = os.environ.get("REDIS_URL", "redis://redis:6379/0")
 # database is the compose service — the address and the sign-in user are
 # constants, and the password exists only as the file secrets-init generates
 # into the `secrets` volume (SURREAL_PASS_FILE; read at call time by
-# db.pool.surreal_password, never an env var). The env reads on the
+# db.pool.surreal_password, never an env var). The app signs in as the
+# namespace-level SURREAL_USER (scripts/init_secrets.app_user_surql); root's
+# password (SURREAL_ROOT_PASS_FILE) is for ops scripts and the suite's
+# one-time user setup, never the app.
+# INVARIANT(security): the app's password lives in the `app` dir of the
+# secrets volume, apart from root's material in `surreal` (pass + init.surql,
+# which carries root's password in clear). Why: prod/public mount only the
+# `app` and `harness` subpaths into backend and workers, so code run inside an
+# app container cannot read root's password; a file the app needs placed back
+# under `surreal` is unreachable there and locks the app out of its DB.
+# The env reads on the
 # namespace/database are the TEST seam — tests/backend/conftest.py:32 and :50
 # point the suite at the lore_test namespace and the per-worker test_gwN
 # databases; a bare constant would land the suite's per-test DELETE cleanup
 # on the LIVE lore/main and wipe it. No compose, .env.example, deploy or
 # README sets or mentions either name.
 SURREAL_URL = "ws://surreal:8000/rpc"
-SURREAL_USER = "root"
+SURREAL_USER = "lore"
 SURREAL_NS = os.environ.get("SURREAL_NS", "lore")
 SURREAL_DB = os.environ.get("SURREAL_DB", "main")
-SURREAL_PASS_FILE = Path("/secrets/surreal/pass")
+SURREAL_PASS_FILE = Path("/secrets/app/surreal-pass")
+SURREAL_ROOT_PASS_FILE = Path("/secrets/surreal/pass")
 # Read-only view of the surreal data volume, mounted into the backend by all
 # three compose files (dev binds ./data/surreal; prod/public mount the volume).
 # admin_info stats the FILES under it (GET /api/admin/info/storage); it never

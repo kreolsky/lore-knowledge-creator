@@ -5,8 +5,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lore.voicenotes.R
 import com.lore.voicenotes.data.local.DocumentKeyEntity
+import com.lore.voicenotes.data.local.SettingsDataStore
 import com.lore.voicenotes.data.repository.AddKeyResult
 import com.lore.voicenotes.data.repository.KeyRepository
+import com.lore.voicenotes.ui.theme.AccentPreset
 import com.lore.voicenotes.worker.PollTranscriptionWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -33,6 +35,7 @@ data class UiMessage(val text: String, val isError: Boolean)
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val keyRepository: KeyRepository,
+    private val settingsDataStore: SettingsDataStore,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -43,6 +46,13 @@ class SettingsViewModel @Inject constructor(
         val effectiveSelected = if (live.any { it.id == selectedId }) selectedId else live.firstOrNull()?.id
         live.map { it.toRow(effectiveSelected) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val accent: StateFlow<AccentPreset> = settingsDataStore.accentFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AccentPreset.DEFAULT)
+
+    fun setAccent(preset: AccentPreset) {
+        viewModelScope.launch { settingsDataStore.setAccent(preset) }
+    }
 
     private val _addField = MutableStateFlow("")
     val addField: StateFlow<String> = _addField.asStateFlow()

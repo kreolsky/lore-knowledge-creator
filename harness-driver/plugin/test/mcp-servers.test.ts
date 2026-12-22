@@ -26,10 +26,13 @@ import { toNodeHandler, type NodeIncomingMessageLike } from '@modelcontextprotoc
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import UserApproval from '@deepseek-ai/dsh-user-approval'
@@ -196,9 +199,11 @@ async function harness(script: Entry[], idleMs = 60_000) {
   contexts.push(ctx)
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(UserApproval, { policy: 'ask' })
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(JsonlSessionPersistence, { root })
@@ -368,6 +373,30 @@ test('an external twin of a native tool is described as external and names the n
   } finally {
     await fixture.close()
   }
+})
+
+// TEST-WHY: cross-process-contract — dsh runs a call only when the root's `get` is the very object the model step declared; a short-form (rewritten) pack tool must still execute, which no MCP test covers
+test('a pack tool in its short form is described short AND runs', async () => {
+  const h = await harness([
+    { toolCall: { id: 'c1', name: 'pack_tool', args: '{"q":"x"}' } },
+    { text: 'done' },
+  ])
+  h.ctx.tools.register({
+    name: 'pack_tool',
+    description: 'Full description of the pack tool, long enough to be cut.',
+    parameters: { type: 'object', properties: { q: { type: 'string', description: 'the query' } } },
+    output: { schema: { type: 'string' }, render: (_a: unknown, v: unknown) => [{ type: 'text', text: String(v) }] },
+    async execute(): Promise<string> { return 'pack ran' },
+  } as any)
+  await send(h, 's-short', 'use it', prep('use it', { shortTools: new Map([['pack_tool', ['pack-skill']]]) }))
+  await until(settled('s-short'), 'the turn')
+  const [first] = h.adapter.requests
+  assert.ok(first, 'one request ran')
+  const described = (first.tools ?? []).find((t: any) => (t.function?.name ?? t.name) === 'pack_tool') as any
+  assert.match(String(described?.function?.description ?? described?.description), /Load skill `pack-skill` first/,
+    'the model sees the short form')
+  assert.equal(await toolResultText('s-short', 'pack_tool'), 'pack ran',
+    'the call of the rewritten definition reaches the tool, not `unknown tool`')
 })
 
 test('two agents with different headers keep different connections', async () => {
@@ -600,8 +629,8 @@ test('a second agent scope sees none of another agent\'s mounts', async () => {
       sessionId: SessionId('s-other'), meta: { cwd: process.cwd() }, agentOptions: OPTS,
     })
     try {
-      const ownerView = new Set((owner.agentCtx as any).tools.schemas(owner.agent).map((t: any) => t.name))
-      const otherView = new Set((otherHandle.agent.ctx as any).tools.schemas(otherHandle.agent).map((t: any) => t.name))
+      const ownerView = new Set((owner.agentCtx as any).tools.getAll(owner.agent).map((t: any) => t.name))
+      const otherView = new Set((otherHandle.agent.ctx as any).tools.getAll(otherHandle.agent).map((t: any) => t.name))
       assert.ok(ownerView.has('mcp__spike__whoami'), 'the mounting agent sees its tools')
       assert.equal([...otherView].some((n) => n.startsWith('mcp__')), false,
         'an independent agent scope (the subagent shape: preset-joined, not scope-joined) sees none')

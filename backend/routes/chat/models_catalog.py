@@ -41,21 +41,19 @@ from routes.chat._router import router
 logger = logging.getLogger(__name__)
 
 # ─── The pi-ai effort-level vocabulary (the picker↔adapter twin) ───────────────
-# pi-ai's canonical level names plus the gateway spellings that map onto them.
+# The pi-ai level names Lore may declare.
 #
-# WHY this set and its plugin twin (PI_AI_EFFORT_LEVELS + EFFORT_SYNONYMS in
+# WHY this set and its plugin twin (PI_AI_EFFORT_LEVELS in
 # harness-driver/plugin/src/caps.ts) must move in ONE commit: the picker must
 # never offer a level the adapter would refuse — pi-ai fails an undeclared
 # level with UNSUPPORTED_REASONING_EFFORT before network I/O — and the adapter
 # never declares a level the picker does not offer, or turns start dying at
-# the seam. An offer is nameable iff it names a level beyond `off` (the
-# off-only rule is applied in _normalize_reasoning_map): pi-ai refuses an
-# off-only declaration and a failed catalog resolution takes the WHOLE
-# provider route out.
+# the seam. `off` (and its gateway synonym `none`) is absent on purpose — see
+# the off INVARIANT in caps.ts: a declared off is what pi-ai sends on a Default
+# turn.
 PI_AI_EFFORT_LEVELS = frozenset(
-    {"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+    {"minimal", "low", "medium", "high", "xhigh", "max"}
 )
-_EFFORT_SYNONYMS = {"none": "off"}
 
 
 # The /models probe client is the shared pool's "models_catalog" entry
@@ -157,13 +155,11 @@ def _normalize_reasoning_map(raw: object) -> dict:
     The gateway is ours today, but the URL is config — a third-party
     OpenAI-compat router answering some other shape at /capabilities must not
     push garbage into the guard's legal-values check. The same softness
-    applies to individual levels: a level outside pi-ai's vocabulary (and its
-    synonym table — see PI_AI_EFFORT_LEVELS above) is dropped here, so the
+    applies to individual levels: a level outside the declarable vocabulary
+    (PI_AI_EFFORT_LEVELS above — `off`/`none` included) is dropped here, so the
     picker never offers — and the PATCH guard never accepts — a level the
-    adapter would refuse with UNSUPPORTED_REASONING_EFFORT. An offer naming no
-    level beyond `off` is no offer either (the plugin twin's off-only rule):
-    pi-ai refuses an off-only declaration and a failed catalog resolution
-    takes the whole provider route out, so the list flattens to []."""
+    adapter would refuse with UNSUPPORTED_REASONING_EFFORT. An offer left with
+    nothing declarable flattens to [] (the plugin twin declares nothing)."""
     if not isinstance(raw, dict):
         return {}
     out: dict = {}
@@ -172,11 +168,8 @@ def _normalize_reasoning_map(raw: object) -> dict:
             continue
         levels = [
             lv for lv in (entry.get("effort_levels") or [])
-            if isinstance(lv, str)
-            and (lv in PI_AI_EFFORT_LEVELS or lv in _EFFORT_SYNONYMS)
+            if isinstance(lv, str) and lv in PI_AI_EFFORT_LEVELS
         ]
-        if not any(lv in PI_AI_EFFORT_LEVELS and lv != "off" for lv in levels):
-            levels = []
         out[mid] = {
             "supported": bool(entry.get("supported")),
             "effort_levels": levels,

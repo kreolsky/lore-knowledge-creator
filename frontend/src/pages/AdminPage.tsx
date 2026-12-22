@@ -21,7 +21,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FolderOpen, Users as UsersIcon, Layers, Cpu, Bot, Wrench, Search, Database, Sparkles, Gauge, KeyRound, UsersRound, Cable, Coins } from 'lucide-react';
+import { FolderOpen, Users as UsersIcon, Layers, Cpu, Bot, Brain, Wrench, Search, Database, Sparkles, Gauge, KeyRound, UsersRound, Cable, Coins } from 'lucide-react';
 import { apiClient, isAccessRefusal } from '../api/client';
 import { listAdminProjects, listAdminUsers } from '../api/admin';
 import type { SettingsTabId } from '../api/admin';
@@ -76,6 +76,7 @@ const ADMIN_ONLY_SECTIONS: readonly {
   { tab: 'groups', icon: <UsersRound size={14} />, labelKey: 'adminGroups', slot: 'users' },
   { tab: 'settings:search', icon: <Search size={14} />, labelKey: 'settingsSearch', settingsTab: 'search' },
   { tab: 'settings:agent', icon: <Bot size={14} />, labelKey: 'settingsAgent', settingsTab: 'agent' },
+  { tab: 'settings:memory', icon: <Brain size={14} />, labelKey: 'settingsMemory', settingsTab: 'memory' },
   { tab: 'settings:tools', icon: <Wrench size={14} />, labelKey: 'settingsTools', settingsTab: 'tools' },
   { tab: 'mcp-servers', icon: <Cable size={14} />, labelKey: 'adminMcpServers', scope: 'manager' },
   { tab: 'settings:storage', icon: <Database size={14} />, labelKey: 'settingsStorage', settingsTab: 'storage' },

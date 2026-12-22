@@ -16,7 +16,9 @@ read 'ok' while 184 were missing in the coverage audit). The honest signal is
 derived, not stored: non-empty content AND no chunks (or a failed last embed),
 excluding rows that can never have chunks.
 
-What can never have chunks is decided by the CONTENT, never by the media kind:
+What can never have chunks is decided by the CONTENT, with ONE media exception —
+html artifacts (ARTIFACT_CONTENT_GATE), whose content is page source the embedder
+never chunks (embeddings._fetch_reembed_parent returns None for them):
   - empty content after strip — an image reference (there is no OCR, so its
     content stays empty) and an audio reference that has not been transcribed
     yet both land here;
@@ -31,10 +33,12 @@ What can never have chunks is decided by the CONTENT, never by the media kind:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import settings
 from agent_config_seed import HELP_ID_PREFIX
+from artifacts import ARTIFACT_CONTENT_GATE
 
 from models.references import is_ref_row
 
@@ -47,8 +51,12 @@ logger = logging.getLogger(__name__)
 #     was a throwaway noise filter, not a threshold. Divergent thresholds make
 #     a before/after unreadable (the instrument count is expected to be >= the
 #     audit's).
-# WHY: no media_type filter here — candidacy is decided by content alone.
-# Why: an audio reference carries its TRANSCRIPT as content and chunks like any
+# WHY: no media_type filter here beyond the artifact gate — candidacy is decided
+# by content alone. The artifact gate is the embedder's own exclusion: html rows
+# never get chunks (embeddings._fetch_reembed_parent), so without the gate they
+# read "missing" forever and the hourly sweep re-enqueued 99 of them every hour on
+# prod (docs/audit/2026-12-21-backend-performance.md F1).
+# Why no other media filter: an audio reference carries its TRANSCRIPT as content and chunks like any
 # prose, so filtering it out as a "binary ref" made every consumer of this
 # predicate — the admin embed-missing sweep, the hourly embed_sweep_task and the
 # coverage probe — unable to ever restore a transcript whose chunks were lost
@@ -62,6 +70,7 @@ logger = logging.getLogger(__name__)
 CANDIDATE_WHERE = (
     "deleted_at IS NONE "
     "AND string::trim(content ?? '') != '' "
+    f"AND {ARTIFACT_CONTENT_GATE} "
     # The Lore guide is never embedded — see the INVARIANT in embeddings._on_content_flushed.
     f"AND !string::starts_with(meta::id(id), '{HELP_ID_PREFIX}')"
 )
@@ -132,13 +141,12 @@ async def chunkable_candidates(db, project_id: str | None = None) -> list[dict]:
     `project_id=None` spans the whole corpus.
 
     # DEBT: candidate bodies are materialized to run chunk_markdown over them
-    # (~1MB across 427 rows on dev today). Why deferred: the exact check is what
-    # keeps un-chunkable documents out of the sweep, and no cheaper predicate
-    # reproduces it; revisit with a persisted chunkability flag if the corpus
-    # outgrows a single scan.
+    # (~79MB on prod 2026-12-21, ~10.8s of CPU per pass before the artifact gate;
+    # the pass now runs in a thread, off the event loop). Why deferred: the exact
+    # check is what keeps un-chunkable documents out of the sweep, and no cheaper
+    # predicate reproduces it; revisit with a persisted chunkability flag if the
+    # pass still costs seconds.
     """
-    from markdown_chunker import chunk_markdown
-
     embedded: set[str] = set(await db.query(EMBEDDED_IDS_SQL) or [])
     model = await settings.get("EMBEDDING_MODEL")
     limits = await _chunk_limits()
@@ -153,6 +161,22 @@ async def chunkable_candidates(db, project_id: str | None = None) -> list[dict]:
         f"is_reference FROM documents WHERE {CANDIDATE_WHERE} {where_project}",
         {"pid": project_id} if project_id else {},
     ) or []
+    # WHY a thread: the chunker pass is pure CPU over the whole corpus — on the loop
+    # it froze every request of the single web worker (admin stats) and every job of
+    # the worker (hourly sweep). The DB reads above stay on the loop (one shared
+    # connection); only the pure fold, over already-fetched rows, leaves it.
+    return await asyncio.to_thread(
+        _fold_chunkable, rows, embedded, stale, live_projects, limits
+    )
+
+
+def _fold_chunkable(
+    rows: list[dict], embedded: set[str], stale: set[str],
+    live_projects: set[str], limits: dict[str, int],
+) -> list[dict]:
+    """The pure half of chunkable_candidates: flag each chunkable live-project row."""
+    from markdown_chunker import chunk_markdown
+
     return [
         {
             "id": r["id"],

@@ -6,7 +6,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import com.lore.voicenotes.audio.PlayerController
+import com.lore.voicenotes.data.local.SettingsDataStore
+import com.lore.voicenotes.ui.theme.AccentPreset
 import com.lore.voicenotes.ui.theme.LoreTheme
 import com.lore.voicenotes.worker.PollTranscriptionWorker
 import dagger.hilt.android.AndroidEntryPoint
@@ -16,6 +20,7 @@ import javax.inject.Inject
 class MainActivity : ComponentActivity() {
 
     @Inject lateinit var playerController: PlayerController
+    @Inject lateinit var settingsDataStore: SettingsDataStore
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,7 +32,10 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         setContent {
-            LoreTheme {
+            // WHY initial = default: DataStore answers after the first frame; a one-frame
+            // purple flash on cold start under another preset is accepted.
+            val accent by settingsDataStore.accentFlow.collectAsState(initial = AccentPreset.DEFAULT)
+            LoreTheme(accent) {
                 LoreNavigation()
             }
         }

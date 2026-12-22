@@ -211,8 +211,8 @@ function SettingField({ entry, onSaved, onReset }: {
   );
 
   return (
-    <div data-setting-key={entry.key} className="py-5 border-b border-border-soft">
-      <label className="block text-xs text-text-dim mb-1.5">
+    <div data-setting-key={entry.key} className="py-5">
+      <label className="block text-xs text-text-dim pb-1.5 mb-2 border-b border-border-soft">
         {entry.label}
         <span className="whitespace-nowrap"> | {sourceLabel(entry.source, t)}</span>
       </label>
@@ -289,8 +289,8 @@ function PairField({ entry, cap, onSaved, onReset }: {
 
   const short: TranslationKey[] = ['settingsPairDefault', 'settingsPairCap'];
   return (
-    <div data-setting-key={entry.key} className="py-5 border-b border-border-soft">
-      <span className="block text-xs text-text-dim mb-1.5">{entry.label}</span>
+    <div data-setting-key={entry.key} className="py-5">
+      <span className="block text-xs text-text-dim pb-1.5 mb-2 border-b border-border-soft">{entry.label}</span>
       {entry.help && <p className="text-xs text-text-dim mb-2">{entry.help}</p>}
       <div className="flex gap-4 items-end flex-wrap">
         {pair.map((e, i) => (

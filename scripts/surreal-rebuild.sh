@@ -42,6 +42,7 @@
 #                      volume with no host path).
 #   SURREAL_USER/NS/DB optional overrides (default root / lore / main)
 #   FORCE_SIZE_CHECK=1 optional: skip the dump-size-vs-history abort (legit shrink)
+#   IMPORT_PART_MB     optional: size of one /import part (default 1000)
 #   COMPOSE            --upgrade only: the compose command that owns surreal, with
 #                      its -f named, e.g. `docker compose -p lore -f
 #                      docker-compose.prod.yml` (the rollback adds a second -f)
@@ -71,14 +72,18 @@ fi
 [ -d "$STORE_DIR" ] || { echo "store dir not found: $STORE_DIR" >&2; exit 1; }
 
 log() { echo "[rebuild $(date +%H:%M:%S)] $*"; }
-# --upgrade runs unattended (the deploy), so a failure undoes what it already did:
-# ROLLBACK=apps once the apps are stopped, =store once the old store is moved aside.
+# Every real run is unattended (--upgrade from the deploy, the plain rebuild from the
+# monthly cron), so a failure undoes what it already did: ROLLBACK=apps once the apps
+# are stopped, =store once the old store is moved aside.
+# WHY not --upgrade only: on 2026-12-19 a plain rebuild aborted on the import and left
+# surreal serving an EMPTY fresh store with the apps stopped until a human moved the
+# old store back by hand.
 ROLLBACK=""
 fail() {
   echo "[rebuild] ABORT: $*" >&2
   case "$ROLLBACK" in
-    apps) ROLLBACK=""; docker start $APP_CONTAINERS >/dev/null; echo "[rebuild] apps restarted on the untouched store" >&2 ;;
-    store) rollback_upgrade ;;
+    apps) ROLLBACK=""; [ -z "$APP_CONTAINERS" ] || docker start $APP_CONTAINERS >/dev/null; echo "[rebuild] apps restarted on the untouched store" >&2 ;;
+    store) if [ -n "$UPGRADE" ]; then rollback_upgrade; else rollback_store; fi ;;
   esac
   exit 1
 }
@@ -134,9 +139,22 @@ wait_healthy() { # surreal isready inside the container, up to 60s
   return 1
 }
 
-# WHY: under --upgrade fail() rolls back by itself, so a manual-recovery recipe
-# would name a store the rollback already moved — print it only without --upgrade.
-manual_hint() { [ -n "$UPGRADE" ] || printf '\n  %s' "$1"; }
+# WHY: once a rollback is armed fail() undoes the run by itself, so a manual-recovery
+# recipe would name a store the rollback already moved — print it only when none is.
+manual_hint() { [ -n "$ROLLBACK" ] || printf '\n  %s' "$1"; }
+
+rollback_store() { # same image, old store back in place, apps restarted
+  ROLLBACK=""
+  echo "[rebuild] ROLLBACK: $ASIDE -> $STORE_DIR" >&2
+  docker stop "$SURREAL_CONTAINER" >/dev/null 2>&1 || true
+  [ ! -e "$STORE_DIR" ] || mv "$STORE_DIR" "$STORE_DIR.failed-rebuild-$TS"
+  mv "$ASIDE" "$STORE_DIR"
+  docker start "$SURREAL_CONTAINER" >/dev/null
+  wait_healthy || { echo "[rebuild] ROLLBACK FAILED: surreal not healthy on the old store $STORE_DIR" >&2; exit 2; }
+  # shellcheck disable=SC2086
+  [ -z "$APP_CONTAINERS" ] || docker start $APP_CONTAINERS >/dev/null
+  echo "[rebuild] ROLLBACK done: old store serving, apps started; failed store at $STORE_DIR.failed-rebuild-$TS" >&2
+}
 
 rollback_upgrade() { # back to the old image on the old store, apps restarted
   ROLLBACK=""
@@ -271,7 +289,7 @@ if [ -z "$RESUME" ]; then
   log "stopping app containers: $APP_CONTAINERS"
   # shellcheck disable=SC2086
   docker stop $APP_CONTAINERS >/dev/null
-  [ -z "$UPGRADE" ] || ROLLBACK=apps
+  ROLLBACK=apps
 
   # ── dump (cold: apps stopped) ────────────────────────────────────────────────
   log "dump (cold): GET /export → $DUMP"
@@ -295,7 +313,7 @@ if [ -z "$RESUME" ]; then
   docker stop "$SURREAL_CONTAINER" >/dev/null
   ASIDE="$STORE_DIR.pre-rebuild-$TS"
   mv "$STORE_DIR" "$ASIDE"
-  [ -z "$UPGRADE" ] || ROLLBACK=store
+  ROLLBACK=store
   log "old store moved aside: $ASIDE"
 else
   # resume: surreal may be up from the failed attempt — stop it, move partial aside
@@ -308,6 +326,7 @@ else
   fi
   ASIDE=$(ls -1dt "$PARENT"/"$BASENAME".pre-rebuild-* 2>/dev/null | head -1 || true)
   [ -n "$ASIDE" ] || fail "resume: no lore.db.pre-rebuild-* found — nothing to import over?"
+  ROLLBACK=store
 fi
 
 # ── fresh store dir + boot surreal (rail 4: import only into a fresh dir) ──────
@@ -397,24 +416,55 @@ if [ -n "$UPGRADE" ]; then UPGRADE_DDL_AWK='
     print "[rebuild] fields retyped to object under arrays: " retyped + 0 > "/dev/stderr"
   }'
 fi
+# The import goes in parts of ~IMPORT_PART_MB (default 1000). WHY: one /import body is
+# capped (prod 2026-12-19: a 4.4 GB dump → HTTP 413 "length limit exceeded"), and
+# --import-file is no way around it — v4 refuses any script over 4 GiB. Rehearsed on a
+# copy of the prod dump: 5 parts, 0 ERR, parity on every table.
+# Each part opens with exactly ONE `OPTION IMPORT;` as its first statement: /import
+# refuses a body without it ("Import requires OPTION IMPORT") and one with a second
+# ("Cannot change OPTION IMPORT during an import stream"), so the dump's own is dropped.
+# A part is cut only before an `INSERT`/`-- ` line and only once the previous statement
+# has closed with `;` — an INSERT never spans lines, the multi-line DEFINE EVENT bodies
+# live in the schema before the data.
+IMPORT_PART_MB="${IMPORT_PART_MB:-1000}"
+SPLIT_AWK='
+  function open_part() { f = sprintf("/tmp/parts/p%04d.surql", n); print "OPTION IMPORT;" > f; s = 0 }
+  BEGIN { lim = MB * 1048576; n = 0; closed = 1; open_part() }
+  /^OPTION IMPORT;[[:space:]]*$/ { next }
+  {
+    if (s > lim && closed && (/^INSERT / || /^-- /)) { close(f); n++; open_part() }
+    print > f; s += length($0) + 1
+    if (NF && !/^--/) closed = ($0 ~ /;[[:space:]]*$/)
+  }
+  END { close(f); print "[rebuild] import split into " n + 1 " part(s)" > "/dev/stderr" }'
+: > "$DUMP.import.json"
 docker run --rm --network "container:$SURREAL_CONTAINER" \
   -e SURREAL_USER -e SURREAL_PASS -e SURREAL_NS -e SURREAL_DB -e UPGRADE_DDL_AWK="$UPGRADE_DDL_AWK" \
+  -e SPLIT_AWK="$SPLIT_AWK" -e IMPORT_PART_MB="$IMPORT_PART_MB" \
   -v "$BACKUP_DIR":/mnt --user 0 --entrypoint sh curlimages/curl:latest -c '
-    set -eu
+    set -eu; set -o pipefail
+    IN=/mnt/'"$(basename "$DUMP")"'; OUT=$IN.import.json
+    mkdir -p /tmp/parts
     if [ -n "$UPGRADE_DDL_AWK" ]; then
-      gunzip -c /mnt/'"$(basename "$DUMP")"' | grep "^DEFINE FIELD " > /tmp/fields.surql || true
-      gunzip -c /mnt/'"$(basename "$DUMP")"' | awk "$UPGRADE_DDL_AWK" /tmp/fields.surql - > /tmp/import.surql
+      gunzip -c "$IN" | grep "^DEFINE FIELD " > /tmp/fields.surql || true
+      gunzip -c "$IN" | awk "$UPGRADE_DDL_AWK" /tmp/fields.surql - | awk -v MB="$IMPORT_PART_MB" "$SPLIT_AWK"
     else
-      gunzip -c /mnt/'"$(basename "$DUMP")"' > /tmp/import.surql
+      gunzip -c "$IN" | awk -v MB="$IMPORT_PART_MB" "$SPLIT_AWK"
     fi
-    curl -sS --fail-with-body --max-time 3600 \
-      -u "$SURREAL_USER:$SURREAL_PASS" \
-      -H "surreal-ns: $SURREAL_NS" -H "surreal-db: $SURREAL_DB" \
-      -H "Content-Type: application/octet-stream" \
-      -H "Accept: application/json" \
-      --data-binary @/tmp/import.surql http://localhost:8000/import \
-      > /mnt/'"$(basename "$DUMP")"'.import.json
-  ' || fail "IMPORT FAILED (HTTP) — $(head -c 600 "$DUMP.import.json" 2>/dev/null).$(manual_hint "Dirty store left for inspection. Retry on a FRESH store: $0 --confirm --resume $DUMP")"
+    for p in /tmp/parts/p*.surql; do
+      echo "[rebuild $(date +%H:%M:%S)] import part ${p##*/} ($(wc -c < "$p") bytes)" >&2
+      rc=0
+      curl -sS --fail-with-body --max-time 3600 \
+        -u "$SURREAL_USER:$SURREAL_PASS" \
+        -H "surreal-ns: $SURREAL_NS" -H "surreal-db: $SURREAL_DB" \
+        -H "Content-Type: application/octet-stream" \
+        -H "Accept: application/json" \
+        --data-binary @"$p" http://localhost:8000/import > /tmp/resp.json || rc=$?
+      { cat /tmp/resp.json; echo; } >> "$OUT"
+      [ "$rc" -eq 0 ] || { echo "[rebuild] part ${p##*/} failed (curl rc=$rc)" >&2; exit 1; }
+      rm -f "$p"
+    done
+  ' || fail "IMPORT FAILED (HTTP) — $(tail -c 600 "$DUMP.import.json" 2>/dev/null).$(manual_hint "Dirty store left for inspection. Retry on a FRESH store: $0 --confirm --resume $DUMP")"
 # WHY: /import answers per statement, so an HTTP 200 alone is not success — one
 # refused row reports itself only as an ERR entry in the body.
 if grep -Eq '"status": ?"ERR"' "$DUMP.import.json"; then

@@ -9,6 +9,7 @@
  */
 
 import { create } from 'zustand';
+import { trackActions } from '../telemetry/last-activity';
 
 interface DeletedRefIdsState {
   ids: ReadonlySet<string>;
@@ -33,3 +34,4 @@ export const useDeletedRefIds = create<DeletedRefIdsState>(set => ({
     return { ids: next };
   }),
 }));
+trackActions('deletedRefIds', useDeletedRefIds);

@@ -33,7 +33,8 @@ _embed_progress: dict = {"running": False, "operation": "embedding", "processed"
 # numerator counted every chunk-owning reference (a chunked audio ref read
 # refs_without_embeddings = -1), and a CANDIDATE_WHERE-only count reported an
 # embed-only document as stale while the sweep enqueued 0. Do NOT add a media
-# filter (it would hide embedded transcripts) and do not re-spell the predicate.
+# filter beyond the artifact gate CANDIDATE_WHERE already carries (it would hide
+# embedded transcripts) and do not re-spell the predicate.
 # Pinned by test_stats_chunked_audio_ref_is_never_negative,
 # test_stats_emptied_chunked_doc_counted_on_neither_side and
 # test_stats_counts_only_what_embed_missing_would_enqueue.
@@ -214,13 +215,13 @@ async def _run_reset(table: str, operation: str) -> None:
         batch_ids = ids[i:i + _RESET_BATCH_SIZE]
         safe_ids = [validate_record_id(rid) for rid in batch_ids]
         try:
-            # WHY: match rows through meta::id(id) IN $ids with BARE ids, never
+            # WHY: matches by bare id through the record-targeted form, never
             # `id IN` with "<table>:<id>" strings — SurrealDB never equates a
             # record id with its string form, so the string form deleted nothing
             # while the endpoint still answered {started: true}. Acceptance is
             # the chunk count reaching 0, never {started} alone.
             await db.query(
-                f"DELETE FROM {table} WHERE meta::id(id) IN $ids",
+                f"DELETE $ids.map(|$x| type::record('{table}', $x))",
                 {"ids": safe_ids},
             )
             _embed_progress["processed"] = min(i + _RESET_BATCH_SIZE, total)

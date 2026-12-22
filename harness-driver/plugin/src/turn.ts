@@ -32,7 +32,6 @@ import {
 import { registerLoreTools } from './tools.ts'
 import {
   AGENT_KEY_REF, ROUTE_DEFAULT_CONTEXT_WINDOW, ROUTE_DEFAULT_MAX_TOKENS, REQUEST_IMAGE_MAX_BYTES, PROVIDER,
-  ROUTE_RETRY_POLICY,
   ensureAgentKey, ensureModelEntry, ensureTitleEntry, ensureWebSearch,
   type ConfigEditorSeam, type CredentialsSeam, type LoreRouteScaffold, type SettingsSeam,
 } from './ensure.ts'
@@ -166,7 +165,6 @@ export function loreRoute(baseURL: string): LoreRouteScaffold | null {
     },
     defaultContextWindow: ROUTE_DEFAULT_CONTEXT_WINDOW,
     defaultMaxTokens: ROUTE_DEFAULT_MAX_TOKENS,
-    retryPolicy: ROUTE_RETRY_POLICY,
   }
 }
 
@@ -191,7 +189,6 @@ export function anthropicRoute(baseURL: string): LoreRouteScaffold | null {
     requestImageMaxBytes: REQUEST_IMAGE_MAX_BYTES,
     defaultContextWindow: ROUTE_DEFAULT_CONTEXT_WINDOW,
     defaultMaxTokens: ROUTE_DEFAULT_MAX_TOKENS,
-    retryPolicy: ROUTE_RETRY_POLICY,
   }
 }
 
@@ -346,7 +343,8 @@ async function buildTurnPrep(ctx: Context, map: SessionMap, body: Record<string,
   // only when the session row carries one, already validated against the
   // model's advertised list (and nameable in pi-ai — the picker's twin
   // filter). The selection below translates the spelling to the pi-ai level
-  // KEY the adapter declares (identity for pi-ai's own names, `none` → `off`).
+  // KEY the adapter declares (identity). Default stays field-free only because
+  // no `off` is ever declared — see the off INVARIANT in caps.ts.
   const effort = typeof body.reasoning_effort === 'string' && body.reasoning_effort
     ? body.reasoning_effort
     : null
@@ -450,7 +448,7 @@ async function buildTurnPrep(ctx: Context, map: SessionMap, body: Record<string,
   for (const skill of preloads) activated.add(skill.name)
   const coreNames = computeCoreTools(servedNames, skills)
   // The active set is this log line and what a delegated child may inherit
-  // (restrictDenyNames) — the session's own enforcement is unservedNames.
+  // (childAllowedProxies) — the session's own enforcement is setServedTools.
   const activeNames = computeActiveTools(servedNames, skills, activated)
   console.error(
     `[lore-skills] active tools resolved ${JSON.stringify(

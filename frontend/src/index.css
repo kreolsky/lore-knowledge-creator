@@ -1021,9 +1021,11 @@ html.dark .download-menu[data-theme="blue"] > button:not(:hover) { color: var(--
   padding-left: 0.5rem;
   padding-right: 0.5rem;
 }
-/* WHY: the Refs-tab quick preview is a narrow side column; the theme's 2rem side
-   gutter is roughly halved there. Centre and split editors keep the full gutter. */
-.refs-panel-preview .editor-content .cm-editor .cm-scroller {
+/* WHY: the Refs-tab quick preview and chat mode's document panel are narrow side
+   columns; the theme's 2rem side gutter is roughly halved there. Centre and split
+   editors keep the full gutter. */
+.refs-panel-preview .editor-content .cm-editor .cm-scroller,
+.chat-mode-doc .editor-content .cm-editor .cm-scroller {
   padding-left: 15px;
   padding-right: 15px;
 }
@@ -1411,6 +1413,8 @@ html.dark .right-panel--notes-thread input:not([type=checkbox]):not([type=radio]
   pointer-events: none;
   z-index: 5;
 }
+/* Chat mode: no resting separator between answers and the composer; hover/drag still shows. */
+.resizer-v--quiet:not(:hover):not(.dragging)::before { background: transparent; }
 .resizer-v:hover::before,
 .resizer-v.dragging::before {
   height: var(--resize-edge);

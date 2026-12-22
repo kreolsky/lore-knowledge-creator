@@ -29,9 +29,7 @@ const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9
 const REF = { attachmentId: 'sha256:aa', mediaType: 'image/png', bytes: 3, width: 640, height: 480 }
 
 function harness(imageResult: string[]) {
-  const registered = new Map<string, any>()
   const ctx: any = {
-    tools: { register: (def: any) => { registered.set(def.name, def); return () => {} } },
     get: (key: string) => (key === 'attachments' ? { saveImage: async () => REF } : undefined),
   }
   tools.disposeLoreTools()
@@ -49,6 +47,7 @@ function harness(imageResult: string[]) {
     messageId: 'm1', applyMode: 'auto', document_id: null, vision: true,
   })
   const exec = { agent: { session: { id: dshId } }, callId: 'c1' }
+  const registered = { get: (name: string): any => tools.loreToolRegistry.get(name) }
   return { registered, exec }
 }
 

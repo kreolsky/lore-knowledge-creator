@@ -64,8 +64,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lore.voicenotes.R
 import com.lore.voicenotes.audio.PlayerState
 import com.lore.voicenotes.data.local.TranscriptionEntity
-import com.lore.voicenotes.ui.theme.LoreAccent
-import com.lore.voicenotes.ui.theme.LoreAccentText
+import com.lore.voicenotes.ui.theme.LocalAccent
 import com.lore.voicenotes.ui.theme.LoreAmber
 import com.lore.voicenotes.ui.theme.LoreBg
 import com.lore.voicenotes.ui.theme.LoreBlue
@@ -73,12 +72,12 @@ import com.lore.voicenotes.ui.theme.LoreBorder
 import com.lore.voicenotes.ui.theme.LoreDim
 import com.lore.voicenotes.ui.theme.LoreGreen
 import com.lore.voicenotes.ui.theme.LoreMuted
-import com.lore.voicenotes.ui.theme.LorePurpleTint
 import com.lore.voicenotes.ui.theme.LoreRed
 import com.lore.voicenotes.ui.theme.LoreStrong
 import com.lore.voicenotes.ui.theme.LoreSurface2
 import com.lore.voicenotes.ui.theme.LoreSurface3
 import com.lore.voicenotes.ui.theme.LoreText
+import com.lore.voicenotes.ui.theme.ScreenTitle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
@@ -99,15 +98,7 @@ fun HistoryScreen(
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            Text(
-                text = stringResource(R.string.history_title),
-                fontSize = 22.sp,
-                lineHeight = 28.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.2).sp,
-                color = LoreStrong,
-                modifier = Modifier.padding(start = 15.dp, top = 10.dp, bottom = 8.dp),
-            )
+            ScreenTitle(stringResource(R.string.history_title))
             if (rows.isEmpty()) {
                 Box(
                     Modifier
@@ -188,7 +179,7 @@ private fun UndoBar(modifier: Modifier = Modifier, onUndo: () -> Unit) {
             text = stringResource(R.string.history_undo),
             fontSize = 14.sp,
             fontWeight = FontWeight.W800,
-            color = LoreAccentText,
+            color = LocalAccent.current.onDark,
             modifier = Modifier
                 .clip(CircleShape)
                 .clickable(onClick = onUndo)
@@ -302,7 +293,7 @@ private fun HistoryRow(
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (playerState.entryId == entry.id) LoreAccentText else LoreStrong,
+                    color = if (playerState.entryId == entry.id) LocalAccent.current.onDark else LoreStrong,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -332,7 +323,7 @@ private fun SwipeUnderlay(offsetX: Float, modifier: Modifier = Modifier) {
             .background(
                 when {
                     offsetX < 0 -> LoreRed.copy(alpha = 0.14f)
-                    offsetX > 0 -> LorePurpleTint
+                    offsetX > 0 -> LocalAccent.current.tint
                     else -> LoreBg
                 }
             ),
@@ -344,7 +335,7 @@ private fun SwipeUnderlay(offsetX: Float, modifier: Modifier = Modifier) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val color = if (deleting) LoreRed else LoreAccentText
+                val color = if (deleting) LoreRed else LocalAccent.current.onDark
                 val icon: ImageVector = if (deleting) {
                     Icons.Outlined.Delete
                 } else {
@@ -380,10 +371,10 @@ private fun PlayButton(
             .clip(CircleShape)
             .background(when {
                 !enabled -> Color.Transparent
-                on -> LoreAccent
+                on -> LocalAccent.current.fill
                 else -> LoreSurface2
             })
-            .border(1.dp, if (enabled && on) LoreAccent else LoreBorder, CircleShape)
+            .border(1.dp, if (enabled && on) LocalAccent.current.fill else LoreBorder, CircleShape)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

@@ -19,10 +19,12 @@
 # This module keeps the batch apply entry (apply_edits_to_document /
 # apply_edit_to_document) and the resolve_edit_range gate wrapper.
 """
+import hashlib
 import logging
 
 import artifacts
 from artifacts import is_artifact_row
+from doc_edit_lock import edit_lock
 from fastapi import HTTPException
 
 from agent.apply_edits_resolver import _resolve_validate_apply_edits
@@ -30,7 +32,7 @@ from agent.collab_writes import (
     _create_agent_pre_edit_checkpoint,
     broadcast_agent_presence,
 )
-from agent.doc_state import resolve_live_doc_state
+from agent.doc_state import resolve_live_doc_state, route_document_content
 from agent.edit_primitives import edit_range_error_detail
 from config import AGENT_EDIT_MAX_CHARS
 
@@ -160,8 +162,6 @@ async def apply_edits_to_document(
             for e in edits
         ]
 
-    from doc_edit_lock import edit_lock
-
     # ARCH: per-doc Redis lock around the FULL resolve→splice→checkpoint→write.
     # See apply_edit_to_document (single-edit) for the lost-update rationale: the
     # validation pass reads the live state, then the checkpoint + batch write must
@@ -201,13 +201,61 @@ def _steer_html_full_rewrite(exc: HTTPException) -> HTTPException:
     steered = HTTPException(status_code=422, detail={**detail, "error": (
         "old_string covers ~the whole page — edit_document is pointwise only. To "
         "rewrite most of an existing html page, use sandbox_fetch_artifact → edit "
-        "the file with sandbox_bash → replace_artifact_page, if you have those "
-        "tools; otherwise make a SEQUENCE of small edit_document calls, each "
+        "the file with sandbox_bash → replace_artifact_page, or get_artifact_source "
+        "→ edit locally → upload_artifact, whichever you have; otherwise make a "
+        "SEQUENCE of small edit_document calls, each "
         "replacing one unique passage. Either way the rewrite stays in this same "
         "document."
     )})
     steered.next_action = exc.next_action
     return steered
+
+
+# The one refusal of a whole-page write whose base moved — shared by the MCP
+# upload mint (refused before the file streams) and the core (under the lock).
+STALE_BASE_DETAIL = {
+    "code": "stale_base",
+    "detail": "the page changed since it was pulled — call get_artifact_source "
+              "again, carry your changes over and upload again",
+}
+
+
+async def replace_document_body(
+    *, doc_id: str, new_content: str, project_id: str, base_sha256: str | None = None,
+) -> dict:
+    """Replace a document's WHOLE body, keeping the same document (id, links,
+    History, tree place). The one whole-body replace core: the sandbox
+    `replace_artifact_page` and the MCP page upload both write through it.
+
+    An unchanged body is a no-op (no checkpoint, no write). `base_sha256`, when
+    given, is the sha256 of the body the caller started from: a live body that
+    differs is a 409 `stale_base` — never overwritten. Callers own the target
+    gates (RBAC, scope, html-only) and content validation; this owns the size
+    cap, the lock and the checkpoint-then-write.
+    """
+    await artifacts.assert_artifact_size(len(new_content.encode("utf-8")))
+    # ARCH: the edit lock spans resolve→compare→checkpoint→write, like every
+    # agent write (doc_edit_lock) — the base check and the overwrite must see
+    # the same live body.
+    async with edit_lock(doc_id):
+        live, _ = await resolve_live_doc_state(doc_id)
+        if live == new_content:
+            return {"status": "applied", "document_id": doc_id, "changed": False}
+        live_sha = hashlib.sha256(live.encode("utf-8")).hexdigest()
+        if base_sha256 is not None and live_sha != base_sha256:
+            raise HTTPException(status_code=409, detail=STALE_BASE_DETAIL)
+        # INVARIANT(data-loss): the checkpoint runs BEFORE the write. Why: the
+        # replace overwrites the whole body, and the checkpoint is the only route
+        # back to the pre-replace page — including a human's Source-view edits
+        # made after the agent's fetch.
+        await _create_agent_pre_edit_checkpoint(
+            document_id=doc_id, content=live, tables_json=None,
+            original_preview=live[:80],
+        )
+        await route_document_content(
+            doc_id=doc_id, new_content=new_content, project_id=project_id,
+        )
+    return {"status": "applied", "document_id": doc_id, "changed": True}
 
 
 async def apply_edit_to_document(

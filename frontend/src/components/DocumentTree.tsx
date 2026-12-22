@@ -541,7 +541,7 @@ export function DocumentTree({ onDelete, onCreateChild, onChangeParent, canEdit 
     <>
       <div
         ref={treeRef}
-        role="tree"
+        role="tree" data-perf-region="tree"
         tabIndex={0}
         aria-label={t('documentTree')}
         className={s.sidebarDocs}

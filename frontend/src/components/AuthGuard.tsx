@@ -38,6 +38,27 @@ export function AuthGuard({ user, fallback, children }: Props) {
     let cancelled = false;
     setCurrentUser(user);
     void (async () => {
+      // INVARIANT(security): another user's cached takes are gone before children mount
+      // (`checking`), so ProjectPage's restore only ever sees this user's. Why: a session
+      // that died without a logout (401, token bump, closed browser) ran no logout
+      // handler. Foreign doc mirrors are purged WITHOUT waiting: the owner is in the
+      // mirror's name, so this session can never open one, and a mirror still held open
+      // by another user's stale tab blocks its deletion until that tab closes — awaiting
+      // it would hang this session on the spinner. Dynamic imports keep y-indexeddb out
+      // of the entry chunk (App.tsx ARCH).
+      void import('../collab/local-doc-persistence')
+        .then(m => m.purgeForeignLocalDocs(user.user_id))
+        .catch((e) => {
+          // WHY log-only: a mirror is addressed by owner, so a failed purge leaves data at rest, not a leak.
+          console.error('[AuthGuard] foreign doc-mirror purge failed', e);
+        });
+      await import('../utils/recording-cache')
+        .then(m => m.purgeForeignRecordings(user.user_id))
+        .catch((e) => {
+          // WHY log-only: listRestorable still filters by owner, so a failed purge leaves data at rest, not a leak.
+          console.error('[AuthGuard] foreign recording purge failed', e);
+        });
+      if (cancelled) return;
       await useUIStore.getState().loadGlobalPrefs();
       if (cancelled) return;
       // ARCH: client owns timezone detection — browsers expose IANA tz directly via

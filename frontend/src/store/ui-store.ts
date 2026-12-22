@@ -13,6 +13,7 @@
 // SYSTEM: ui-store — panel state, theme, language, preferences persistence
 
 import { create } from 'zustand';
+import { trackActions } from '../telemetry/last-activity';
 import { Language, SearchDocMode, SearchMode, SearchHitTarget, SearchResult, SearchSnapshot } from '../types';
 import { apiClient } from '../api/client';
 import { registerEditorHostReset } from '../components/editor/editor-host';
@@ -593,6 +594,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     });
   },
 }));
+trackActions('ui', useUIStore);
 
 compactMql?.addEventListener('change', e => useUIStore.setState({ compactLayout: e.matches }));
 

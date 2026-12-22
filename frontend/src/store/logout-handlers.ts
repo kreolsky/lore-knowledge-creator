@@ -3,7 +3,8 @@
  * SWR caches (references, AI-chat sessions, note sessions) + per-user store resets.
  *
  * ARCH: app-store's setCurrentUser(null) is the single soft-logout chokepoint (a
- * genuine 401 does a full page reload via apiClient and is already cache-safe). But
+ * genuine 401 does a full page reload via apiClient and is already memory-cache-safe;
+ * IndexedDB owners purge on the next session (AuthGuard)). But
  * app-store can't import the chat stores back — they import app-store — so a direct
  * clear would create a cycle. Mirroring the registerAppBridge bridge pattern
  * (ui-store), each cache/store owner registers its reset/clear() here at module load,

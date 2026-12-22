@@ -211,11 +211,11 @@ test('a text-only turn writes the entry with maxTokens and NO input field', asyn
 
 test('advertised levels land as the reasoningEfforts declaration (pi-ai keys, gateway wire values)', async () => {
   const settings = fakeSettings()
-  await ensureModelEntry(settings as never, 'openai/luna', 1050000, 128000, false, ['none', 'low', 'high'])
+  await ensureModelEntry(settings as never, 'gemini/flash', 1050000, 128000, false, ['none', 'low', 'high'])
   assert.deepEqual(settings.updates[0]!.patch, {
     providers: { lore: { models: [{
-      id: 'openai/luna',
-      reasoningEfforts: { off: 'none', low: 'low', high: 'high' },
+      id: 'gemini/flash',
+      reasoningEfforts: { low: 'low', high: 'high' },
       contextWindow: 1050000, maxTokens: 128000,
     }] } },
   })
@@ -238,7 +238,7 @@ test('a changed offer rewrites the declaration; supported=false DROPS a committe
   }, 'the empty offer is the WHOLE offer — no stale declaration survives')
 })
 
-test('an off-only offer writes NO declaration — and drops a committed one', async () => {
+test('an offer of only none writes NO declaration — and drops a committed off', async () => {
   // pi-ai refuses a declaration offering nothing beyond off, and a failed
   // catalog resolution takes the WHOLE lore route out — the model runs
   // non-reasoning instead of killing every sibling entry.
@@ -247,8 +247,8 @@ test('an off-only offer writes NO declaration — and drops a committed one', as
   assert.deepEqual(settings.updates[0]!.patch, {
     providers: { lore: { models: [{ id: 'm/none-only', contextWindow: 128000, maxTokens: 65536 }] } },
   })
-  // A committed off-only declaration (written before this rule) is dropped:
-  // the offer is the WHOLE offer.
+  // A committed off declaration (written before this rule) is dropped: the
+  // offer is the WHOLE offer.
   const stale = fakeSettings([
     { id: 'm/x', reasoningEfforts: { off: 'none' }, contextWindow: 128000, maxTokens: 8192 },
   ])

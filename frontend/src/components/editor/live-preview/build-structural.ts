@@ -338,7 +338,7 @@ export function buildStructuralDecorations(state: EditorState): DecorationSet {
 
         if (node.name === 'Image') {
           if (embed) {
-            const { urlText, alt } = embed;
+            const { urlText } = embed;
             const resolved = resolveTransclusion(urlText);
             if (resolved) {
               if (resolved.kind === 'file') {

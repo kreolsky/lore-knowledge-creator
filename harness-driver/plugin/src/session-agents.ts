@@ -37,11 +37,11 @@ import {
   type McpServerWire, type MountedMcp,
 } from './mcp-servers.ts'
 import {
-  LORE_SKILL_PROVIDER, loreSkillProvider, restrictDenyNames, skillLoadCallName,
-  skillLoadResultName, toolSpecsSection, unservedNames, type ResolvedSkill,
+  LORE_SKILL_PROVIDER, computeActiveTools, loreSkillProvider, skillLoadCallName,
+  skillLoadResultName, toolSpecsSection, type ResolvedSkill,
 } from './skills.ts'
 import {
-  clearTurnRequestCtx, registeredLoreToolNames, setSessionToolCtx, stampTurnRequestCtx,
+  clearTurnRequestCtx, loreToolRegistry, registeredLoreToolNames, setSessionToolCtx, stampTurnRequestCtx,
   type SessionToolCtx, type TurnRequestCtx,
 } from './tools.ts'
 
@@ -126,7 +126,6 @@ interface SessionAgent {
   activated: Set<string>
   /** A claim opened a turn whose `turn_closed` is not pushed yet. */
   turnOpen: boolean
-  releaseRestriction: (() => void) | null
   agentCtx: Context | null
   invalidateSkills: (() => void) | null
   /** Live MCP mounts by server name. */
@@ -172,16 +171,23 @@ function hold(dshId: string): () => void {
   }
 }
 
-/** The deny list off the CURRENT prep (no claim yet → nothing denied: no
- * step runs before the first claim). */
-function applyRestriction(entry: SessionAgent): void {
-  entry.releaseRestriction?.()
-  entry.releaseRestriction = null
-  const prep = entry.current
-  if (!prep || !entry.agentCtx) return
-  const deny = unservedNames(registeredLoreToolNames(), prep.servedNames)
-  console.error(`[lore-skills] deny ${deny.length}: ${deny.join(',') || '-'}`)
-  if (deny.length) entry.releaseRestriction = entry.agentCtx.tools.restrict({ deny })
+/**
+ * The Lore proxies one driving session's agent sees for this turn: its
+ * served set, clipped to the registered names (`set` throws on an
+ * unregistered one; registerLoreTools skips a nameless payload entry).
+ * A pack that is not loaded yet IS here: the model could always lift that itself.
+ *
+ * INVARIANT(security): a session sees and runs exactly the registered tools
+ * this turn serves.
+ * Why: the registry set hides a tool from the prompt AND refuses its
+ * execution, and `served` already excludes the packs of admin-disabled and
+ * persona-hidden skills — this set is what enforces both.
+ */
+export function setServedTools(agent: object, served: Set<string>): string[] {
+  const registered = registeredLoreToolNames()
+  const names = [...served].filter((n) => registered.has(n)).sort()
+  loreToolRegistry.set(agent as never, names)
+  return names
 }
 
 /** The only writers a delegated child keeps: the sandbox, mutating by effect
@@ -192,26 +198,26 @@ export const CHILD_WRITERS: ReadonlySet<string> = new Set(['sandbox_bash', 'sand
 /** The Lore proxies a new child of `parentId` may use, or null when the
  * parent is unknown (fail closed). A child's parent that is itself a child
  * passes on its own captured set; a driving session passes its CURRENT
- * ACTIVE set (the packs it loaded, restrictDenyNames — narrower than what the
- * session itself may call) minus every writer but CHILD_WRITERS. */
+ * ACTIVE set (the packs it loaded, computeActiveTools — narrower than what the
+ * session itself may call) minus every writer but CHILD_WRITERS. Always
+ * clipped to `registered` (what the registry `set` accepts). */
 export function childAllowedProxies(parentId: string, registered: Set<string>): Set<string> | null {
   const parentChild = childSessions.get(parentId)
   if (parentChild) return new Set(parentChild.allowed.filter((n) => registered.has(n)))
   const entry = live.get(parentId)
   const prep = entry?.current
   if (!entry || !prep) return null
-  const deny = new Set(restrictDenyNames(registered, prep.servedNames, prep.skills, entry.activated))
   const mutating = prep.standingCtx.mutating
-  return new Set([...registered].filter(
-    (n) => !deny.has(n) && (!mutating.has(n) || CHILD_WRITERS.has(n))))
+  return new Set(computeActiveTools(prep.servedNames, prep.skills, entry.activated).filter(
+    (n) => registered.has(n) && (!mutating.has(n) || CHILD_WRITERS.has(n))))
 }
 
 /**
- * Clip every delegated child at its creation — dsh does not carry a parent's
- * `tools.restrict` to a child (the child joins the parent's PRESET, which
- * holds every registered proxy). `agent/created` listeners are awaited
+ * Set every delegated child's Lore proxies at its creation — the registry
+ * keeps one set per Agent and a child inherits none of its parent's (an
+ * Agent never `set` sees no proxy). `agent/created` listeners are awaited
  * before creation resolves and the loop holds queued input until they
- * finish, so the restriction is in place before the child's first step.
+ * finish, so the set is in place before the child's first step.
  * Captured once: a skill the parent activates later does not widen a
  * running child. Fills childSessions (its one writer) — the tool-ctx bridge
  * and the heartbeat read it.
@@ -229,15 +235,14 @@ export function installChildRestriction(ctx: Context): () => void {
     if (!allowed) {
       console.error(`[lore-skills] child ${id}: parent ${parent} unknown — every Lore proxy denied`)
     }
-    const kept = allowed ?? new Set<string>()
-    const deny = [...registered].filter((n) => !kept.has(n)).sort()
-    childSessions.set(id, { parent, allowed: [...kept].sort() })
-    console.error(`[lore-skills] child ${id} of ${parent} deny ${deny.length}: ${deny.join(',') || '-'}`)
+    const kept = [...allowed ?? []].sort()
+    childSessions.set(id, { parent, allowed: kept })
+    console.error(`[lore-skills] child ${id} of ${parent} allowed ${kept.length}: ${kept.join(',') || '-'}`)
     // INVARIANT(security): a child is never wider than its parent; no writer
     // except the sandbox reaches a child.
     // Why: the child runs under `approvalPolicy: never` on untrusted page
     // content — the parent stays the only writer of documents, memory and secrets.
-    if (deny.length) agent.ctx.tools.restrict({ deny })
+    loreToolRegistry.set(agent, kept)
     return undefined
   }) as never)
   const offDisposed = ctx.on('agent/disposed' as never, (({ agent }: { agent: any }) => {
@@ -278,7 +283,8 @@ function onClaim(entry: SessionAgent, message: { id: unknown; source?: { kind?: 
   // `model/selection` event only when it differs from the recorded one.
   entry.agent.model.select(prep.selection)
   for (const name of prep.activated) entry.activated.add(name)
-  applyRestriction(entry)
+  const served = setServedTools(entry.agent, prep.servedNames)
+  console.error(`[lore-skills] served ${served.length}: ${served.join(',') || '-'}`)
   // The personal MCP mounts: diffed, disposed-and-remounted as needed, never
   // awaited here (an idle send already mounted them in /followup).
   syncMcpServers(entry)
@@ -408,7 +414,9 @@ function sessionSetup(entry: SessionAgent): (agentCtx: Context) => void {
             // are already listed in full.
             const tools = entry.current?.skills.find((s) => s.name === loaded.name)?.tools ?? []
             const specs = tools.filter((n) => entry.current?.shortTools.has(n))
-              .map((n) => agentCtx.tools.get(n)).filter((d) => d !== undefined)
+              // The registry's own definition: `agentCtx.tools.get` would
+              // return the short form the describing root rewrote.
+              .map((n) => loreToolRegistry.get(n, entry.agent)).filter((d) => d !== undefined)
             return { ...loaded, content: loaded.content + toolSpecsSection(specs) }
           },
         }
@@ -495,7 +503,7 @@ async function createSessionAgent(
   await disposing.get(dshId)
   const entry = {
     dshId, deps, preps: new Map(), current: null,
-    activated: new Set<string>(), turnOpen: false, releaseRestriction: null,
+    activated: new Set<string>(), turnOpen: false,
     agentCtx: null, invalidateSkills: null, mcpMounted: new Map(),
     offWatch: () => {}, idleTimer: null, treeWait: false,
   } as unknown as SessionAgent
@@ -546,7 +554,6 @@ async function tryDispose(entry: SessionAgent): Promise<void> {
   live.delete(dshId)
   const done = (async () => {
     entry.offWatch()
-    entry.releaseRestriction?.()
     // MCP connections and in-memory keys drop here, with the agent.
     await disposeMcpServers(entry).catch(() => {})
     try {

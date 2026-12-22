@@ -35,10 +35,7 @@ const CARD = {
 /** Register ONE plain string proxy under `tool` (a name the plugin has never
  * heard of — the split must not depend on it) with a live turn ctx. */
 function stringProxy(tool: string) {
-  const registered = new Map<string, any>()
-  const ctx: any = {
-    tools: { register: (def: any) => { registered.set(def.name, def); return () => {} } },
-  }
+  const ctx: any = {}
   tools.disposeLoreTools()
   tools.registerLoreTools(ctx, [
     { function: { name: tool, description: 'd', parameters: {} } },
@@ -51,7 +48,7 @@ function stringProxy(tool: string) {
   tools.stampTurnRequestCtx(dshId, {
     messageId: 'm1', applyMode: 'auto', document_id: null, vision: false,
   })
-  return { def: registered.get(tool), exec: { agent: { session: { id: dshId } }, callId: 'c1' } }
+  return { def: tools.loreToolRegistry.get(tool) as any, exec: { agent: { session: { id: dshId } }, callId: 'c1' } }
 }
 
 // TEST-WHY: cross-process-contract — the backend's top-level `presentation` key is the ONE thing the split reads: the model's text loses exactly that key, the result's meta is the card, and the settled value stays the raw response.

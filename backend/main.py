@@ -35,11 +35,13 @@ from pipeline.digest.triggers import (
     on_transcription_complete as digest_on_transcription_complete,
 )
 from pipeline.extractor.runner import on_transcription_complete
+from query_stats import current_site, loop_lag_probe, set_site
 from redis_pool import close_redis
 from security_log import log_security
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import HTTPConnection
 from starlette.requests import Request as _StarletteRequest
+from starlette.routing import Match
 
 from config import CHAT_MAX_IMAGE_SIZE_MB
 from db import apply_schema, mark_startup_complete
@@ -285,6 +287,10 @@ async def lifespan(_: FastAPI):
     # leftover. The TTL + refresh (see _web_stamp_heartbeat) keep it fresh while alive and
     # let it expire when this web dies.
     stamp_task = asyncio.create_task(_web_stamp_heartbeat())
+    loop_lag_task = asyncio.create_task(loop_lag_probe())
+    # Boot-time queries are labelled `boot`; reset before the long-lived listeners
+    # start below, so their tasks do not inherit it (query_stats.current_site WHY).
+    boot_site = set_site("boot")
     # WHY the fingerprint gate runs FIRST, before apply_schema(): between two boots
     # nothing in Lore changes the schema, so the pre-apply snapshot must equal the
     # recorded one — any `removed` drift was lost outside Lore and refuses boot here
@@ -327,6 +333,7 @@ async def lifespan(_: FastAPI):
     from auth import on_token_version_bumped
     _bus_on("token_version_bumped", on_token_version_bumped)
     mark_startup_complete()
+    current_site.reset(boot_site)
     from event_bus import subscribe_backplane_events
     await subscribe_backplane_events()
     # ARCH: MCP gateway session manager — entered here (not by the mounted sub-app's
@@ -336,11 +343,12 @@ async def lifespan(_: FastAPI):
     async with _mcp_lifespan():
         yield
     # Stop the web-stamp heartbeat so the TTL expires and a stale stamp can't linger.
-    stamp_task.cancel()
-    try:
-        await stamp_task
-    except asyncio.CancelledError:
-        pass
+    for task in (stamp_task, loop_lag_task):
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
     # Graceful shutdown: flush all active collab sessions to DB
     await flush_all_sessions()
     await close_redis()  # the shared string client (SYSTEM: redis-pool)
@@ -400,16 +408,33 @@ def _log_refusal(conn: HTTPConnection, status: int, detail: object) -> None:
     )
 
 
+def _route_label(request: Request) -> str:
+    """`METHOD <route template>` of the request, for query_stats attribution.
+
+    # INVARIANT: the label is the route TEMPLATE, never the raw path. Why: /api/health
+    #   is unauthenticated and shows these labels, and raw paths carry secrets (invite,
+    #   share and MCP file tokens); raw paths would also grow query_stats without bound.
+    """
+    for route in request.app.router.routes:
+        match, _ = route.matches(request.scope)
+        if match == Match.FULL:
+            return f"{request.method} {route.path}"
+    return f"{request.method} <unmatched>"
+
+
 @app.middleware("http")
 async def request_id_middleware(request: Request, call_next):
     rid = request.headers.get(REQUEST_ID_HEADER) or str(uuid.uuid4())
     request.state.request_id = rid
+    site_token = set_site(_route_label(request))
     try:
         response = await call_next(request)
     except asyncio.CancelledError:
         raise
     except Exception as exc:
         return _make_error_response(request, rid, exc)
+    finally:
+        current_site.reset(site_token)
     response.headers[REQUEST_ID_HEADER] = rid
     return response
 
@@ -578,6 +603,14 @@ async def json_body_size_limit(request: Request, call_next):
                     # per-turn attach validation passed; the frontend keys its error
                     # copy off this shape.
                     content: dict[str, object] = {"detail": "Request body too large"}
+                    if path in ("/mcp", "/mcp/"):
+                        # WHY: an MCP client reads this detail as the reason —
+                        # name the channel that takes large content.
+                        content["detail"] = (
+                            "MCP request body over 1 MiB — no tool takes large content "
+                            "as an argument; upload a file with attach_file, an html "
+                            "page with upload_artifact if you have it"
+                        )
                     if is_chat:
                         content["limit_mb"] = CHAT_MAX_IMAGE_SIZE_MB
                     return JSONResponse(status_code=413, content=content)

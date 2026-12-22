@@ -38,9 +38,9 @@
  *   server serving tools named like the host's own (another Lore's gateway:
  *   search_materials, read_document, …) reaches the model as byte-identical
  *   twins differing only in the mcp__<server>__ prefix — and the model calls
- *   the twin for work on THIS project. The agent's own tool executor (the
- *   native one, wrapped — the only place rc.5 lets a scope rewrite tool
- *   descriptions) runs `describeMcpTools` on every description: each mcp__<name>__ tool gets an
+ *   the twin for work on THIS project. The agent's own root registry (the
+ *   native one, wrapped — the only place dsh lets a scope rewrite a tool's
+ *   own description) runs `describeMcpTools` on every description: each mcp__<name>__ tool gets an
  *   external-service prefix, and a twin (raw name == a native tool in the
  *   same assembly) a sentence naming the native tool to use instead. Nothing
  *   is hidden — a server connected to work with another Lore keeps working.
@@ -75,7 +75,8 @@ import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import * as mcpClient from '@deepseek-ai/dsh-mcp-client'
-import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 // publicToolName is the naming contract (a lossy normalization appends a
 // 12-hex hash) — the marks must key by exactly the names dsh registers.
 import { publicToolName } from '@deepseek-ai/dsh-mcp-client/src/tools.ts'
@@ -470,16 +471,38 @@ function describedServers(entry: McpSeamSite): McpDescribedServer[] {
   }))
 }
 
-/** The agent-scoped seam: the describing executor, the ask gate and the
+/** The agent-scoped seam: the describing root, the ask gate and the
  * result scrub. Installed ONCE per agent in its setup. */
 export function installMcpSeam(agentCtx: Context, entry: McpSeamSite): void {
-  // The native executor, describing through shortenTools (skills.ts) and
+  // The native root, describing through shortenTools (skills.ts) and
   // describeMcpTools (see module ARCH).
-  const native = new NativeToolExecutor(agentCtx)
-  agentCtx.tools.setExecutor({
-    describe: (tools) => native.describe(describeMcpTools(
-      shortenTools(tools, entry.current?.shortTools ?? new Map()), describedServers(entry))),
-    execute: (input) => native.execute(input),
+  // INVARIANT: `get` returns the very object `getAll` listed, and a rewrite is
+  // reused while its text is unchanged. Why: dsh runs a call only when the
+  // root's `get` is identical to what the model step declared
+  // (dsh-tools step.ts `declares`) — a fresh copy, or the untouched original,
+  // makes every MCP and short-form tool an `unknown tool`.
+  const root = new NativeToolRegistry()
+  const rewrites = new WeakMap<ToolDefinition, ToolDefinition>()
+  const described = (tools: readonly ToolDefinition[]): ToolDefinition[] =>
+    describeMcpTools(shortenTools(tools, entry.current?.shortTools ?? new Map()), describedServers(entry))
+      .map((tool, i) => {
+        const original = tools[i]!
+        if (tool === original) return original
+        const prior = rewrites.get(original)
+        if (prior?.description === tool.description) return prior
+        rewrites.set(original, tool)
+        return tool
+      })
+  agentCtx.tools.setRoot({
+    register: (tool) => root.register(tool),
+    include: (registry) => root.include(registry),
+    getAll: (scope) => described(root.getAll(scope)),
+    get: (name, scope) => {
+      const original = root.get(name, scope)
+      if (original === undefined) return undefined
+      const all = root.getAll(scope)
+      return described(all)[all.indexOf(original)] ?? original
+    },
   })
 
   agentCtx.on('tools/pre-execute', (exec: { name?: unknown }, next: () => Promise<any>) => {

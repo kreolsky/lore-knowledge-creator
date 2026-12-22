@@ -235,7 +235,7 @@ async def maybe_compact(entity_id: str) -> None:
         [
             "UPDATE type::record('documents', $id) SET "
             "ydoc_state = $state, content = $content, updated_at = time::now()",
-            "DELETE ydoc_updates WHERE document_id = $id AND meta::id(id) IN $replayed_ids",
+            "DELETE $replayed_ids.map(|$x| type::record('ydoc_updates', $x)) WHERE document_id = $id",
         ],
         {"id": entity_id, "state": snapshot, "content": content,
          "replayed_ids": replayed_ids},

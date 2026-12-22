@@ -1,5 +1,6 @@
 """MCP gateway-only tool handlers — init, preview_extractor, get_file,
-attach_file, reprocess_file (the tools that exist ONLY on the gateway surface).
+get_artifact_source, upload_artifact, attach_file, reprocess_file (the tools
+that exist ONLY on the gateway surface).
 
 # Gateway-only tool implementations. see SYSTEM: mcp-gateway.
 
@@ -23,12 +24,34 @@ attach_file, reprocess_file (the tools that exist ONLY on the gateway surface).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 
+import settings
+from agent.doc_state import resolve_live_doc_state
+from agent.history_executors import gated_target
+from agent.tool_api_surface import STALE_BASE_DETAIL
+from artifacts import (
+    artifact_enabled,
+    artifact_max_bytes,
+    assert_artifact_creatable,
+    is_artifact_row,
+)
+from documents.service import assert_parent_valid
 from fastapi import HTTPException
 from share_guard import refuse_under_system_root
 from tiers import require_tier, require_voice_for_audio_ref
 
+from access import require_full_project_access
+from mcp_gateway.dispatch import _require_writable
+from mcp_gateway.download import mint_artifact_source_token
+from mcp_gateway.upload import MCP_UPLOAD_ROUTE_PREFIX, mint_artifact_upload_token
 from models import is_ref_row
+from scope import (
+    gate_mutation_target,
+    reject_memory_parent,
+    require_doc_in_scope,
+    resolve_scoped_parent,
+)
 
 # Concrete MIME for an upload kind when `mime_for_filename` comes up empty (the
 # stdlib mimetypes DB lacks .docx in the slim container image). Used only to keep
@@ -255,6 +278,151 @@ async def _dispatch_get_file(args: dict, ctx: dict) -> dict:
         "url": url,
         "filename": str(args.get("filename") or "") or safe_name,
         "expires_at": expires_iso,
+    }
+
+
+async def _dispatch_get_artifact_source(args: dict, ctx: dict) -> dict:
+    """Mint a short-lived signed URL to the WHOLE source of one html page —
+    the pull half of the external agent's page loop (pull → edit locally →
+    upload). A URL, never the source as a tool result: a page is up to the
+    page cap, far past what a tool answer should carry.
+
+    Gates are read_document's (gated_target: RBAC + scope + page lock), so a
+    read-only key may pull. The answer's `sha256` is the base the upload later
+    names; the URL serves only that body (409 once the page changed).
+    """
+    document_id = str(args.get("document_id", "")).strip()
+    if not document_id:
+        raise HTTPException(status_code=400, detail="document_id is required")
+    target = await gated_target(
+        doc_id=document_id, project_id=ctx["project_id"], user=ctx["user"],
+        scope_root=ctx.get("scope_root"),
+    )
+    if isinstance(target, dict):
+        # WHY: routes.tool_api.reads._raise_soft_error's mapping, inlined — a
+        # non-route module importing routes.* is the import-shape hard zero.
+        err = target["error"]
+        raise HTTPException(status_code=404 if "not found" in err else 403, detail=err)
+    if not is_artifact_row(target.doc):
+        raise HTTPException(
+            status_code=422,
+            detail="get_artifact_source targets an html page — a markdown "
+                   "document is read with read_document",
+        )
+    live, _ = await resolve_live_doc_state(target.resolved)
+    sha256 = hashlib.sha256(live.encode("utf-8")).hexdigest()
+    token, expires_iso = await mint_artifact_source_token(target.resolved, sha256)
+    path = f"/api/mcp/artifact-source/{token}"
+    base = ctx.get("base_url") or ""
+    return {
+        "document_id": target.resolved,
+        "url": base + path if base else path,
+        "path": path,
+        "sha256": sha256,
+        "filename": f"{target.resolved}.html",
+        "expires_at": expires_iso,
+    }
+
+
+async def _authorize_artifact_upload(args: dict, ctx: dict) -> dict:
+    """Run every decision the upload_artifact URL depends on and return the
+    bound target: {document_id, base_sha256} (replace) or {parent_id, title}
+    (create). Raises, never returns a refusal.
+
+    # INVARIANT(security): EVERY authorization decision for a page upload
+    # happens HERE, at mint (same contract as _authorize_upload_mint).
+    # Why: the redeem has no key — whatever it could still decide would be
+    # decided by whoever holds the URL. The replace form is also refused here
+    # when the page already moved past `base_sha256`, before the file streams.
+    """
+    _require_writable(ctx)
+    if not artifact_enabled():
+        raise HTTPException(
+            status_code=422,
+            detail="artifact hosting is not configured — html pages "
+                   "cannot be created on this instance",
+        )
+    await require_full_project_access(ctx["project_id"], ctx["user"], "create")
+    document_id = str(args.get("document_id") or "").strip()
+    # The create form is chosen by presence (an explicit null parent_id is a
+    # create that assert_artifact_creatable refuses by name, 422).
+    creating = "parent_id" in args or "title" in args
+    if bool(document_id) == creating:
+        raise HTTPException(status_code=400, detail=(
+            "pass EITHER document_id + base_sha256 (replace an existing page) OR "
+            "parent_id + title (create a new page under parent_id)"
+        ))
+    if document_id:
+        return await _authorize_artifact_replace(document_id, args, ctx)
+    return await _authorize_artifact_create(str(args.get("parent_id") or "").strip(), args, ctx)
+
+
+async def _authorize_artifact_replace(document_id: str, args: dict, ctx: dict) -> dict:
+    """Replace form: the target is a writable html page in scope, outside the
+    system root, still at the base the agent pulled."""
+    row, _access = await gate_mutation_target(
+        user=ctx["user"], doc_id=document_id, project_id=ctx["project_id"],
+        scope_root=ctx.get("scope_root"),
+    )
+    if not is_artifact_row(row):
+        raise HTTPException(
+            status_code=422,
+            detail="upload_artifact targets an html page — a markdown document "
+                   "is edited with edit_document",
+        )
+    await refuse_under_system_root(document_id, ctx["project_id"], "upload_artifact")
+    base = str(args.get("base_sha256") or "")
+    if len(base) != 64 or any(c not in "0123456789abcdef" for c in base):
+        raise HTTPException(status_code=422, detail=(
+            "base_sha256 must be the 64 lowercase hex `sha256` get_artifact_source "
+            "answered for this page"
+        ))
+    live, _ = await resolve_live_doc_state(document_id)
+    if hashlib.sha256(live.encode("utf-8")).hexdigest() != base:
+        raise HTTPException(status_code=409, detail=STALE_BASE_DETAIL)
+    return {"document_id": document_id, "base_sha256": base}
+
+
+async def _authorize_artifact_create(parent_id: str, args: dict, ctx: dict) -> dict:
+    """Create form: the parent can take a new page — the create_document
+    chain (routes/tool_api/creates.py) minus the apply-mode resolution, which
+    MCP forces to auto."""
+    title = str(args.get("title") or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="title is required to create a page")
+    assert_artifact_creatable(parent_id, False)
+    parent = resolve_scoped_parent(ctx.get("scope_root"), parent_id)
+    await require_doc_in_scope(ctx.get("scope_root"), parent)
+    await assert_parent_valid(parent, ctx["project_id"], for_reference=False)
+    await reject_memory_parent(parent, ctx["project_id"])
+    await refuse_under_system_root(parent, ctx["project_id"], "upload_artifact")
+    return {"parent_id": parent, "title": title}
+
+
+async def _dispatch_upload_artifact(args: dict, ctx: dict) -> dict:
+    """Mint a short-lived signed URL the client POSTs ONE html file to — it
+    replaces a page in place (document_id + base_sha256) or creates one under
+    parent_id. The bytes take the ONE byte channel, bounded by the page cap,
+    never by the /mcp JSON cap. Authorization: _authorize_artifact_upload.
+    """
+    target = await _authorize_artifact_upload(args, ctx)
+    token, expires_iso = await mint_artifact_upload_token(
+        project_id=ctx["project_id"], user_id=ctx["user_id"],
+        scope_root=ctx.get("scope_root"), internal=ctx.get("internal") is True,
+        target=target,
+    )
+    path = MCP_UPLOAD_ROUTE_PREFIX + token
+    base = ctx.get("base_url") or ""
+    url = base + path if base else path
+    return {
+        "url": url,
+        "path": path,
+        "method": "POST",
+        "field_name": "file",
+        "max_size_mb": await artifact_max_bytes() // 2**20,
+        "expires_in_s": await settings.get("MCP_UPLOAD_TOKEN_TTL_S"),
+        "expires_at": expires_iso,
+        "example": f'curl -X POST "{url}" -F "file=@index.html"',
     }
 
 

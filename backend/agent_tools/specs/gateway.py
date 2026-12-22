@@ -1,7 +1,8 @@
 """Gateway-only tool specs (pure data) — the MCP-only tools that have no
-Tool-API route and no agent-surface presence (init, get_file, attach_file, reprocess_file,
-preview_extractor). Same uniform spec shape as the other modules; the handlers
-live in mcp_gateway.gateway_tools. These describe a PART of a node: the word
+Tool-API route and no agent-surface presence (init, get_file, get_artifact_source,
+upload_artifact, attach_file, reprocess_file, preview_extractor). Same uniform
+spec shape as the other modules; the handlers live in
+mcp_gateway.gateway_tools. These describe a PART of a node: the word
 "reference" never appears (is_reference is a POSITION, not a type).
 """
 
@@ -91,6 +92,80 @@ GET_FILE_TOOL: dict = {
                 },
             },
             "required": ["document_id"],
+        },
+    },
+}
+
+# Served only when page hosting is configured (the gate is applied by
+# mcp_gateway.schemas._served_mcp_names, like preview_extractor's).
+GET_ARTIFACT_SOURCE_TOOL: dict = {
+    "type": "function",
+    "mutating": False,
+    "function": {
+        "name": "get_artifact_source",
+        "description": (
+            "Get a short-lived URL to the WHOLE source of one html page, to rework "
+            "the page as a file in your own environment. Returns `url`, `sha256` "
+            "and `filename`: GET the url and save the body as-is — it is exactly "
+            "the source `sha256` hashes. A 409 from the url means the page changed "
+            "after this call: call get_artifact_source again. A markdown document "
+            "is read with read_document, not this tool."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "document_id": {
+                    "type": "string",
+                    "description": "The html page whose source to download.",
+                },
+            },
+            "required": ["document_id"],
+        },
+    },
+}
+
+# Mutating BY EFFECT: minting the URL IS the write (the redeem has no key).
+# Served only when page hosting is configured (schemas._served_mcp_names).
+UPLOAD_ARTIFACT_TOOL: dict = {
+    "type": "function",
+    "mutating": True,
+    "function": {
+        "name": "upload_artifact",
+        "description": (
+            "Put an html page in as a FILE — returns a short-lived URL you POST "
+            "the file to (`example`); the bytes never ride as an argument. Up to "
+            "the page limit (`max_size_mb`). Two forms: REPLACE an existing page "
+            "in place — `document_id` + `base_sha256` (the `sha256` "
+            "get_artifact_source answered when you pulled it); same document, "
+            "links and tree place, the old body stays in History. Loop: "
+            "get_artifact_source → edit the file locally → upload_artifact → POST. "
+            "CREATE a new page — `parent_id` + `title`. The POST answers "
+            "`document_id`; re-POSTing the same URL writes nothing "
+            "(`deduplicated: true`). 409 stale_base (here or on the POST): the "
+            "page changed since you pulled it — pull again, carry your changes "
+            "over, upload again; never overwrite."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "document_id": {
+                    "type": "string",
+                    "description": "REPLACE: the html page to overwrite in place.",
+                },
+                "base_sha256": {
+                    "type": "string",
+                    "description": "REPLACE: get_artifact_source's `sha256` for this page.",
+                },
+                "parent_id": {
+                    "type": "string",
+                    "description": "CREATE: the document the new page goes under.",
+                },
+                "title": {
+                    "type": "string",
+                    "description": "CREATE: the new page's title.",
+                },
+            },
+            "required": [],
         },
     },
 }

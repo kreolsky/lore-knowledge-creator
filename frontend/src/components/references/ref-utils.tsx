@@ -73,12 +73,6 @@ export function hueForId(id: string) {
   return Math.abs(hash) % 360;
 }
 
-// Active state of the archive / split / panel toggles (ReferencesPanel toolbar) and the
-// always-pressed eye on RefPanelPlaque: the same accent-on-white as Button variant="primary"
-// (the chat send button), so the chosen mode is unmistakable. Only these carry it — every
-// other toolbar button keeps the gray hover.
-export const ACTIVE_TOGGLE_CLS = 'bg-accent! text-white! hover:bg-accent! hover:text-white!';
-
 const AUDIO_EXTS = ['.webm', '.ogg', '.opus', '.mp3', '.wav', '.m4a', '.mp4', '.aac', '.3gp'];
 const IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.gif', '.webp'];
 const MEDIA_EXTS = [...AUDIO_EXTS, ...IMAGE_EXTS];

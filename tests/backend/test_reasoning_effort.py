@@ -124,12 +124,10 @@ async def test_models_capabilities_unreachable_serves_empty_reasoning(
 # ─── the pi-ai nameability filter (twin of the plugin's translation table) ────
 
 
-def test_normalize_off_only_offer_is_no_offer():
-    """Twin of the plugin's off-only rule: pi-ai refuses a declaration that
-    offers nothing beyond `off` (catalog.ts:688), and a failed catalog
-    resolution takes the WHOLE provider route out (adapter.ts:135) — so an
-    offer with no non-off level is no offer. The off-synonym (and a literal
-    `off`) flatten to []; an offer with a level beyond off keeps them."""
+def test_normalize_never_offers_off():
+    """Twin of the plugin's off INVARIANT: pi-ai sends a declared off on every
+    Default turn, so `off` and its gateway synonym `none` are never offered —
+    and an offer left with nothing declarable flattens to []."""
     raw = {
         "m/none-only": {"supported": True, "effort_levels": ["none"]},
         "m/off-literal": {"supported": True, "effort_levels": ["off"]},
@@ -140,17 +138,17 @@ def test_normalize_off_only_offer_is_no_offer():
         "m/none-only": {"supported": True, "effort_levels": []},
         "m/off-literal": {"supported": True, "effort_levels": []},
         "m/mixed": {"supported": True, "effort_levels": []},
-        "m/ok": {"supported": True, "effort_levels": ["none", "low"]},
+        "m/ok": {"supported": True, "effort_levels": ["low"]},
     }
 
 
 @pytest.mark.asyncio
-async def test_patch_rejects_the_off_synonym_of_an_off_only_offer(
+async def test_patch_rejects_the_off_synonym(
     client, admin_user, project_with_doc, monkeypatch
 ):
-    """A none-only model must not pin `none`: the plugin declares nothing for
-    it (off-only guard), so the turn would die in dsh — the row may not carry
-    a level no declaration backs."""
+    """A model advertising `none` must not pin it: the plugin never declares
+    off, so the turn would die in dsh — the row may not carry a level no
+    declaration backs."""
     pid, doc_id, _ = project_with_doc
     _, token = admin_user
     sid = (await _post_session(client, token, {
@@ -159,7 +157,7 @@ async def test_patch_rejects_the_off_synonym_of_an_off_only_offer(
     _seed_reasoning_cache(
         monkeypatch,
         comp._normalize_reasoning_map(
-            {"deepseek/flash": {"supported": True, "effort_levels": ["none"]}}
+            {"deepseek/flash": {"supported": True, "effort_levels": ["none", "low"]}}
         ),
     )
 

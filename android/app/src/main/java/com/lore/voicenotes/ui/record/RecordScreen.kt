@@ -99,7 +99,7 @@ import com.lore.voicenotes.data.repository.UploadLog
 import com.lore.voicenotes.audio.AudioCaptureService
 import com.lore.voicenotes.data.local.DocumentKeyEntity
 import com.lore.voicenotes.data.repository.AddKeyResult
-import com.lore.voicenotes.ui.theme.LoreAccent
+import com.lore.voicenotes.ui.theme.LocalAccent
 import com.lore.voicenotes.ui.theme.LoreAmber
 import com.lore.voicenotes.ui.theme.LoreBg
 import com.lore.voicenotes.ui.theme.LoreBorder
@@ -713,7 +713,7 @@ private fun RecordButton(
         when {
             isRecording -> LoreRed
             saved -> LoreGreen
-            else -> LoreAccent
+            else -> LocalAccent.current.fill
         },
         animationSpec = tween(180),
         label = "recordBg",
@@ -728,7 +728,7 @@ private fun RecordButton(
                 elevation = 12.dp,
                 shape = CircleShape,
                 spotColor = if (isRecording) LoreRed.copy(alpha = 0.19f)
-                else LoreAccent.copy(alpha = 0.25f),
+                else LocalAccent.current.fill.copy(alpha = 0.25f),
                 ambientColor = Color.Transparent,
             )
             .clip(CircleShape)
@@ -850,8 +850,8 @@ private fun SourceButton(
             }
             .size(40.dp)
             .clip(shape)
-            .background(if (on) LoreAccent else Color.Transparent)
-            .border(1.dp, if (on) LoreAccent else LoreBorder, shape)
+            .background(if (on) LocalAccent.current.fill else Color.Transparent)
+            .border(1.dp, if (on) LocalAccent.current.fill else LoreBorder, shape)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -902,8 +902,8 @@ private fun DocTab(
             .width(width)
             .height(40.dp)
             .clip(shape)
-            .background(if (selected) LoreAccent else LoreSurface)
-            .border(1.dp, if (selected) LoreAccent else LoreBorder, shape)
+            .background(if (selected) LocalAccent.current.fill else LoreSurface)
+            .border(1.dp, if (selected) LocalAccent.current.fill else LoreBorder, shape)
             .clickable(enabled = !locked, onClick = onClick)
             .clipToBounds(),
     ) {

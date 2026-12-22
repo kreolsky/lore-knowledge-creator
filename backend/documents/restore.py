@@ -197,7 +197,7 @@ async def _apply_restored_content(
     # belongs to the caller that owns the write intent, mirroring
     # jobs/tasks.py's transcription emit) — do not move it inside.
     proj = await db.query(
-        "SELECT project_id FROM documents WHERE meta::id(id) = $id",
+        "SELECT project_id FROM type::record('documents', $id)",
         {"id": document_id},
     )
     if proj:

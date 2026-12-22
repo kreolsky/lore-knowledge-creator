@@ -7,14 +7,17 @@
  * the document restores the local state, and the collab sync carries it up.
  *
  * // SYSTEM: local-doc-persistence — IndexedDB mirror of each entity's Y.Doc
- * // ARCH: one IndexedDB database per project+entity, written by y-indexeddb.
+ * // ARCH: one IndexedDB database per owner+project+entity, written by y-indexeddb.
  * //       Per-entity, not per-project, so a single revoked/deleted entity is
- * //       dropped without touching the rest of the project's copies.
+ * //       dropped without touching the rest of the project's copies. The owner
+ * //       (the signed-in user_id) is in the name, so another user's session can
+ * //       never open the mirror by name, and purgeForeignLocalDocs finds it.
  */
 
 import type * as Y from 'yjs';
 import { IndexeddbPersistence, clearDocument, storeState } from 'y-indexeddb';
 import { registerLogoutHandler } from '../store/logout-handlers';
+import { useAppStore } from '../store/app-store';
 import { hasIndexedDb } from '../utils/indexed-db';
 
 const DB_PREFIX = 'lore-doc:';
@@ -24,9 +27,12 @@ const INDEX_KEY = 'lore-doc-mirrors';
 /** A mirror nobody has opened for this long is not an outage copy anyone is coming back for. */
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** Database name for one entity's mirror. The prefix is what clearAllLocalDocs matches. */
-function localDocDbName(projectId: string, entityId: string): string {
-  return `${DB_PREFIX}${projectId}:${entityId}`;
+/** Database name for one entity's mirror: `lore-doc:<owner>:<project>:<entity>`. The
+ *  prefix is what clearAllLocalDocs matches. Null with no signed-in user (a guest viewer,
+ *  or after a soft logout) — a mirror is never built or addressed without an owner. */
+function localDocDbName(projectId: string, entityId: string): string | null {
+  const ownerId = useAppStore.getState().currentUser?.user_id;
+  return ownerId ? `${DB_PREFIX}${ownerId}:${projectId}:${entityId}` : null;
 }
 
 export interface LocalDocHandle {
@@ -173,6 +179,7 @@ export function attachLocalDoc(projectId: string, entityId: string, ydoc: Y.Doc)
   if (!hasIndexedDb()) return null;
 
   const name = localDocDbName(projectId, entityId);
+  if (name === null) return null;
   let persistence: IndexeddbPersistence | null = null;
 
   // Stamp BEFORE sweeping, so the document being opened right now can never be swept.
@@ -220,6 +227,7 @@ function forget(name: string): void {
 export async function clearLocalDoc(projectId: string, entityId: string): Promise<void> {
   if (!hasIndexedDb()) return;
   const name = localDocDbName(projectId, entityId);
+  if (name === null) return;
   await detachMatching(n => n === name);
   await bestEffort(clearDocument(name), 'clear');
   forget(name);
@@ -236,7 +244,10 @@ export async function clearLocalDoc(projectId: string, entityId: string): Promis
  */
 export async function clearProjectLocalDocs(projectId: string): Promise<void> {
   if (!hasIndexedDb() || typeof indexedDB.databases !== 'function') return;
-  const prefix = `${DB_PREFIX}${projectId}:`;
+  const ownerId = useAppStore.getState().currentUser?.user_id;
+  // No user ⇒ the soft logout already ran clearAllLocalDocs; nothing of this project is left.
+  if (!ownerId) return;
+  const prefix = `${DB_PREFIX}${ownerId}:${projectId}:`;
   await detachMatching(n => n.startsWith(prefix));
   const dbs = await indexedDB.databases();
   await Promise.all(
@@ -280,9 +291,26 @@ export async function clearAllLocalDocs(): Promise<void> {
   writeIndex({});
 }
 
-// INVARIANT(security): a soft logout deletes every mirror. Why: the mirror is document
-// text at rest on the machine, and the next user in the same browser profile must not be
-// able to read the previous user's project content out of it.
+/**
+ * Delete every mirror not owned by `userId` — legacy 3-part names included. Called by
+ * AuthGuard once per confirmed session, before any document can attach.
+ */
+export async function purgeForeignLocalDocs(userId: string): Promise<void> {
+  if (!hasIndexedDb() || typeof indexedDB.databases !== 'function') return;
+  const own = `${DB_PREFIX}${userId}:`;
+  const foreign = (n: string) => n.startsWith(DB_PREFIX) && n !== PROBE_DB && !n.startsWith(own);
+  await detachMatching(foreign);
+  const dbs = await indexedDB.databases();
+  const names = dbs.map(d => d.name).filter((n): n is string => typeof n === 'string' && foreign(n));
+  await Promise.all(names.map(async (n) => { await bestEffort(clearDocument(n), 'purge'); forget(n); }));
+  if (names.length > 0) console.warn(`[local-doc-persistence] dropped ${names.length} foreign mirrors`);
+}
+
+// INVARIANT(security): a soft logout deletes every mirror, or when the next confirmed
+// session belongs to another user (a session that died without a logout runs no
+// handler) — purgeForeignLocalDocs. Why: the mirror is document text at rest on the
+// machine, and the next user in the same browser profile must not be able to read the
+// previous user's project content out of it.
 registerLogoutHandler(() => {
   void clearAllLocalDocs();
 });

@@ -3,9 +3,9 @@
 The database password and the harness driver secret are written once (random,
 0600, never rewritten); the SurrealDB import file is re-rendered on every run,
 so the database password always matches what the backend will sign in with.
-The root user is the constant `root` (db/pool.py signs in with it) and env
-SURREAL_PASS is ignored — wiring between Lore's own components is not
-configuration (plan component-wiring-not-settings step 4).
+It defines `root` (ops scripts) and the namespace-level app user db/pool.py
+signs in with; env SURREAL_PASS is ignored — wiring between Lore's own
+components is not configuration.
 """
 
 

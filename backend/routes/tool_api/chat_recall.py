@@ -712,8 +712,8 @@ async def _admitted_images(db, message_id: str, sessions: dict) -> list[str]:
     is written only at create (MessageCreate / the driver claim / branch
     copies), so the served marker and this read cannot diverge (no TOCTOU)."""
     rows = await db.query(
-        "SELECT images FROM messages "
-        "WHERE meta::id(id) = $mid AND deleted_at IS NONE AND chat_id IN $sids",
+        "SELECT images FROM type::record('messages', $mid) "
+        "WHERE deleted_at IS NONE AND chat_id IN $sids",
         {"mid": message_id, "sids": sorted(sessions)},
     ) or []
     return (rows[0].get("images") if rows else None) or []

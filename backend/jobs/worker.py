@@ -8,12 +8,15 @@
 #            would multiply the effective STT cap — keep replicas: 1.  Why: max_jobs bounds STT concurrency per process; N replicas would run N× the cap and oversubscribe the provider, so the transcription worker stays single-replica.
 """
 
+import asyncio
+import functools
 import logging
 
 import http_clients
 from arq import cron, func
 from arq.connections import RedisSettings
 from code_stamp import stale_code_guard
+from query_stats import current_site, loop_lag_probe, set_site
 
 import config
 
@@ -153,6 +156,26 @@ def _redis_settings() -> RedisSettings:
     return RedisSettings.from_dsn(config.REDIS_URL)
 
 
+def _with_site(coro):
+    """Label every unlabelled DB query of the job `job:<function name>` (query_stats).
+
+    functools.wraps keeps __qualname__, from which func()/cron() derive the registered
+    name and the cron lock key, so wrapping changes neither."""
+    @functools.wraps(coro)
+    async def wrapper(ctx, *args, **kwargs):
+        token = set_site(f"job:{coro.__name__}")
+        try:
+            return await coro(ctx, *args, **kwargs)
+        finally:
+            current_site.reset(token)
+    return wrapper
+
+
+def _cron(coro, **kwargs):
+    """arq cron() over the site-labelled coroutine (cron jobs bypass _guarded)."""
+    return cron(_with_site(coro), **kwargs)
+
+
 def _guarded(raw_funcs: list) -> list:
     """Wrap each task coroutine with the stale-code guard.
 
@@ -164,7 +187,8 @@ def _guarded(raw_funcs: list) -> list:
     #       name checks and the enqueue-site function names are unaffected.
     Applied to BOTH worker classes so a divergence refuses every user-facing job; cron
     jobs are unguarded (idempotent maintenance)."""
-    return [func(stale_code_guard(f.coroutine), max_tries=f.max_tries, timeout=f.timeout_s)
+    return [func(stale_code_guard(_with_site(f.coroutine)), max_tries=f.max_tries,
+                 timeout=f.timeout_s)
             for f in raw_funcs]
 
 
@@ -182,6 +206,8 @@ def _configure_app_logging() -> None:
 
 async def _on_worker_startup(ctx) -> None:
     _configure_app_logging()
+    # Loop-lag probe (query_stats): log-only here — /api/health shows the web process.
+    ctx["loop_lag_task"] = asyncio.create_task(loop_lag_probe())
     validate_queue_config()
     # SYSTEM: instance-settings — this worker's override-cache drop. off+on so a
     # watchfiles reload never stacks duplicate registrations. ORDER MATTERS: the
@@ -212,6 +238,13 @@ async def _on_worker_startup(ctx) -> None:
 
 
 async def _on_worker_shutdown(ctx) -> None:
+    probe = ctx.get("loop_lag_task")
+    if probe is not None:
+        probe.cancel()
+        try:
+            await probe
+        except asyncio.CancelledError:
+            pass
     # Close every pooled httpx client this worker built (transcription,
     # embeddings, media — SYSTEM: http-clients) in one place.
     await http_clients.close_all()
@@ -324,37 +357,37 @@ class WorkerSettings:
     # scaling the default worker will not double-thin. max_tries=1 — thinning is
     # idempotent and cheap to re-run on the next day; a failed pass needs no retry storm.
     cron_jobs = [
-        cron(thin_auto_checkpoints_task, hour=config.THIN_CRON_HOUR, minute=0, max_tries=1),
+        _cron(thin_auto_checkpoints_task, hour=config.THIN_CRON_HOUR, minute=0, max_tries=1),
         # Telemetry retention runs once daily, offset 30min from thinning to avoid a
         # double DB-heavy pass in the same minute slot. cron is a singleton across
         # replicas (arq Redis lock), so scaling the worker won't double-purge.
-        cron(telemetry_retention_task, hour=config.THIN_CRON_HOUR, minute=30, max_tries=1),
+        _cron(telemetry_retention_task, hour=config.THIN_CRON_HOUR, minute=30, max_tries=1),
         # cp_blobs backfill + inline-content null-out converge the legacy dedup
         # system. Backfill runs hourly until no unmigrated rows remain (then a cheap
         # no-op); the null-out (guarded, irreversible) runs once daily offset from
         # the DB-heavy thinning pass. Both idempotent; singleton cron lock across
         # replicas prevents double-runs.
-        cron(backfill_cp_blobs_task, minute=45, max_tries=2),
+        _cron(backfill_cp_blobs_task, minute=45, max_tries=2),
         # Embedding coverage sweep, hourly at :10 (offset from the :00/:15/:45
         # maintenance slots and the every-minute tick at :30s). Recovers docs
         # with zero chunks via the shared coverage predicate — the same
         # operation as POST /embed-missing, capped per run by EMBED_SWEEP_CAP.
         # cron is a singleton across replicas (arq Redis lock), so scaling the
         # worker will not double-sweep.
-        cron(embed_sweep_task, minute=10, max_tries=1),
+        _cron(embed_sweep_task, minute=10, max_tries=1),
         # chat-recall catch-up, hourly at :20 (offset from the :10 embed sweep):
         # posts the pair reconcile for every (user, project) whose index lags.
-        cron(chat_index_sweep_task, minute=20, max_tries=1),
+        _cron(chat_index_sweep_task, minute=20, max_tries=1),
         # chat-topics catch-up, hourly at :35: labels tails that went idle
         # without a turn-end check landing.
-        cron(chat_topics_sweep_task, minute=35, max_tries=1),
-        cron(nullout_inline_content_task, hour=config.THIN_CRON_HOUR, minute=15, max_tries=1),
+        _cron(chat_topics_sweep_task, minute=35, max_tries=1),
+        _cron(nullout_inline_content_task, hour=config.THIN_CRON_HOUR, minute=15, max_tries=1),
         # The ONE schedule tick — project-data
         # schedules are claimed + dispatched here, so a new scheduled pipeline is
         # a pipeline_schedules row, never a WorkerSettings edit. Every minute at
         # :30s (arq cron params are ints or omitted-for-every — a "*" string
         # crashes the cron loop at boot), offset from the minute-0/15/45 slots.
-        cron(pipeline_schedule_tick_task, second=30, max_tries=1),
+        _cron(pipeline_schedule_tick_task, second=30, max_tries=1),
     ]
 
 

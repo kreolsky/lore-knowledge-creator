@@ -10,8 +10,21 @@ from settings_registry import _section, setting
 # WHY not imported from there: persona_settings sits in the doc_properties
 # import closure, which reaches config — an import here closes a cycle.
 _section("agent", "Agent defaults")
+AGENT_DEFAULT_KEEP_TOOL_TRACE = setting(
+    "AGENT_DEFAULT_KEEP_TOOL_TRACE", bool, default=True,
+    label="Keep the tool trace",
+    help="Off = a finished turn's tool results leave the model view; the calls and the loaded skills stay.",
+)
+AGENT_DEFAULT_PRELOAD_DEFAULTS = setting(
+    "AGENT_DEFAULT_PRELOAD_DEFAULTS", bool, default=True,
+    label="Preload the default skills",
+    help="Off = the main-* skills stay visible but are loaded only when a request needs them.",
+)
 
 
+
+# The memory keys share the cascade above; they live on their own admin tab.
+_section("memory", "Conversation memory")
 # Ceilings. Why: a budget is author-typed text in a document any project editor
 # can change, and the block rides the first turn of every chat — an unbounded
 # number would flood the prompt. Clamped with a warning; a profile above one is refused.
@@ -21,17 +34,24 @@ CHAT_MEMORY_MAX_TOKENS = setting(
     help="Ceiling on chat_memory_budget at every layer. A profile cannot save more; "
          "a persona or default asking for more gets this many tokens (a warning is logged).",
 )
-CHAT_RECALL_MAX_TOKENS = setting(
-    "CHAT_RECALL_MAX_TOKENS", int, default=8_000, min=1, max=32_000,
-    label="Auto-recall cap, tokens",
-    help="Ceiling on chat_recall_budget at every layer, as for the memory cap.",
-)
 AGENT_DEFAULT_CHAT_MEMORY_BUDGET = setting(
     "AGENT_DEFAULT_CHAT_MEMORY_BUDGET", int, default=8_000, min=0, max=32_000,
     ceiling="CHAT_MEMORY_MAX_TOKENS",
     label="Conversation memory, tokens",
     help="Memory budget for every persona, Default included, unless a user's profile "
          "or the persona says otherwise. 0 = memory off. Clamped to the memory cap.",
+)
+AGENT_DEFAULT_CHAT_MEMORY_ORDER = setting(
+    "AGENT_DEFAULT_CHAT_MEMORY_ORDER", str, default="recent", choices=("recent", "document"),
+    label="Memory order",
+    help="recent = newest chats first; document = chats under the current document first.",
+)
+
+_section("memory", "Auto-recall")
+CHAT_RECALL_MAX_TOKENS = setting(
+    "CHAT_RECALL_MAX_TOKENS", int, default=8_000, min=1, max=32_000,
+    label="Auto-recall cap, tokens",
+    help="Ceiling on chat_recall_budget at every layer, as for the memory cap.",
 )
 AGENT_DEFAULT_CHAT_RECALL_BUDGET = setting(
     "AGENT_DEFAULT_CHAT_RECALL_BUDGET", int, default=4_000, min=0, max=32_000,
@@ -62,6 +82,8 @@ AGENT_DEFAULT_CHAT_RECALL_MAX = setting(
     help="How many recalls may land in one chat (an empty attempt does not count). "
          "1 = once per chat. An exchange already quoted in the chat is never quoted again.",
 )
+
+_section("memory", "Auto-recall query")
 AGENT_DEFAULT_CHAT_RECALL_QUERY = setting(
     "AGENT_DEFAULT_CHAT_RECALL_QUERY", str, default="message", choices=("message", "context", "model"),
     label="Auto-recall query",
@@ -77,21 +99,8 @@ CHAT_RECALL_QUERY_MODEL = setting(
          "model: empty = model mode warns and searches the message as is. Runs inside the "
          "6 s model-mode recall bound (3 s in the other modes).",
 )
-AGENT_DEFAULT_CHAT_MEMORY_ORDER = setting(
-    "AGENT_DEFAULT_CHAT_MEMORY_ORDER", str, default="recent", choices=("recent", "document"),
-    label="Memory order",
-    help="recent = newest chats first; document = chats under the current document first.",
-)
-AGENT_DEFAULT_KEEP_TOOL_TRACE = setting(
-    "AGENT_DEFAULT_KEEP_TOOL_TRACE", bool, default=True,
-    label="Keep the tool trace",
-    help="Off = a finished turn's tool results leave the model view; the calls and the loaded skills stay.",
-)
-AGENT_DEFAULT_PRELOAD_DEFAULTS = setting(
-    "AGENT_DEFAULT_PRELOAD_DEFAULTS", bool, default=True,
-    label="Preload the default skills",
-    help="Off = the main-* skills stay visible but are loaded only when a request needs them.",
-)
+
+_section("memory", "Topic labelling")
 # WHY: memory on by default makes every chat with history eligible for topic
 # labelling at once; the window bounds that backlog — an older chat is labelled
 # again once it gets a new message, and its existing toc is still read.
@@ -99,4 +108,16 @@ CHAT_TOPICS_BACKFILL_DAYS = setting(
     "CHAT_TOPICS_BACKFILL_DAYS", int, default=14, min=1, max=3650,
     label="Topic labelling window, days",
     help="Chats whose last message is older than this are not labelled into topics.",
+)
+# WHY no per-user model gate when set (operator ruling 2026-12-21 — the labeller
+# model is the admin's choice): every chat is labelled with it as a system consumer,
+# byok chats included, on the instance key; empty = the model the chat ran on,
+# CHAT_MODEL when unrecorded (chat_topics._labeller_model).
+CHAT_TOPICS_MODEL = setting(
+    "CHAT_TOPICS_MODEL", str, default="",
+    label="Topic labelling model",
+    help="Router model that labels chats into topics. Empty = the model each chat ran "
+         "on (the default chat model when unrecorded); a user's own connection or a "
+         "model the user lost is then not labelled. Set = every chat is labelled with "
+         "it on the instance key.",
 )

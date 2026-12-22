@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.lore.voicenotes.ui.theme.AccentPreset
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -28,6 +29,7 @@ class SettingsDataStore @Inject constructor(
 ) {
     private val keyEncoded = stringPreferencesKey("api_key_encoded")
     private val selectedKeyId = longPreferencesKey("selected_key_id")
+    private val accentPreset = stringPreferencesKey("accent_preset")
 
     /** Legacy one-key preference; blank once the v3 migration has consumed it. */
     val encodedKeyFlow: Flow<String> = context.dataStore.data.map { prefs ->
@@ -36,6 +38,15 @@ class SettingsDataStore @Inject constructor(
 
     val selectedKeyIdFlow: Flow<Long?> = context.dataStore.data.map { prefs ->
         prefs[selectedKeyId]
+    }
+
+    /** Stored by enum name; unknown or missing ⇒ the default (purple). */
+    val accentFlow: Flow<AccentPreset> = context.dataStore.data.map { prefs ->
+        AccentPreset.fromName(prefs[accentPreset])
+    }
+
+    suspend fun setAccent(preset: AccentPreset) {
+        context.dataStore.edit { prefs -> prefs[accentPreset] = preset.name }
     }
 
     suspend fun setSelectedKeyId(id: Long) {

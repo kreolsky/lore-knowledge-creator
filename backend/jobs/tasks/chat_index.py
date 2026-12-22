@@ -190,8 +190,8 @@ async def _embedding_model() -> str | None:
 async def _purge(db, user_id: str, project_id: str, chunk_ids: list[str]) -> None:
     if chunk_ids:
         await db.query(
-            "DELETE chat_chunks WHERE user_id = $uid AND project_id = $pid "
-            "AND meta::id(id) IN $ids",
+            "DELETE $ids.map(|$x| type::record('chat_chunks', $x)) "
+            "WHERE user_id = $uid AND project_id = $pid",
             {"uid": user_id, "pid": project_id, "ids": chunk_ids},
         )
 

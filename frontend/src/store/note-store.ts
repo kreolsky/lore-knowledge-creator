@@ -4,6 +4,7 @@
 // SYSTEM: note-store — note collections, active thread, pending navigation
 
 import { create } from 'zustand';
+import { trackActions } from '../telemetry/last-activity';
 import type { RightTab } from './ui-store';
 
 interface NoteState {
@@ -57,3 +58,4 @@ export const useNoteStore = create<NoteState>((set) => ({
     previousRightTab: null,
   }),
 }));
+trackActions('note', useNoteStore);

@@ -25,6 +25,7 @@ export function ChatModeDocHeader() {
     <div className="flex items-center gap-0.5 px-2 py-1 min-h-[40px] border-b border-border bg-bg shrink-0">
       <IconButton
         pressed={pinned}
+        color="accent"
         title={pinned ? t('chatDocUnpin') : t('chatDocPin')}
         aria-label={pinned ? t('chatDocUnpin') : t('chatDocPin')}
         onClick={() => (pinned ? unpinChatDoc(navigate) : setChatDocPinned(true))}

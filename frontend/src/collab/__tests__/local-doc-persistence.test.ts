@@ -6,6 +6,8 @@ import {
   attachLocalDoc,
   clearAllLocalDocs,
 } from '../local-doc-persistence';
+import { useAppStore } from '../../store/app-store';
+import type { User } from '../../types';
 
 const PROJECT = 'proj1';
 const ENTITY = 'doc1';
@@ -23,6 +25,8 @@ async function readLocally(): Promise<string> {
 
 describe('local-doc-persistence', () => {
   beforeEach(async () => {
+    // A mirror is owned by the signed-in user — no user, no mirror.
+    useAppStore.setState({ currentUser: { user_id: 'u1' } as User });
     localStorage.clear();
     await clearAllLocalDocs();
   });

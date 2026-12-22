@@ -1,7 +1,7 @@
 """The conversation a chat session belongs to: every branch and compaction continuation."""
 from datetime import datetime, timezone
 
-from db import extract_id, parse_iso
+from db import extract_id, parse_iso, record_refs
 
 # A conversation never grows this deep; the cap only bounds a corrupt cycle.
 _MAX_HOPS = 50
@@ -20,12 +20,16 @@ async def conversation_session_ids(db, session_id: str, session: dict) -> set[st
     members = {session_id}
     found: set[str] = set()
     for _ in range(_MAX_HOPS):
+        # WHY record_refs, not `$ids.map(...)` here: inside WHERE the map is
+        # re-evaluated per scanned row (15.8 s for 200 ids on 18k documents, gray);
+        # bound per-id refs keep the key match one comparison per row.
+        refs, ref_params = record_refs("chat_sessions", sorted(members), prefix="rid")
         rows = await db.query(
             "SELECT meta::id(id) AS sid, thread_id, compacted_from FROM chat_sessions "
             "WHERE user_id = $uid AND project_id = $pid "
-            "AND (meta::id(id) IN $ids OR thread_id IN $ids OR compacted_from IN $ids)",
+            f"AND (id IN [{refs}] OR thread_id IN $ids OR compacted_from IN $ids)",
             {"uid": session["user_id"], "pid": session["project_id"],
-             "ids": sorted(members)},
+             "ids": sorted(members), **ref_params},
         ) or []
         found = {r["sid"] for r in rows}
         links = {r[k] for r in rows for k in ("thread_id", "compacted_from") if r.get(k)}
@@ -46,12 +50,16 @@ def _utc(value: object) -> datetime | None:
 
 async def last_message_at(db, ids: list[str]) -> dict[str, datetime]:
     """Newest live (non-deleted) message's `created_at` per chat id, over
-    exactly `ids`, in one grouped query; a chat with no live message is absent."""
+    exactly `ids`, in one statement; a chat with no live message is absent."""
     if not ids:
         return {}
+    # WHY: one indexed lookup per chat (idx_messages_chat_deleted) instead of a
+    # GROUP BY over `chat_id IN $ids` — measured on gray over 200 chats: 13 ms
+    # vs 46 ms, identical results (plans/backend-performance.md step 5b).
     rows = await db.query(
-        "SELECT chat_id, time::max(created_at) AS last_at FROM messages "
-        "WHERE chat_id IN $ids AND deleted_at IS NONE GROUP BY chat_id",
+        "RETURN array::filter($ids.map(|$c| {chat_id: $c, last_at: time::max(("
+        "SELECT VALUE created_at FROM messages WHERE chat_id = $c AND deleted_at IS NONE"
+        "))}), |$r| $r.last_at != NONE)",
         {"ids": sorted(set(ids))},
     ) or []
     return {r["chat_id"]: t for r in rows if (t := _utc(r.get("last_at")))}

@@ -8,6 +8,7 @@
 
 import type { AttachSurface } from '../chat/attach-image';
 import { create } from 'zustand';
+import { trackActions } from '../telemetry/last-activity';
 import type { ChatState } from './chat-store/types';
 import { createSessionsSlice } from './chat-store/sessions-slice';
 import { createMessagesSlice } from './chat-store/messages-slice';
@@ -107,16 +108,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   ...createFilesSlice(set, get),
   ...createChildViewSlice(set, get),
 }));
-
-// One-shot cleanup: the pinned-selection feature was removed; clear any
-// residual localStorage it wrote (both key generations) so no client-side trace remains.
-try {
-  localStorage.removeItem('lore.agent.pendingSelectionBySession.v1');
-  localStorage.removeItem('lore.agent.regionBySession.v2');
-} catch (e) {
-  // WHY: log only — removing a dead key is housekeeping; nothing the user sees depends on it.
-  console.debug('pin-scope cleanup skipped', e);
-}
+trackActions('chat', useChatStore);
 
 // Reset the whole chat store on soft logout so the prior user's
 // sessions/messages/activeSessionId can't render after a same-tab re-login. The SWR

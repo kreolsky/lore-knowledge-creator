@@ -10,6 +10,8 @@ import type { DocCollabCallbacks } from '../doc-callbacks';
 import { YjsProjectProvider } from '../yjs-provider';
 import { MSG_SYNC, SYNC_STEP2, unwrapBinary, wrapBinary } from '../yjs-binary';
 import { attachLocalDoc, clearAllLocalDocs } from '../local-doc-persistence';
+import { useAppStore } from '../../store/app-store';
+import type { User } from '../../types';
 
 class MockWebSocket {
   static readonly CONNECTING = 0;
@@ -116,6 +118,8 @@ function joinMessages(ws: MockWebSocket): unknown[] {
 
 describe('YjsProjectProvider — local persistence', () => {
   beforeEach(async () => {
+    // A mirror is owned by the signed-in user — no user, no mirror.
+    useAppStore.setState({ currentUser: { user_id: 'u1' } as User });
     MockWebSocket.reset();
     MockWebSocket.install();
     await clearAllLocalDocs();

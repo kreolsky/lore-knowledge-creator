@@ -36,7 +36,8 @@ import {
   type FindIndexHandle, type FindMatch,
 } from './find-matches';
 import { revealCellMatchInView } from './live-preview/table-relays';
-import { findTableWidget } from './live-preview/table-widget-registry';
+import { findTableMount } from './live-preview/table-widget-registry';
+import { mountedCellView } from './live-preview/table-mount-cells';
 import {
   applyReplaceAll, planReplaceAll, replaceEdits, type ReplaceAllUndo,
 } from './find-replace-undo';
@@ -288,7 +289,8 @@ export function FindReplacePanel() {
     // CM6 dispatch, undoable with Ctrl+Z inside the cell, like typing.
     // Ruling: an unmounted cell (viewer-era static, or a rebuild dropped it) is
     // reached first; the next press replaces.
-    const cellView = findTableWidget(view, m.tableId)?.mountedCellView(m.rowId, m.colId) ?? null;
+    const mount = findTableMount(view, m.tableId);
+    const cellView = mount ? mountedCellView(mount, m.rowId, m.colId) : null;
     if (!cellView) { void revealCellMatchInView(view, m); return; }
     const edit = replaceEdits(query, cellView.state.doc.toString()).find(e => e.from === m.from && e.to === m.to);
     if (!edit) return;

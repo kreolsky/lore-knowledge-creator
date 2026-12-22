@@ -5,7 +5,7 @@
 //       owns the authed hooks (collab, recording, refs events) and passes full-mode slots.
 
 import type React from 'react';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { Sidebar } from '../components/Sidebar';
 import { TableOfContents } from '../components/TableOfContents';
@@ -31,9 +31,10 @@ import { ChatModeList } from '../components/chat/ChatModeList';
 import { ChatModeDocHeader } from '../components/chat/ChatModeDocHeader';
 import { useChatDocFollow } from '../hooks/useChatDocFollow';
 import { useAppStore } from '../store/app-store';
-import { selectOpenPageLocked, PAGE_BOUND_TABS } from '../utils/page-lock';
+import { selectOpenPageLocked } from '../utils/page-lock';
+import { resolveRightTabs } from '../utils/right-panel-tabs';
 import { useUIStore, useDocState, selectChatMode, ORPHAN_KEY, type RightTab } from '../store/ui-store';
-import { isRememberedTab, readRefOpenMode, refIsScope } from '../store/ui-store/documents-slice';
+import { readRefOpenMode, refIsScope } from '../store/ui-store/documents-slice';
 import { searchModeOnOpen } from '../store/ui-store/search-slice';
 import { useNoteStore } from '../store/note-store';
 import { useChatStore } from '../store/chat-store';
@@ -49,7 +50,7 @@ import { useAudioRecorder } from '../hooks/useAudioRecorder';
 import { useVoiceInput } from '../hooks/useVoiceInput';
 import { useVoiceTranscriptionError } from '../hooks/useVoiceTranscriptionError';
 import { deleteActiveSession, hasUnsent, restorePendingRecordings } from '../utils/recording-cache';
-import type { Reference, AccessLevel } from '../types';
+import type { Reference } from '../types';
 import { useProjectConnection } from '../hooks/useProjectConnection';
 import { useDocumentRoute } from '../hooks/useDocumentRoute';
 import { useReferenceEvents } from '../hooks/useReferenceEvents';
@@ -59,40 +60,6 @@ import { useTextWidthHotkey } from '../hooks/useTextWidthHotkey';
 import { getEditorView } from '../editor/active-editor';
 import { voiceWidgetField, voiceWidgetRemove } from '../components/editor/voice-widget';
 import { uploadReferenceFile } from '../api/reference-upload';
-
-/**
- * Allowed right-panel tabs per access role × account tier.
- * INVARIANT: Right-panel tab visibility is gated by project access × account
- * tier (see SYSTEM: capability-tiers). Why: access roles must not reach privileged
- * panels via hidden UI, and a non-ai account must not reach the chat panel —
- * the server 403 (tier_required:ai) on session create/turn is the guarantee,
- * the tab list only removes the trigger. Allowed sets:
- *   - full:        notes, refs, checkpoint, chat, search, links, settings, access, find
- *   - commentator: notes, refs, chat, search, links, find (no checkpoint/settings)
- *   - readonly:    refs, search, links, find (no chat/notes)
- * 'chat' drops from every set when the account's tier flag denies ai
- * (can_ai === false). Order defines the fallback when a persisted tab is no
- * longer permitted — the first REMEMBERED entry (chat/refs/notes) wins; a technical
- * tab can never be the stored tab (documents-slice INVARIANT).
- * INVARIANT: 'find' is allowed for every role so the find overlay passes the same
- * allowedTabs validation as every other tab. Why: the replace row is gated by accessLevel
- * inside FindReplacePanel, not by tab visibility — search is available to all roles.
- * It must NOT be allowedTabs[0] (the fallback), so it is appended last.
- */
-function allowedRightTabs(accessLevel: AccessLevel, canAi = true): RightTab[] {
-  const withTier = (tabs: RightTab[]): RightTab[] =>
-    canAi ? tabs : tabs.filter(tab => tab !== 'chat');
-  switch (accessLevel) {
-    case 'full':
-      // 'access' is full-only AND hidden when a reference is open (render-gate below);
-      // it sits beside 'checkpoint' as a document-scoped management surface.
-      return withTier(['notes', 'refs', 'checkpoint', 'chat', 'search', 'links', 'settings', 'access', 'find']);
-    case 'commentator':
-      return withTier(['notes', 'refs', 'chat', 'search', 'links', 'find']);
-    case 'readonly':
-      return ['refs', 'search', 'links', 'find'];
-  }
-}
 
 export function ProjectPage() {
   const { projectId, documentId: urlDocId } = useDocumentRoute();
@@ -129,42 +96,36 @@ export function ProjectPage() {
   const rightPanelReady = isRightPanelReady({ projectPrefsLoaded, docPending, currentDocId });
   const accessLevel = useAppStore(s => s.accessLevel);
   // see SYSTEM: capability-tiers — can_ai from /me drops the chat tab (see
-  // allowedRightTabs); undefined reads as allowed (an old payload predating
+  // utils/right-panel-tabs); undefined reads as allowed (an old payload predating
   // the flags must not hide chat).
   const canAi = useAppStore(s => s.currentUser?.can_ai) !== false;
-  // INVARIANT(security): a PIN-locked page not yet opened by PIN offers only the
-  // project-level tabs (chat, search, settings); every page-bound tab drops and a stored
-  // one falls back like a role-forbidden tab. Why: operator request — everything bound
-  // to the page (notes, refs, history, links, access, find) stays behind the PIN like its text.
   const pageLocked = useAppStore(selectOpenPageLocked);
-  const allowedTabs = allowedRightTabs(accessLevel, canAi)
-    .filter(tab => !(pageLocked && (PAGE_BOUND_TABS as readonly string[]).includes(tab)));
   // Ephemeral technical-tab overlay (see documents-slice INVARIANT): while alive for the
   // current doc, that tab renders + highlights as active instead of the stored tab.
-  // The rendered entries below are built from allowedTabs (role × tier, PIN lock), and
-  // effectiveTab resolves the overlay against them — the same validation as the stored tab.
   const overlayTab = useUIStore(s => {
     const o = s.tabOverlay;
     return o && o.docId === (currentDocId ?? ORPHAN_KEY) ? o.tab : null;
   });
-  // The fallback for a stored tab this role no longer permits: the first allowed REMEMBERED
-  // tab, null when role × PIN lock leave none (a readonly role on a locked page keeps only
-  // search). Why: the fallback is persisted (effect below) and only a remembered tab is
-  // storable — a technical one would be taken as an overlay and the effect would re-fire.
-  const fallbackTab = allowedTabs.find(isRememberedTab) ?? null;
-  // INVARIANT: validate persisted rightPanelTab against the role-allowed set. Why: a persisted
-  // tab can become disallowed by a role change; validating against the allowed set prevents
-  // rendering a tab the user can't access — the saved tab falls back to the fallback tab (or
-  // the first allowed one when no remembered tab is permitted).
-  const storedTab = rightPanelTab && allowedTabs.includes(rightPanelTab) ? rightPanelTab : (fallbackTab ?? allowedTabs[0]);
+  // Panel quick preview: the doc is the scope, so the doc-scoped right tabs
+  // (Checkpoint, Access) exist while a reference is merely previewed. The
+  // reveal effect below keeps reading currentReference RAW — it is the mechanism
+  // that makes the preview visible in the Refs tab.
+  const refOpenMode = readRefOpenMode(docState, useUIStore(s => s.compactLayout));
+  const isReference = !!(currentReference && refIsScope(refOpenMode));
+  const tabs = useMemo(
+    () => resolveRightTabs({ accessLevel, canAi, pageLocked, isReference, stored: rightPanelTab, overlay: overlayTab }),
+    [accessLevel, canAi, pageLocked, isReference, rightPanelTab, overlayTab],
+  );
+  const fallbackTab = tabs.fallback;
+  const tabAllowed = !rightPanelTab || tabs.allowed.includes(rightPanelTab);
 
   // Persist the fallback when the saved tab is no longer permitted for this role
   // (e.g. role changed, or localStorage carried a full-only tab into a lower role).
   useEffect(() => {
-    if (rightPanelReady && fallbackTab && rightPanelTab && !allowedTabs.includes(rightPanelTab)) {
+    if (rightPanelReady && fallbackTab && !tabAllowed) {
       setRightPanelTab(currentDocId, fallbackTab);
     }
-  }, [rightPanelReady, rightPanelTab, allowedTabs, currentDocId, setRightPanelTab, fallbackTab]);
+  }, [rightPanelReady, tabAllowed, currentDocId, setRightPanelTab, fallbackTab]);
 
   const { projectCollabConn } = useProjectConnection({ projectId });
   useReferenceEvents();
@@ -311,12 +272,6 @@ export function ProjectPage() {
     shellRef.current?.openRightPanel();
   }, []));
 
-  // Panel quick preview: the doc is the scope, so the doc-scoped right tabs
-  // (Checkpoint, Access) exist while a reference is merely previewed. The
-  // reveal effect below keeps reading currentReference RAW — it is the mechanism
-  // that makes the preview visible in the Refs tab.
-  const refOpenMode = readRefOpenMode(docState, useUIStore(s => s.compactLayout));
-  const isReference = !!(currentReference && refIsScope(refOpenMode));
   const setSnapshotPreview = useAppStore(s => s.setSnapshotPreview);
 
   // Access-tab tint: strongest active external access on the current doc.
@@ -368,7 +323,8 @@ export function ProjectPage() {
   useChatDocFollow(chatMode);
 
   const rightTabs: RightTabEntry[] = [];
-  if (accessLevel !== 'readonly') {
+  const shows = (tab: RightTab) => tabs.visible.includes(tab);
+  if (shows('chat')) {
     rightTabs.push({
       tab: 'chat',
       icon: <MessagesSquare size={15} />,
@@ -376,7 +332,7 @@ export function ProjectPage() {
       renderPanel: () => <ChatPanel />,
     });
   }
-  if (allowedTabs.includes('refs')) {
+  if (shows('refs')) {
     rightTabs.push({
       tab: 'refs',
       icon: <Paperclip size={15} />,
@@ -385,7 +341,7 @@ export function ProjectPage() {
       className: inboxCounts.refs > 0 ? 'refs-tab-unread' : undefined,
     });
   }
-  if (allowedTabs.includes('notes')) {
+  if (shows('notes')) {
     rightTabs.push({
       tab: 'notes',
       icon: <StickyNote size={15} />,
@@ -399,13 +355,13 @@ export function ProjectPage() {
       ].filter(Boolean).join(' ') || undefined,
     });
   }
-  if (!isReference && allowedTabs.includes('checkpoint')) {
+  if (shows('checkpoint')) {
     rightTabs.push({ tab: 'checkpoint', icon: <Archive size={15} />, title: t('tabHistory'), renderPanel: () => <HistoryPanel /> });
   }
-  if (allowedTabs.includes('links')) {
+  if (shows('links')) {
     rightTabs.push({ tab: 'links', icon: <ArrowDownLeft size={18} />, title: t('tabLinks'), renderPanel: () => <LinksPanel /> });
   }
-  if (!isReference && allowedTabs.includes('access')) {
+  if (shows('access')) {
     // Access tab — full-only, hidden when a reference is open. Tinted by the
     // strongest active external access (red/yellow/blue) via useAccessTabState.
     rightTabs.push({
@@ -418,21 +374,18 @@ export function ProjectPage() {
   }
   // Ephemeral find tab: rendered only while it is the active tab — switching
   // to any other tab drops the overlay, so the button vanishes.
-  if (overlayTab === 'find') {
+  if (shows('find')) {
     rightTabs.push({ tab: 'find', icon: <Replace size={15} />, title: t('tabFind'), renderPanel: () => <FindReplacePanel /> });
   }
-  rightTabs.push({ tab: 'search', icon: <Search size={15} />, title: t('tabSearch'), renderPanel: () => <SearchPanel />, aside: true });
-  if (accessLevel === 'full') {
+  if (shows('search')) {
+    rightTabs.push({ tab: 'search', icon: <Search size={15} />, title: t('tabSearch'), renderPanel: () => <SearchPanel />, aside: true });
+  }
+  if (shows('settings')) {
     rightTabs.push({ tab: 'settings', icon: <Settings size={15} />, title: t('tabSettings'), renderPanel: () => <ProjectSettingsPanel />, aside: true });
   }
 
-  // The rendered tab: the live technical overlay when its entry is rendered, else the
-  // stored tab. Why resolve against the entries: a reference open in the main area hides
-  // checkpoint/access and a PIN-locked page hides the page-bound tabs — an overlay whose
-  // entry vanished must fall back to the stored tab, not mount an empty right panel.
-  const effectiveTab: RightTab | null = rightPanelReady
-    ? (overlayTab && rightTabs.some(entry => entry.tab === overlayTab) ? overlayTab : storedTab)
-    : null;
+  // effective is resolved against the rendered entries (resolveRightTabs).
+  const effectiveTab: RightTab | null = rightPanelReady ? tabs.effective : null;
 
   // Chat mode's right panel: the document (kept mounted — DocumentPage commits the URL
   // document whatever tab is shown) and settings. Search, notes, materials, history and links

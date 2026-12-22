@@ -10,9 +10,9 @@ import logging
 import uuid
 
 import settings
-from agent import collab_writes
 from agent.context import get_agent_context
-from agent.doc_state import resolve_live_doc_state, route_document_content
+from agent.doc_state import resolve_live_doc_state
+from agent.tool_api_surface import replace_document_body
 from agent_skills import frontmatter_name
 from artifacts import artifact_max_bytes, assert_artifact_size, is_artifact_row
 from fastapi import Body, Depends, HTTPException
@@ -406,7 +406,6 @@ async def _read_replacement_page(ctx: dict, sandbox_path: str) -> str:
         ) from exc
     if not new_content.strip():
         raise HTTPException(status_code=400, detail="content is empty")
-    await assert_artifact_size(len(raw))
     return new_content
 
 
@@ -456,24 +455,10 @@ async def tool_replace_artifact_page(
     await _require_sandbox_configured()
     await _gate_replace_target(ctx, body)
     new_content = await _read_replacement_page(ctx, body.sandbox_path)
-
-    live, _ = await resolve_live_doc_state(body.document_id)
-    if live == new_content:
-        return {"status": "applied", "document_id": body.document_id, "changed": False}
-
-    # INVARIANT(data-loss): the checkpoint runs BEFORE the write. Why: the
-    # replace overwrites the whole body, and the checkpoint is the only route
-    # back to the pre-replace page — including a human's Source-view edits
-    # made after the agent's fetch.
-    await collab_writes._create_agent_pre_edit_checkpoint(
-        document_id=body.document_id, content=live, tables_json=None,
-        original_preview=live[:80],
-    )
-    await route_document_content(
+    return await replace_document_body(
         doc_id=body.document_id, new_content=new_content,
         project_id=ctx["project_id"],
     )
-    return {"status": "applied", "document_id": body.document_id, "changed": True}
 
 
 async def _instance_skill_bundle(db, name: str) -> tuple[str, list[tuple[str, str]]] | None:

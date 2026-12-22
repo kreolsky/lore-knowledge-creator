@@ -216,8 +216,8 @@ async def _write_conversation(db, session_id: str, session: dict, assignment: st
         if not ids:
             return written
         await db.query(
-            f"UPDATE chat_sessions SET {assignment} "
-            "WHERE user_id = $uid AND project_id = $pid AND meta::id(id) IN $ids",
+            f"UPDATE $ids.map(|$x| type::record('chat_sessions', $x)) SET {assignment} "
+            "WHERE user_id = $uid AND project_id = $pid",
             {"v": value, "uid": session["user_id"], "pid": session["project_id"],
              "ids": sorted(ids)},
         )

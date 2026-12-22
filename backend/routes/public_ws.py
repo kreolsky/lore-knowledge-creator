@@ -45,6 +45,7 @@ import json
 import logging
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from query_stats import set_site
 from ws_utils import receive_loop
 
 from event_bus import on as _bus_on
@@ -240,6 +241,7 @@ _bus_on("project_deleted", _on_revalidate)
 @router.websocket("/ws/public/doc/{document_id}")
 async def public_doc_ws(ws: WebSocket, document_id: str):
     """Anonymous change-ping socket for ONE shared document."""
+    set_site("ws:public")  # query_stats label for this socket's task
     # WHY accept first: see ARCH(accept-then-refuse) in the module docstring —
     # the refusal codes must be browser-visible, and a pre-accept close is a
     # 1006 handshake failure in every real browser.

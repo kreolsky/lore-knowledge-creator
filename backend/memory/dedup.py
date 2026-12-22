@@ -93,10 +93,10 @@ async def _fact_body(project_id: str, doc_id: str) -> str:
 
     db = await get_db()
     rows = await db.query(
-        "SELECT content FROM documents WHERE project_id = $p "
-        "AND meta::id(id) = $id AND deleted_at IS NONE",
+        "SELECT content FROM type::record('documents', $id) "
+        "WHERE project_id = $p AND deleted_at IS NONE",
         {"p": project_id, "id": doc_id},
-    )
+    ) if doc_id else []
     if not rows:
         return ""
     return (rows[0].get("content") or "").strip()

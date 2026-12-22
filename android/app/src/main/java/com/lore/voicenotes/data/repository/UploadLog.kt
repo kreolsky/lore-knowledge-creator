@@ -38,6 +38,11 @@ object UploadLog {
     }
 
     @Synchronized
+    fun clear(context: Context) {
+        File(context.filesDir, FILE_NAME).delete()
+    }
+
+    @Synchronized
     fun read(context: Context): String {
         val file = File(context.filesDir, FILE_NAME)
         return if (file.exists()) file.readText() else ""

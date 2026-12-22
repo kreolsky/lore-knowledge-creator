@@ -4,12 +4,17 @@
  *
  * see SYSTEM: telemetry. Rows:
  *   load             one per page load, sent once LCP has settled or the tab hides; carries
- *                    ws_ms (first collab socket, connect to open) and editable_ms (page
- *                    start to the editor accepting input, absent for a read-only user)
- *   doc-switch       a tree or link open until the new document's text is painted
+ *                    ws_ms (first collab socket, connect to open), editable_ms (page
+ *                    start to the editor accepting input, absent for a read-only user), and
+ *                    sidebar + editor_visible as of the text reveal: in chat mode the
+ *                    primary editor sits in the right panel, hidden while it is closed
+ *   doc-switch       a tree or link open until the new document's text is painted, with
+ *                    dom_regions (node counts; right contains whatever editor or chat it shows)
  *   interaction      windowed aggregate of click and keydown latency
  *   slow-interaction raw row past LONGTASK_MS
  *   lag-frame        a Long Animation Frame past LONGTASK_MS, with the scripts that ran
+ *   Both freeze rows carry the endpoint and store action stamped inside their window
+ *   (last-activity.ts), absent when none ran there.
  *
  * ARCH: this module is in the entry bundle and takes the editor view as an opaque object,
  * so it must not import anything that reaches CodeMirror.
@@ -17,6 +22,7 @@
 
 import { sendTelemetry, flushBeacon } from './telemetry';
 import { LONGTASK_MS, RollingAggregate, isPlausiblePerfMs } from './perf';
+import { activityIn } from './last-activity';
 
 // Long enough for LCP to settle on a slow link, short enough to report a tab left open.
 const LOAD_REPORT_DELAY_MS = 30_000;
@@ -39,6 +45,21 @@ const currentSurface = (): string => surfaceOf(location.pathname);
 // WHY: /api/telemetry needs a session, so a row from the landing page ends in a 401.
 const onLanding = (): boolean => location.pathname === '/';
 const domNodes = (): number => document.getElementsByTagName('*').length;
+
+// WHY these regions: the audit asks which one holds the nodes that slow a switch (F4).
+const DOM_REGIONS: Record<string, string> = {
+  tree: '[data-perf-region="tree"]',
+  chat: '[data-perf-region="chat"]',
+  editor: '.cm-editor',
+  right: '[data-testid="shell-right"]',
+};
+
+function domRegions(): Record<string, number> {
+  return Object.fromEntries(Object.entries(DOM_REGIONS).map(([region, selector]) => [
+    region,
+    [...document.querySelectorAll(selector)].reduce((sum, el) => sum + el.getElementsByTagName('*').length, 0),
+  ]));
+}
 const kb = (bytes: number): number => Math.round(bytes / 1024);
 const supports = (type: string): boolean => PerformanceObserver.supportedEntryTypes?.includes(type) ?? false;
 
@@ -58,6 +79,8 @@ interface LoadSample {
   editableMs?: number;
   docKb?: number;
   entityId?: string;
+  sidebar?: string;
+  editorVisible?: boolean;
 }
 
 let load: LoadSample | null = null;
@@ -84,6 +107,8 @@ function reportLoad(): void {
       ws_ms: sample.wsMs,
       editable_ms: sample.editableMs,
       doc_kb: sample.docKb,
+      sidebar: sample.sidebar,
+      editor_visible: sample.editorVisible,
       js_files: js.length,
       js_transfer_kb: kb(js.reduce((sum, r) => sum + r.transferSize, 0)),
       js_decoded_kb: kb(js.reduce((sum, r) => sum + r.decodedBodySize, 0)),
@@ -127,9 +152,10 @@ function afterNextPaint(fn: () => void): void {
 /**
  * The editor revealed an entity's text. Stops the running document open, or fills in the
  * page load's text time when the page was opened on this entity. One report per view,
- * because the reveal runs twice: on ready and from the safety timer.
+ * because the reveal runs twice: on ready and from the safety timer. `sidebar` is the left
+ * tab at the reveal (docs / toc / chats).
  */
-export function markContentShown(view: object, entityId: string, chars: number): void {
+export function markContentShown(view: { dom: HTMLElement }, entityId: string, chars: number, sidebar: string): void {
   if (shownViews.has(view)) return;
   shownViews.add(view);
   afterNextPaint(() => {
@@ -143,7 +169,7 @@ export function markContentShown(view: object, entityId: string, chars: number):
       if (now - open.start < DOC_OPEN_TIMEOUT_MS) {
         sendTelemetry({
           category: 'perf', kind: 'doc-switch', entity_id: entityId,
-          detail: { ms: Math.round(now - open.start), doc_kb: docKb, dom_nodes: domNodes() },
+          detail: { ms: Math.round(now - open.start), doc_kb: docKb, dom_nodes: domNodes(), dom_regions: domRegions() },
         });
         return;
       }
@@ -152,6 +178,9 @@ export function markContentShown(view: object, entityId: string, chars: number):
       load.textMs = Math.round(now);
       load.docKb = docKb;
       load.entityId = entityId;
+      load.sidebar = sidebar;
+      // A display:none ancestor (the closed chat-mode panel) leaves the view with no boxes.
+      load.editorVisible = view.dom.getClientRects().length > 0;
     }
   });
 }
@@ -187,7 +216,10 @@ function startInteractionObserver(): void {
     if (entry.duration < LONGTASK_MS) return;
     sendTelemetry({
       category: 'perf', kind: 'slow-interaction',
-      detail: { ms: entry.duration, name: entry.name, surface: currentSurface(), dom_nodes: domNodes() },
+      detail: {
+        ms: entry.duration, name: entry.name, surface: currentSurface(), dom_nodes: domNodes(),
+        ...activityIn(entry.startTime, entry.duration),
+      },
     });
   });
 }
@@ -212,6 +244,7 @@ function startLongFrameObserver(): void {
         blocking_ms: Math.round(blockingDuration),
         surface: currentSurface(),
         dom_nodes: domNodes(),
+        ...activityIn(e.startTime, e.duration),
         scripts: [...scripts].sort((a, b) => b.duration - a.duration).slice(0, TOP_SCRIPTS).map(s => ({
           ms: Math.round(s.duration),
           invoker: s.invokerType,

@@ -17,7 +17,10 @@
 # The secrets only these containers share — the database password and the
 # agent's driver secret — are generated on first start by secrets-init and kept
 # in the `secrets` volume; the containers read them from there, and there is
-# no way to set them from outside.
+# no way to set them from outside. The app containers mount only their own part
+# of it (the app's database password and the driver secret), never the
+# database root password — so run this file with the image of the same release:
+# a pinned LORE_VERSION older than this compose cannot find its password.
 #
 # The agent sandbox is a locked-down container the agent runs bash in, behind an
 # egress firewall it cannot touch (an SSH keypair is generated on first boot; the
@@ -59,7 +62,25 @@ x-app: &app
   environment: *app-env
   volumes:
     - storage:/storage
-    - secrets:/secrets:ro
+    # INVARIANT(security): app containers mount ONLY the `app` and `harness`
+    # subpaths of the secrets volume — never `surreal`, whose pass and
+    # init.surql carry the database root password (backend/config/infra.py
+    # SURREAL_PASS_FILE). secrets-init has completed before any of them starts
+    # (through surreal), so both dirs exist at mount time.
+    - &secrets-app
+      type: volume
+      source: secrets
+      target: /secrets/app
+      volume:
+        subpath: app
+      read_only: true
+    - &secrets-harness
+      type: volume
+      source: secrets
+      target: /secrets/harness
+      volume:
+        subpath: harness
+      read_only: true
   depends_on:
     surreal:
       condition: service_healthy
@@ -67,9 +88,9 @@ x-app: &app
       condition: service_healthy
 
 services:
-  # One-shot, every `up`: generates the database password and the driver secret
+  # One-shot, every `up`: generates the database passwords and the driver secret
   # (scripts/init_secrets.py in the backend image) and renders the database's
-  # root-user statement. Exits 0 when the secrets already exist, so they survive
+  # root-user and app-user statements. Exits 0 when the secrets already exist, so they survive
   # restarts (do not `down -v` unless you mean to rotate them).
   # INVARIANT(security): the secrets this one-shot writes are GENERATED AT RUNTIME
   # per install, never shipped — a default in this file or an image is the same
@@ -84,10 +105,18 @@ services:
     image: surrealdb/surrealdb:v4.0.2
     # WHY --import-file and no --user/--pass: the image has no shell to read a
     # file into a flag, and --user/--pass only create a root user when none
-    # exists. The import runs on every start and OVERWRITEs the root user, so the
-    # password always equals the one the backend signs in with.
+    # exists. The import runs on every start and OVERWRITEs the root user and the
+    # app user, so each password always equals its generated file.
     command: start --import-file /secrets/init.surql --bind 0.0.0.0:8000 surrealkv:///data/lore.db
     user: root
+    # WHY the label: init.surql is imported only when surreal STARTS, and an `up`
+    # that changes only secrets-init does not recreate this container — a new
+    # statement in init.surql (a user the backend signs in as) would never run
+    # and the backend would be locked out. Bump the value whenever the set of
+    # statements init.surql renders changes (scripts/init_secrets.py); the
+    # changed config makes the upgrading `up` recreate surreal once.
+    labels:
+      lore.init-surql: "app-user-1"
     restart: unless-stopped
     volumes:
       - surreal:/data
@@ -124,7 +153,8 @@ services:
     # Read-only, backend-only: the sandbox itself gets just the pub/ subpath.
     volumes:
       - storage:/storage
-      - secrets:/secrets:ro
+      - *secrets-app
+      - *secrets-harness
       # Read-only: the surreal data volume, for GET /api/admin/info/storage to
       # stat the lore.db files (backend/config/infra.py SURREAL_DB_DIR). The endpoint
       # only reads file sizes, never contents.

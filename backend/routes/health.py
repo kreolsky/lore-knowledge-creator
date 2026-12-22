@@ -11,6 +11,7 @@ from collab.registry import collab_registry_failures
 from collab.session import collab_session_failures
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
+from query_stats import loop_lag_snapshot
 from query_stats import snapshot as query_stats_snapshot
 from surrealdb import AsyncSurreal
 
@@ -190,6 +191,9 @@ def _health_body(
         # Per-site SurrealDB query latency (count / total_ms / max_ms). Surfaces shared-
         # connection contention and slow queries indirectly — see query_stats.
         "query_stats": query_stats_snapshot(),
+        # Event-loop stalls over 250 ms in THIS (web) process — tells a DB stall from a
+        # Python stall behind a slow query. The worker's probe is log-only.
+        "loop_lag": loop_lag_snapshot(),
     }
 
 

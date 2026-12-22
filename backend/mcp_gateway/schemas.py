@@ -26,6 +26,7 @@ from agent_tools.registry import (
     mcp_entries,
     root_fill,
 )
+from artifacts import artifact_enabled
 from mcp import types
 
 # INVARIANT(security): every MUTATING tool on the mcp surface whose spec text
@@ -358,6 +359,30 @@ _GATEWAY_OUTPUT_SCHEMAS: dict[str, dict] = {
             "expires_at": {"type": "string"},
         },
     },
+    "get_artifact_source": {
+        "type": "object",
+        "properties": {
+            "document_id": {"type": "string"},
+            "url": {"type": "string"},
+            "path": {"type": "string"},
+            "sha256": {"type": "string"},
+            "filename": {"type": "string"},
+            "expires_at": {"type": "string"},
+        },
+    },
+    "upload_artifact": {
+        "type": "object",
+        "properties": {
+            "url": {"type": "string"},
+            "path": {"type": "string"},
+            "method": {"type": "string"},
+            "field_name": {"type": "string"},
+            "max_size_mb": {"type": "integer"},
+            "expires_in_s": {"type": "integer"},
+            "expires_at": {"type": "string"},
+            "example": {"type": "string"},
+        },
+    },
     "reprocess_file": {
         "type": "object",
         "properties": {
@@ -454,7 +479,8 @@ _TOOL_LIST_ORDER: tuple[str, ...] = (
     "create_document", "edit_document", "append_to_document",
     "restore_document_version",
     # file part — the ONE byte channel (attach_file mints the URL; no bytes as args)
-    "attach_file", "get_file", "reprocess_file",
+    "attach_file", "get_file", "get_artifact_source", "upload_artifact",
+    "reprocess_file",
     # tree part
     "move_document", "rename_document", "import_subtree_md",
     # tables
@@ -502,6 +528,12 @@ def _served_mcp_names(preview_visible: bool | None = None) -> set[str]:
         preview_visible = _preview_extractor_visible()
     if not preview_visible:
         names.discard("preview_extractor")
+    # The page tools ride page hosting (ARTIFACT_ORIGIN, boot config): no
+    # hosting ⇒ no html page can exist to pull, so the tool is neither
+    # advertised nor routed — one predicate for tools/list, dispatch, bootstrap.
+    if not artifact_enabled():
+        names.discard("get_artifact_source")
+        names.discard("upload_artifact")
     return names
 
 

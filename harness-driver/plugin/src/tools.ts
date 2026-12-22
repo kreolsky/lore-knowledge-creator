@@ -40,6 +40,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
+import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
 import { askLoreApproval } from './approvals.ts'
@@ -303,13 +304,22 @@ export function loreTurnCtxFor(dshId: string): TurnToolCtx | undefined {
  * audit see the real user, and `sandbox_bash` runs in the root user's
  * workspace. WHY a second lookup beside loreTurnCtxFor: the approval bridge
  * and the no-retry veto read "no ctx" as "a subagent" and must keep doing so.
- * The child's tool surface is already clipped at its creation
+ * The child's tool surface is already set at its creation
  * (session-agents.ts installChildRestriction), so the bridge widens nothing. */
 export function proxyTurnCtxFor(dshId: string): TurnToolCtx | undefined {
   const own = loreTurnCtxFor(dshId)
   if (own || !childSessions.has(dshId)) return own
   return loreTurnCtxFor(rootOf(childSessions, dshId))
 }
+
+/**
+ * The ONE registry every Lore proxy lives in, included once in the plugin's
+ * scope (index.ts apply). An Agent sees and runs only the names `set` for it:
+ * a driving session its turn's served set (session-agents.ts onClaim), a
+ * delegated child its allowed set (installChildRestriction); an Agent never
+ * `set` sees none. The unscoped view is the process-lifetime union.
+ */
+export const loreToolRegistry = new AgentToolRegistry()
 
 /** Registered proxy disposers by tool name (the process-lifetime union). */
 const registered = new Map<string, () => void>()
@@ -335,7 +345,7 @@ export function registerLoreTools(
     // block above); every other tool's result stays a string, byte-identical
     // apart from the presentation split (splitPresentation).
     const isImageResult = imageResult.has(name)
-    const dispose = ctx.tools.register({
+    const dispose = loreToolRegistry.register({
       name,
       description: String(fn?.description ?? ''),
       parameters: (fn?.parameters ?? { type: 'object', properties: {} }) as Record<string, unknown>,
@@ -369,9 +379,9 @@ export function disposeLoreTools(): void {
   registered.clear()
 }
 
-/** The registered proxy names (the process-lifetime union) — the SERVED set
- * the skills filter clips its deny-list against (`tools.restrict` fails loud
- * on unknown names, so config drift must be pre-filtered, never crashed). */
+/** The registered proxy names (the process-lifetime union) — what
+ * `loreToolRegistry.set` accepts (it throws on an unregistered name, so a
+ * served name the registration skipped must be clipped, never crashed). */
 export function registeredLoreToolNames(): Set<string> {
   return new Set(registered.keys())
 }
@@ -382,10 +392,10 @@ async function proxyExecute(
 ): Promise<string> {
   const dshId = String(exec?.agent?.session?.id ?? '')
   // INVARIANT(security): a delegated child calls only the proxies captured as
-  // allowed at its creation — enforced here, not only by its tools.restrict deny.
-  // Why: the deny lists names registered at creation; a proxy registered later
-  // (any turn's prep grows the process union) is absent from it, and the bridge
-  // would run it under the root user's identity.
+  // allowed at its creation — enforced here, not only by its registry set.
+  // Why: a call that reaches the registry without an Agent resolves the
+  // unscoped view (every registered proxy), and the bridge would run it under
+  // the root user's identity.
   const child = childSessions.get(dshId)
   if (child && !child.allowed.includes(tool)) {
     return JSON.stringify({

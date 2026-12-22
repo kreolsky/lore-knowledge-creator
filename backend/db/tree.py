@@ -67,6 +67,23 @@ async def get_descendant_ids(doc_id: str, project_id: str) -> list[str]:
     Fetches all project docs in one query, builds children map in memory, BFS.
     Excludes soft-deleted documents.
     """
+    return _walk_down(await _project_children_map(project_id), doc_id)
+
+
+async def get_subtrees_ids(root_ids: list[str], project_id: str) -> set[str]:
+    """Every root of `root_ids` plus all its live descendants — ONE project tree
+    read for any number of roots (get_descendant_ids reads the tree per call)."""
+    if not root_ids:
+        return set()
+    children_map = await _project_children_map(project_id)
+    hidden: set[str] = set(root_ids)
+    for root in root_ids:
+        hidden.update(_walk_down(children_map, root))
+    return hidden
+
+
+async def _project_children_map(project_id: str) -> dict[str, list[str]]:
+    """parent id → live child ids over the whole project (one query)."""
     db = await get_db()
     rows = await db.query(
         "SELECT id, parent_id, deleted_at FROM documents WHERE project_id = $pid",
@@ -82,7 +99,11 @@ async def get_descendant_ids(doc_id: str, project_id: str) -> list[str]:
             pid = extract_id(parent) if not isinstance(parent, str) or ":" in parent else parent
             if pid:
                 children_map.setdefault(pid, []).append(rid)
+    return children_map
 
+
+def _walk_down(children_map: dict[str, list[str]], doc_id: str) -> list[str]:
+    """BFS below doc_id over a children map (doc_id itself excluded)."""
     # WHY: depth limit prevents unbounded traversal on deep trees.  Why: a cyclic parent_id (or a pathologically deep chain) would make the recursive walk loop; the hard cap bounds it.
     _MAX_DEPTH = 50
     result: list[str] = []

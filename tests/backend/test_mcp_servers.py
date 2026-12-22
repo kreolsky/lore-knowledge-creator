@@ -23,7 +23,7 @@ its owner, so a failure names the loop case in the assertion message.
 import secrets as _secrets
 
 import pytest
-from helpers import make_token, pin_tool_gates
+from helpers import make_token, pin_artifact_origin, pin_tool_gates
 
 TOKEN_VALUE = "sk-mcp-live-4c2-not-a-real-key"
 
@@ -95,7 +95,7 @@ async def _make_internal_key(user_id: str, project_id: str) -> str:
 
 
 # TEST-WHY: pure-logic-edge — validate_definition's refusal matrix (name/url/auth_mode/scheme/help_url shape) plus normalize_key's own (pasted scheme, under-8, non-printable) and prompt_section's contract, zero seams, no db.
-def test_validate_definition_and_key_gates():
+def test_validate_definition_and_key_gates(monkeypatch):
     import mcp_servers
 
     refusals = {
@@ -191,6 +191,9 @@ def test_validate_definition_and_key_gates():
     # INVARIANT: the env-gated preview_extractor is pinned visible — every
     # mcp entry must be advertised. Why: unpinned, the test reads the runner's
     # MCP_RUN_EXTRACTOR and fails on CI while passing on gray.
+    # Page hosting pinned ON for the same reason (get_artifact_source rides
+    # ARTIFACT_ORIGIN; CI sets none).
+    pin_artifact_origin(monkeypatch)
     advertised = {t.name: t for t in build_tool_list(preview_visible=True)}
     for entry in mcp_entries():
         tool = advertised.get(entry.name)

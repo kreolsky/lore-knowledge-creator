@@ -188,10 +188,10 @@ async def _portion_source(project_id: str, reference_id: str) -> dict:
     """
     db = await get_db()
     rows = await db.query(
-        "SELECT meta::id(id) AS id FROM documents WHERE meta::id(id) = $rid "
-        "AND project_id = $pid AND is_reference = true AND deleted_at IS NONE",
+        "SELECT meta::id(id) AS id FROM type::record('documents', $rid) "
+        "WHERE project_id = $pid AND is_reference = true AND deleted_at IS NONE",
         {"rid": reference_id, "pid": project_id},
-    )
+    ) if reference_id else []
     if not rows:
         raise HTTPException(
             status_code=400,

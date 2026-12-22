@@ -165,6 +165,8 @@ async def fetch_doc_meta(doc_id: str) -> dict | None:
 async def fetch_many(table: str, uids: list[str]) -> dict[str, dict]:
     """Batch-fetch records by UUIDs. Returns {id: record} map, excluding soft-deleted.
 
+    A table in _FETCH_ONE_OMITS drops its heavy column, as in fetch_one.
+
     SECURITY: table and UIDs validated inside db.record_refs; ids bind as
     params (the table name is the only value embedded in query text).
     """
@@ -174,8 +176,10 @@ async def fetch_many(table: str, uids: list[str]) -> dict[str, dict]:
     # Build type::record() calls so SurrealDB matches RecordIDs correctly.
     # Plain strings like "notes:uuid" don't match — must use typed records.
     refs, params = record_refs(table, uids)
+    omit = _FETCH_ONE_OMITS.get(table)
+    select = f"SELECT * {omit}" if omit else "SELECT *"
     rows = await db.query(
-        f"SELECT * FROM {table} WHERE id IN [{refs}] AND deleted_at IS NONE",
+        f"{select} FROM {table} WHERE id IN [{refs}] AND deleted_at IS NONE",
         params,
     )
     result: dict[str, dict] = {}
