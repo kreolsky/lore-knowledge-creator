@@ -55,6 +55,7 @@ from jobs.tasks import (
     index_chat_messages,
     nullout_inline_content_task,
     pipeline_schedule_tick_task,
+    purge_document_chunks_task,
     telemetry_retention_task,
     thin_auto_checkpoints_task,
     thumbnail_task,
@@ -238,6 +239,8 @@ async def _on_worker_startup(ctx) -> None:
 
 
 async def _on_worker_shutdown(ctx) -> None:
+    from telemetry_store import flush_telemetry
+    await flush_telemetry()
     probe = ctx.get("loop_lag_task")
     if probe is not None:
         probe.cancel()
@@ -287,8 +290,12 @@ class WorkerSettings:
         # chat-recall index: the pair reconcile and its hourly catch-up sweep.
         # max_tries=1 on both — idempotent diffs; a failed run is re-run by the
         # next trigger or the next sweep, a retry adds nothing.
-        func(index_chat_messages, max_tries=1),
-        func(chat_index_sweep_task, max_tries=1),
+        # WHY the timeout: a paced purge (vector_purge.py) of the largest pair or
+        # document outlasts arq's default 300s.
+        func(index_chat_messages, max_tries=1, timeout=900),
+        func(chat_index_sweep_task, max_tries=1, timeout=900),
+        # Surplus document chunks. max_tries=1: idempotent, the hourly run repeats it.
+        func(purge_document_chunks_task, max_tries=1, timeout=900),
         # chat topics: the pair reconcile, the deferred turn-end idle check and
         # the hourly sweep — max_tries=1 for the same reason (idempotent).
         # WHY the timeout on the pair task: a run is several model calls behind a
@@ -377,7 +384,10 @@ class WorkerSettings:
         _cron(embed_sweep_task, minute=10, max_tries=1),
         # chat-recall catch-up, hourly at :20 (offset from the :10 embed sweep):
         # posts the pair reconcile for every (user, project) whose index lags.
-        _cron(chat_index_sweep_task, minute=20, max_tries=1),
+        # WHY the timeout is repeated: a cron entry does not inherit the func() one.
+        _cron(chat_index_sweep_task, minute=20, max_tries=1, timeout=900),
+        # Surplus document chunks, hourly at :50: a lost post or a killed worker.
+        _cron(purge_document_chunks_task, minute=50, max_tries=1, timeout=900),
         # chat-topics catch-up, hourly at :35: labels tails that went idle
         # without a turn-end check landing.
         _cron(chat_topics_sweep_task, minute=35, max_tries=1),

@@ -8,12 +8,15 @@ embeds nothing but still purges what is no longer indexable. Every writer only
 posts the trigger with the stable job_id.
 """
 
+from unittest.mock import AsyncMock
+
 import pytest
 import pytest_asyncio
 from helpers import fake_embedding_provider
 
 import jobs.pool
 import jobs.tasks.chat_index as chat_index
+import jobs.tasks.chat_topics as chat_topics
 from jobs.tasks.chat_index import chat_index_sweep_task, index_chat_messages
 
 UID, PID = "idx-user", "idx-project"
@@ -93,6 +96,44 @@ async def test_run_budget_is_held_and_the_rest_waits(test_db, embed):
     assert oldest not in first  # newest first; the leftover waits
     await _run()
     assert len({r["message_id"] for r in await _chunks(test_db)}) == budget + 1
+
+
+def _toggled_on_last_pass(passes, toggle):
+    """The job's ctx when a post collapses onto every pass and `toggle` lands during the last one."""
+    takes = 0
+
+    async def _getdel(_key):
+        nonlocal takes
+        takes += 1
+        if takes == passes + 1:  # the first take is the one before the loop
+            await toggle()
+        return b"1"
+
+    return {"job_id": "running", "redis": AsyncMock(getdel=_getdel)}
+
+
+# TEST-WHY: recurring-regression — a chat marked «Не запоминать» during the last pass must lose its chunks in that run.
+async def test_unindexed_during_the_last_pass_leaves_in_the_same_run(test_db, embed):
+    await _session(test_db, "s1")
+    await _msg(test_db, "m1", "s1", "a private line")
+
+    async def _toggle():
+        assert await _chunks(test_db)
+        await test_db.query("UPDATE type::record('chat_sessions', 's1') SET unindexed = true")
+
+    await index_chat_messages(
+        _toggled_on_last_pass(chat_index.CHAT_INDEX_MAX_PASSES, _toggle), UID, PID)
+    assert await _chunks(test_db) == []
+
+
+# TEST-WHY: recurring-regression — the same toggle on the last topics pass must post a continuation that prunes the chat's toc.
+async def test_unindexed_during_the_last_topics_pass_posts_a_continuation(test_db, posted):
+    async def _toggle():
+        assert posted == []
+
+    await chat_topics.chat_topics_pair_task(
+        _toggled_on_last_pass(chat_topics.CHAT_TOPICS_RERUNS, _toggle), UID, PID)
+    assert [job_id for _, _, job_id in posted] == [f"chat_topics_more:{UID}:{PID}"]
 
 
 async def _disable_skill(db):

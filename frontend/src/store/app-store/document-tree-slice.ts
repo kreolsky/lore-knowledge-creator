@@ -57,7 +57,7 @@ function buildDocumentTree(documents: Document[]): DocumentTreeNode[] {
   return sortSiblings(roots);
 }
 
-export type DocumentTreeSlice = Pick<AppState, 'documents' | 'documentTree' | 'setDocuments'>;
+export type DocumentTreeSlice = Pick<AppState, 'setDocuments'>;
 
 type AppSet = (
   partial: Partial<AppState> | ((state: AppState) => Partial<AppState> | AppState),
@@ -66,8 +66,6 @@ type AppGet = () => AppState;
 
 export function createDocumentTreeSlice(set: AppSet, get: AppGet): DocumentTreeSlice {
   return {
-    documents: [],
-    documentTree: [],
     setDocuments: (documents) => {
       const { documents: prev, documentTree: prevTree } = get();
       // sort_key included so a pure reorder (same ids/parents) still rebuilds the tree.

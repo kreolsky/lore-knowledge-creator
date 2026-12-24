@@ -32,10 +32,18 @@ import type { ChatMessage } from '../types';
 /** The messages GET's queue snapshot (the live dsh agent's next-turn inbox,
  * the log seq it includes, and whether the agent is running) — also carried
  * by the sessions piggyback. */
-export interface InboxSnapshotWire {
+interface InboxSnapshotWire {
   queue?: unknown;
   queue_seq?: unknown;
   running?: unknown;
+}
+
+/** One session's rows as both load paths receive them (the messages GET, the
+ * sessions piggyback). `tool_lists` holds each distinct tool list once; the rows'
+ * `request/header` frames name theirs by `tools_ref`. */
+export interface SessionRowsWire extends InboxSnapshotWire {
+  messages: ChatMessage[];
+  tool_lists?: Record<string, unknown[]>;
 }
 
 /**
@@ -50,12 +58,12 @@ export interface MessageLoadScope {
   onLoaded: (messages: ChatMessage[]) => void;
   /** Error terminal — invoked only when this fetch still owns the session. */
   onLoadError: () => void;
-  /** Raw rows BEFORE the timeline fold — the chat store hands them to the
+  /** The raw reply BEFORE the timeline fold — the chat store hands its rows to the
    * assembler (replaceWindow; the note store passes nothing) together with
    * the chat's queue snapshot. Invoked before hydration because the fold
    * drops the rows' `frames` key; only for a fetch that still owns the
    * session. */
-  onRows?: (rows: ChatMessage[], inbox: InboxSnapshotWire) => void;
+  onRows?: (reply: SessionRowsWire) => void;
 }
 
 /**
@@ -78,7 +86,7 @@ export async function loadMessagesFor(
   if (query.offset != null) params.set('offset', String(query.offset));
   const suffix = params.toString() ? `?${params.toString()}` : '';
   try {
-    const { messages: raw, queue, queue_seq, running }: { messages: ChatMessage[] } & InboxSnapshotWire =
+    const reply: SessionRowsWire =
       await apiClient.get(`/chat/sessions/${sessionId}/messages${suffix}`);
     // The reload half of the ONE timeline: the raw rows go to the assembler
     // (replaceWindow over the frames the backend replayed + minted), and the
@@ -88,8 +96,8 @@ export async function loadMessagesFor(
     // It covers the raw rows too — onRows seats the assembler window and the
     // streaming slot, which belong to the shown session only.
     if (scope.activeSessionId() !== sessionId) return;
-    scope.onRows?.(raw, { queue, queue_seq, running });
-    const messages = raw.map(stripFrames);
+    scope.onRows?.(reply);
+    const messages = reply.messages.map(stripFrames);
     scope.onLoaded(messages);
   } catch {
     if (scope.activeSessionId() === sessionId) scope.onLoadError();

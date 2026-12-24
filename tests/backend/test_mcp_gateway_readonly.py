@@ -41,7 +41,9 @@ async def _make_agent_key(test_db, user_id: str, project_id: str) -> str:
     return token
 
 
-async def _make_scoped_agent_key(test_db, user_id: str, project_id: str, doc_id: str) -> str:
+async def _make_scoped_agent_key(
+    test_db, user_id: str, project_id: str, doc_id: str, **fields,
+) -> str:
     """Insert a subtree-scoped agent API key (document_id = scope root) and return
     the plaintext token."""
     from db import create_record
@@ -54,6 +56,7 @@ async def _make_scoped_agent_key(test_db, user_id: str, project_id: str, doc_id:
         "token_hash": hashlib.sha256(token.encode()).hexdigest(),
         "label": "scoped",
         "capabilities": ["agent"],
+        **fields,
     })
     return token
 
@@ -142,7 +145,10 @@ async def test_tools_list_scoped_key_names_its_own_root(
     pid, root_doc, admin_uid = project_with_doc
     root = await fetch_one("documents", root_doc)
     assert root, "fixture doc missing"
-    scoped = await _make_scoped_agent_key(test_db, admin_uid, pid, root_doc)
+    # Read-write: a read-only key is not shown create/move at all.
+    scoped = await _make_scoped_agent_key(
+        test_db, admin_uid, pid, root_doc, auto_apply=True,
+    )
 
     data = await _mcp_list(client, scoped)
     tools = {t["name"]: t for t in data["result"]["tools"]}
@@ -181,7 +187,7 @@ def test_tools_list_curated_order(monkeypatch):
 
     names = [t.name for t in build_tool_list()]
     assert names == [
-        "init",
+        "init", "get_skill",
         "search_materials", "read_document", "get_project_structure", "get_links",
         "export_subtree_md", "list_document_versions", "diff_document_versions",
         "find_documents", "list_tasks", "next_task", "claim_task", "set_task_status",
@@ -190,7 +196,7 @@ def test_tools_list_curated_order(monkeypatch):
         "attach_file", "get_file", "reprocess_file",
         "move_document", "rename_document", "import_subtree_md",
         "create_table", "edit_table_cell", "add_table_rows", "add_table_column",
-        # D14: import_file is Pi-only now (MCP serves attach_file). 26 tools by
+        # D14: import_file is Pi-only now (MCP serves attach_file). 27 tools by
         # default, counting init like the redesign suite's pin.
     ], names
 

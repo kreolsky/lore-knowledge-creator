@@ -188,8 +188,7 @@ def _health_body(
         "worker_code_stamp": worker_stamp,
         "worker_stale": worker_stamp is not None and worker_stamp != CODE_STAMP,
         **_stability_counters(),
-        # Per-site SurrealDB query latency (count / total_ms / max_ms). Surfaces shared-
-        # connection contention and slow queries indirectly — see query_stats.
+        # Per-site SurrealDB query latency (count / total_ms / max_ms) — see query_stats.
         "query_stats": query_stats_snapshot(),
         # Event-loop stalls over 250 ms in THIS (web) process — tells a DB stall from a
         # Python stall behind a slow query. The worker's probe is log-only.

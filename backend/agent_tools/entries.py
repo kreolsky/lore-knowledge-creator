@@ -72,6 +72,7 @@ from agent_tools.specs.read import (
     VIEW_REFERENCE_IMAGE_TOOL,
 )
 from agent_tools.specs.secrets import (
+    CONNECT_PAGE_DATA_TOOL,
     HTTP_REQUEST_TOOL,
     LIST_SECRETS_TOOL,
 )
@@ -83,6 +84,7 @@ from models import (
     ToolApplyMemoryVerdicts,
     ToolBindPipeline,
     ToolClaimTask,
+    ToolConnectPageData,
     ToolConsolidateMemory,
     ToolCreateDocument,
     ToolCreateTable,
@@ -530,6 +532,13 @@ register(ToolEntry(
 register(ToolEntry(
     spec=HTTP_REQUEST_TOOL, request_model=ToolHttpRequest,
     handler_path="routes.tool_api.secrets:tool_http_request",
+    surfaces=_AGENT_HTTP, per_call_approval=True,
+))
+# connect_page_data is asked on EVERY call: no grant_scope in its 409, so
+# neither auto mode nor a chat grant skips the card.
+register(ToolEntry(
+    spec=CONNECT_PAGE_DATA_TOOL, request_model=ToolConnectPageData,
+    handler_path="routes.tool_api.page_data:tool_connect_page_data",
     surfaces=_AGENT_HTTP, per_call_approval=True,
 ))
 # The `pipelines` skill's pack: agent-only + always

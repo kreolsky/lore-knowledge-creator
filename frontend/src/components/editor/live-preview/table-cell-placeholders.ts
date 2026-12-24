@@ -91,8 +91,8 @@ export function createPlaceholderPainter(host: PlaceholderHost) {
 
   /**
    * The find index published this table's per-cell match marks: re-render static
-   * placeholders whose set changed from their CURRENT Y.Text (an unmounted
-   * placeholder observes nothing — see ensureCellEditor's INVARIANT), and feed
+   * placeholders whose set changed from their CURRENT Y.Text (see
+   * ensureCellEditor's INVARIANT), and feed
    * mounted cell editors via setCellMatches. A cell whose set did not move is
    * not touched — re-rendering is the O(cells) cost lazy mounting avoids.
    */
@@ -200,19 +200,12 @@ export function createPlaceholderPainter(host: PlaceholderHost) {
     scheduleDeferredRenders();
   }
 
-  /** An undo/redo step changed `changed`: repaint the placeholders it wrote. */
-  function repaintChanged(changed: ReadonlyMap<unknown, unknown>): void {
-    if (!host.doc() || host.readOnly()) return;
-    const keys = [...cells]
-      .filter(([key, slot]) => !cellViews.has(key) && changed.has(host.slotText(slot)))
-      .map(([key]) => key);
-    repaintLazy(keys);
-  }
-
   /** Re-render the unmounted placeholders among `keys` from their live text; a mounted
    *  cell is already live through yCollab. */
   function repaintLazy(keys: readonly string[]): void {
     let changed = false;
+    // WHY: a text change moves the note ranges in it — a cached range may lie past the new end.
+    noteMap = null;
     for (const key of keys) {
       const slot = cells.get(key);
       if (!slot || cellViews.has(key)) continue;
@@ -233,7 +226,6 @@ export function createPlaceholderPainter(host: PlaceholderHost) {
     refreshNotedPlaceholders,
     scheduleDeferredRenders,
     requeueMarkdown,
-    repaintChanged,
     repaintLazy,
     currentMatch: (): CurrentCellMatch | null => currentCellMatch,
     /** A built cell painted `marks` — the baseline applyCellMarks diffs against. */

@@ -245,6 +245,22 @@ async def load_instance_skill_docs() -> list[dict]:
     ]
 
 
+async def load_instance_skill_files() -> dict[str, dict[str, str]]:
+    """The files of every enabled instance skill WITH content:
+    {"instance:<name>": {path: text}}. The chat reads them in the sandbox; the MCP
+    gateway serves the bytes itself."""
+    db = await get_db()
+    rows = await db.query(
+        "SELECT name, files FROM instance_skills WHERE enabled = true"
+    ) or []
+    return {
+        f"instance:{row['name']}": {
+            f["path"]: f.get("content") or "" for f in (row.get("files") or [])
+        }
+        for row in rows
+    }
+
+
 async def instance_skill_disabled(db, name: str) -> bool:
     """True when the admin disabled the shipped skill `name` for the instance.
 

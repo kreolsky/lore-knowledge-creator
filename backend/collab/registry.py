@@ -221,7 +221,9 @@ async def flush_all_sessions() -> None:
         if session._batch_task and not session._batch_task.done():
             session._batch_task.cancel()
         try:
-            await session._flush_if_needed()
+            # WHY force: the flag is clear while a save runs, and the save cancelled
+            # above has not set it back yet, so an unforced call would skip this one.
+            await session._flush_if_needed(force=True)
             logger.debug("Shutdown flush: %s", key)
         except Exception:
             # WHY: on shutdown a failed flush means the last snapshot is skipped; the

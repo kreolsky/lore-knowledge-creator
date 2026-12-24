@@ -233,8 +233,6 @@ def _fallback_name(mime: str | None) -> str:
 @router.get("/api/widget/info")
 async def widget_info(ctx: dict = Depends(get_api_key_context)):
     """Return the key's target project and document names for the settings UI."""
-    # INVARIANT: serial reads on the shared Surreal conn — never gather (single WS reader).
-    # Why: concurrent queries contend ~10-20x slower; two reads stay cheap serial.
     doc = await fetch_one("documents", ctx["scope_root"])
     project = await fetch_one("projects", ctx["project_id"])
     return {

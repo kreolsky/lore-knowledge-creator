@@ -135,7 +135,7 @@ export function refIsScope(mode: RefOpenMode): boolean {
 export type DocumentsSlice = Pick<
   UIState,
   | 'documents' | 'tabOverlay' | 'clearTabOverlay'
-  | 'setRightPanelTab' | 'setRightPanelOpen' | 'setMainEntity' | 'getDocState'
+  | 'setRightPanelTab' | 'setRightPanelOpen' | 'setMainEntity'
   | 'removeDocState' | 'removeDocStates' | 'setCurrentReferenceForDoc' | 'getCurrentReferenceForDoc'
   | 'setRefOpenMode' | 'getRefOpenMode' | 'pinRightPanel'
   | 'setChatSortByProximity' | 'getChatSortByProximity'
@@ -179,9 +179,6 @@ export function createDocumentsSlice(set: UISet, get: UIGet): DocumentsSlice {
     clearTabOverlay: () => set({ tabOverlay: null }),
     setMainEntity: (docId, entity) => {
       _patchDoc(get, set, docId, { mainEntity: entity });
-    },
-    getDocState: (docId) => {
-      return get().documents[docId ?? ORPHAN_KEY] ?? DEFAULT_DOC_STATE;
     },
     removeDocState: (docId) => {
       const prev = get().documents;

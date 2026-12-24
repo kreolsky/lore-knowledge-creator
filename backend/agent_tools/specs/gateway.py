@@ -1,5 +1,5 @@
 """Gateway-only tool specs (pure data) — the MCP-only tools that have no
-Tool-API route and no agent-surface presence (init, get_file, get_artifact_source,
+Tool-API route and no agent-surface presence (init, get_skill, get_file, get_artifact_source,
 upload_artifact, attach_file, reprocess_file, preview_extractor). Same uniform
 spec shape as the other modules; the handlers live in
 mcp_gateway.gateway_tools. These describe a PART of a node: the word
@@ -13,12 +13,39 @@ INIT_TOOL: dict = {
         "name": "init",
         "description": (
             "Call ONCE on connect. Returns the full operating package: protocol, "
-            "rules, the skill index, and capabilities. To attach a file: call "
+            "rules, the names of the skills to load with get_skill, and "
+            "capabilities. To attach a file: call "
             "attach_file(attach_to, filename) → POST the bytes to the returned url → "
             "poll read_document on the POST response's document_id until "
             "processing_status is terminal (ready | error | null)."
         ),
         "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+}
+
+GET_SKILL_TOOL: dict = {
+    "type": "function",
+    "mutating": False,
+    "function": {
+        "name": "get_skill",
+        "description": (
+            "Read one skill — the working method for a kind of task in this project "
+            "(`init` lists their names and descriptions). Read the matching one before "
+            "the work. Not needed when your client loads skills from MCP servers "
+            "itself: this returns the same text. `files` names the skill's other "
+            "files; pass one as `file` to read it."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "The skill's name, from `init`."},
+                "file": {
+                    "type": "string",
+                    "description": "A path from `files`. Omit for the skill itself (SKILL.md).",
+                },
+            },
+            "required": ["name"],
+        },
     },
 }
 

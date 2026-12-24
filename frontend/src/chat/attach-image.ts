@@ -5,6 +5,7 @@
 import { apiClient, AuthError, RequestTooLargeError, HttpError } from '../api/client';
 import { t } from '../i18n';
 import { useAppStore } from '../store/app-store';
+import { getLogoutEpoch } from '../store/logout-handlers';
 import { attachmentBudgetExceeded, dataUrlBytes, formatAttachmentMb, totalAttachmentBytes } from '../utils/attachment-size';
 
 export interface PressedImageMeta {
@@ -31,11 +32,15 @@ function pressFailure(err: unknown): string {
 /** A failed press toasts and adds no chip; the budget counts PRESSED bytes. */
 export async function attachImage(file: File, surface: AttachSurface): Promise<void> {
   const { showToast, maxAttachmentMb } = useAppStore.getState();
+  // INVARIANT(security): a press that outlives a sign-out adds nothing.
+  // Why: the composer it returns to belongs to the next user of the tab.
+  const epoch = getLogoutEpoch();
   surface.pressing(1);
   try {
     const form = new FormData();
     form.append('file', file);
     const reply = await apiClient.upload('/chat/images/normalize', form);
+    if (epoch !== getLogoutEpoch()) return;
     const pending = totalAttachmentBytes(surface.getPending());
     const bytes = dataUrlBytes(reply.data_url);
     if (attachmentBudgetExceeded(pending, bytes, maxAttachmentMb)) {
@@ -49,7 +54,7 @@ export async function attachImage(file: File, surface: AttachSurface): Promise<v
       sourceHeight: reply.source_height,
     });
   } catch (err) {
-    if (!(err instanceof AuthError)) showToast(pressFailure(err), 'error');
+    if (!(err instanceof AuthError) && epoch === getLogoutEpoch()) showToast(pressFailure(err), 'error');
   } finally {
     surface.pressing(-1);
   }

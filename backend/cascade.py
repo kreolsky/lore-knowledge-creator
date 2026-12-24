@@ -18,21 +18,26 @@
 import asyncio
 
 from surrealdb import AsyncSurreal
+from vector_purge import schedule_document_purge
 
 from db import tombstone_many, validate_record_id
 
 
 async def _cascade_cleanup_document(db: AsyncSurreal, document_id: str) -> list[str]:
-    """Clean up reference-documents, chunks, mentions, chat sessions, checkpoints
+    """Clean up reference-documents, mentions, chat sessions, checkpoints
     for an already-soft-deleted document.
 
     Returns list of reference-document IDs that were cascade-deleted.
 
+    The chunks are not touched here: once the tombstones have landed the caller
+    posts vector_purge.schedule_document_purge for the document and the returned
+    ids. Why the caller: it runs this concurrently with the tombstone, and the
+    purge selects by `deleted_at`.
+
     # ARCH: Two-phase concurrent execution on the multiplexed SurrealDB connection.
     # Phase 1: parallel reads for reference-document IDs and chat session IDs.
-    # Phase 2: parallel writes — ref-documents + their doc_chunk + their
-    # chat_sessions, chat_sessions + messages, doc_chunks, checkpoints,
-    # doc_mentions. Subquery-style WHERE-IN-SELECT writes are split into explicit
+    # Phase 2: parallel writes — ref-documents + their chat_sessions,
+    # chat_sessions + messages, checkpoints, doc_mentions. Subquery-style WHERE-IN-SELECT writes are split into explicit
     # ID lists so concurrent writes don't race against each other's filter
     # conditions.
     """
@@ -63,12 +68,6 @@ async def _cascade_cleanup_document(db: AsyncSurreal, document_id: str) -> list[
 
     # ─── Phase 2: concurrent writes ──────────────────────────────────────────
     write_tasks: list = [
-        # doc_chunks — hard delete, independent.
-        db.query(
-            "DELETE doc_chunks WHERE document_id = $did",
-            {"did": document_id},
-            idempotent=True,
-        ),
         # checkpoints — soft delete, independent.
         db.query(
             "UPDATE checkpoints SET deleted_at = time::now() "
@@ -92,14 +91,6 @@ async def _cascade_cleanup_document(db: AsyncSurreal, document_id: str) -> list[
     ]
 
     if ref_doc_ids:
-        # Reference-documents (canonical post-refactor form). Their per-chunk
-        # embeddings live in doc_chunks keyed by document_id, alongside regular
-        # docs — hard-delete here, then soft-delete the rows themselves.
-        write_tasks.append(db.query(
-            "DELETE doc_chunks WHERE document_id IN $rids",
-            {"rids": ref_doc_ids},
-            idempotent=True,
-        ))
         # Record-targeted bulk tombstone (the scan-class WHY is
         # db.tombstone_many's docstring).
         write_tasks.append(tombstone_many("documents", ref_doc_ids))
@@ -130,9 +121,10 @@ async def _cascade_delete_document(db: AsyncSurreal, document_id: str) -> None:
     Used by project-level delete (projects.py) which needs the full cascade
     including the document soft-delete itself.
     """
-    await _cascade_cleanup_document(db, document_id)
+    ref_ids = await _cascade_cleanup_document(db, document_id)
     await db.query(
         "UPDATE type::record('documents', $id) SET deleted_at = time::now()",
         {"id": document_id},
         idempotent=True,
     )
+    await schedule_document_purge([document_id, *ref_ids])

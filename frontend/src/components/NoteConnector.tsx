@@ -81,7 +81,6 @@ function buildPath(c: Coords): string {
 
 export function NoteConnector() {
   const getEditorView = useEditorView();
-  const connectedNoteId = useNoteStore(s => s.connectedNoteId);
   const activeNoteThreadId = useNoteStore(s => s.activeNoteThreadId);
   const currentDocument = useAppStore(s => s.currentDocument);
   const rawReference = useAppStore(s => s.currentReference);
@@ -93,9 +92,10 @@ export function NoteConnector() {
   const rightPanelTab = useDocState(currentDocument?.document_id ?? null).rightPanelTab;
   const [coords, setCoords] = useState<Coords | null>(null);
   const rafRef = useRef<number>(0);
-  const prevDocIdRef = useRef<string | null>(null);
 
-  const visible = connectedNoteId && rightPanelTab === 'notes';
+  // The connected note is the open thread while the notes tab is shown. A note without an
+  // anchor draws no line: its anchor does not resolve.
+  const connectedNoteId = rightPanelTab === 'notes' ? activeNoteThreadId : null;
 
   // ARCH: resolve the connected note's OWNING
   // column by role so the connector keeps pointing at the owning anchor when the
@@ -114,7 +114,7 @@ export function NoteConnector() {
   const [roleViewTick, setRoleViewTick] = useState(0);
 
   useEffect(() => {
-    if (!visible) {
+    if (!connectedNoteId) {
       setCoords(null);
       return;
     }
@@ -126,8 +126,8 @@ export function NoteConnector() {
       // and re-resolves as soon as the secondary column mounts).
       const view = owningRole ? getRoleView(owningRole) : getEditorView();
       const hostView = owningRole ? view : getRootEditorView();
-      const anchor = findAnchorCoords(connectedNoteId!, () => view)
-        ?? findMarkCoords(connectedNoteId!, (hostView ?? view)?.dom);
+      const anchor = findAnchorCoords(connectedNoteId, () => view)
+        ?? findMarkCoords(connectedNoteId, (hostView ?? view)?.dom);
       const panel = findPanelCoords();
       if (anchor && panel) {
         setCoords({ x1: anchor.x, y1: anchor.y, x2: panel.x, y2: panel.y });
@@ -182,36 +182,13 @@ export function NoteConnector() {
     };
     // owningRole + roleViewTick restart the listeners when the owning
     // column/role view changes; compute re-queries the live view each event.
-  }, [connectedNoteId, visible, getEditorView, owningRole, roleViewTick]);
+  }, [connectedNoteId, getEditorView, owningRole, roleViewTick]);
 
   // Subscribe to role-view changes — bumps roleViewTick so the compute effect
   // restarts and resolves the anchor as soon as the secondary column mounts.
   useEffect(() => subscribeRoleView(() => setRoleViewTick(t => t + 1)), []);
 
-  // Merged connector lifecycle: clear on doc switch, auto-connect on tab,
-  // clear when thread gone. Dep array is the union of the three original
-  // effects — accept a few extra no-op re-runs.
-  // INVARIANT: branch order is load-bearing — doc-switch clear must precede
-  // auto-connect, otherwise we'd reconnect to a stale doc's thread before
-  // clearing it. Final guard runs last so it observes the latest connection.  Why: doc-switch clear must run before auto-connect (else it reconnects to a stale thread); the final guard runs last to observe the latest connection state.
-  useEffect(() => {
-    const docId = currentDocument?.document_id ?? null;
-
-    if (prevDocIdRef.current !== null && docId !== prevDocIdRef.current && connectedNoteId) {
-      useNoteStore.getState().setConnectedNoteId(null);
-    }
-    prevDocIdRef.current = docId;
-
-    if (activeNoteThreadId && !connectedNoteId && rightPanelTab === 'notes') {
-      useNoteStore.getState().setConnectedNoteId(activeNoteThreadId);
-    }
-
-    if (!activeNoteThreadId && connectedNoteId) {
-      useNoteStore.getState().setConnectedNoteId(null);
-    }
-  }, [currentDocument?.document_id, connectedNoteId, activeNoteThreadId, rightPanelTab]);
-
-  if (!visible || !coords) return null;
+  if (!connectedNoteId || !coords) return null;
   return <ConnectorSvg coords={coords} />;
 }
 

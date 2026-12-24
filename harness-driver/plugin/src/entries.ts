@@ -24,7 +24,12 @@
  *
  * # ARCH: the replay does not fold the log into a step timeline —
  *   it emits the events VERBATIM (toRelayFrame, the same builder map.ts uses)
- *   and the browser assembles the conversation from them. The mints are the
+ *   and the browser assembles the conversation from them. A reply asked for
+ *   `light` differs from the live frames in exactly two places (lightenReplay):
+ *   a `request/header` names its tool list by hash, the list itself travels
+ *   once in `tool_lists`; and a finished `assistant/message` that carries its
+ *   `usage` has no `stream`, the token-by-token record of the text its
+ *   `message` holds. The mints are the
  *   two whose anchors sit inside dsh session events: `lore/verdict-ask` (on
  *   `approval/asked`) and `lore/halt` (on a `turn/end` whose reason dsh
  *   renders no node for). The other lore facts are minted Lore-side on
@@ -32,6 +37,8 @@
  *   row's gen_steps, `lore/halt` from the row's halt column, and
  *   `lore/compaction-mint` from the compaction/end frame's mint outcome.
  */
+
+import { createHash } from 'node:crypto'
 
 import type { SessionAssistantStreamBaseline } from '@deepseek-ai/dsh-api-session-controller/types'
 
@@ -55,10 +62,65 @@ export interface ReplayedTurn {
 
 /** The whole session-entries reply: the turns plus the log's tail seq — the
  * anchor a turn-less lore mint uses when no terminal frame exists (the
- * backend's reload `lore/halt` mint for an abnormally ended turn). */
+ * backend's reload `lore/halt` mint for an abnormally ended turn).
+ * `tool_lists` only on a light reply (lightenReplay). */
 export interface ReplayedSession {
   turns: ReplayedTurn[]
   tail_seq: number | null
+  tool_lists?: Record<string, unknown[]>
+}
+
+/** Which turns a caller needs: closed ones by their `end_seq`, or any turn
+ * holding a frame at one of `anchorSeqs` (a halted turn's row knows no end). */
+export interface TurnSelection {
+  endSeqs: ReadonlySet<number>
+  anchorSeqs: ReadonlySet<number>
+}
+
+/** Keep the turns the caller asked for, and always the open one.
+ *
+ * INVARIANT(corruption): the open turn is never filtered out, and `tail_seq`
+ * stays the whole log's. Why: the backend reads "a turn is running" from the
+ * open turn and anchors an old halt card at the tail; without them a reload
+ * closes a live answer or places the card inside another turn. */
+export function selectTurns(replay: ReplayedSession, want: TurnSelection): ReplayedSession {
+  return {
+    ...replay,
+    turns: replay.turns.filter((t) => t.end_seq === undefined
+      || want.endSeqs.has(t.end_seq)
+      || t.frames.some((f) => want.anchorSeqs.has((f as { seq?: number }).seq as number))),
+  }
+}
+
+/** The same reply without its repeated weight: each `request/header` frame's
+ * `data.header.tools` becomes `tools_ref`, a key of the reply's `tool_lists`,
+ * and `assistant/message` frames that carry `data.usage` lose `data.stream`.
+ *
+ * INVARIANT: a message without `usage` keeps its `stream`.
+ * Why: dsh's turn token usage reads the count from the stream then
+ * (vendor/dsh/packages/llm/token-meter/src/turn-usage.ts), and a missing stream
+ * throws there: a chat with one stopped reply did not open at all.
+ *
+ * INVARIANT(corruption): `assistant/attempt` keeps its `stream`.
+ * Why: a failed attempt has no `message`; the stream is the only copy of the
+ * text the reader already saw. */
+export function lightenReplay(replay: ReplayedSession): ReplayedSession {
+  const toolLists: Record<string, unknown[]> = {}
+  const lighten = (frame: Record<string, unknown>): Record<string, unknown> => {
+    const data = frame.data as Record<string, unknown> | null
+    if (frame.kind === 'assistant/message' && data?.usage != null) {
+      const { stream: _stream, ...rest } = data
+      return { ...frame, data: rest }
+    }
+    const header = data?.header as Record<string, unknown> | undefined
+    if (frame.kind !== 'request/header' || !Array.isArray(header?.tools)) return frame
+    const { tools, ...rest } = header
+    const ref = createHash('sha256').update(JSON.stringify(tools)).digest('hex')
+    toolLists[ref] = tools as unknown[]
+    return { ...frame, data: { ...data, header: { ...rest, tools_ref: ref } } }
+  }
+  const turns = replay.turns.map((t) => ({ ...t, frames: t.frames.map(lighten) }))
+  return { ...replay, turns, tool_lists: toolLists }
 }
 
 /** The replayed transport terminal's fractional offset after the closing

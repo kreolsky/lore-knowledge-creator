@@ -91,15 +91,13 @@ interface CodeMirrorEditorProps {
   onReady?: () => void;
   onCreateView?: (view: EditorView) => void;
   className?: string;
-  style?: React.CSSProperties;
-  onClick?: React.MouseEventHandler<HTMLDivElement>;
 }
 
 // ARCH: onReady fires after syntax tree covers the viewport + double rAF,
 // ensuring visible decorations are built before scroll restore. Viewport-only
 // check allows fast initial paint for large documents. scrollAnchorPlugin
 // handles any height-model shifts from incremental parsing beyond the viewport.
-export default function CodeMirrorEditor({ doc, extensions = [], initialCursor, onReady, onCreateView, className, style, onClick }: CodeMirrorEditorProps) {
+export default function CodeMirrorEditor({ doc, extensions = [], initialCursor, onReady, onCreateView, className }: CodeMirrorEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -136,8 +134,9 @@ export default function CodeMirrorEditor({ doc, extensions = [], initialCursor, 
     });
 
     return () => { view.destroy(); };
-  // deps intentionally empty — create editor once on mount
+    // WHY: mount-only — the props seed the editor once; a re-run would destroy the live view.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return <div ref={containerRef} className={className} style={style} onClick={onClick} />;
+  return <div ref={containerRef} className={className} />;
 }

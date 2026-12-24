@@ -36,7 +36,8 @@ vi.mock('../ui-store', () => ({
   },
 }));
 
-import { createSessionsSlice, clearSessionsCache } from './sessions-slice';
+import { createSessionsSlice } from './sessions-slice';
+import { clearSessionsCache } from './sessions-slice/load-actions';
 import { clearUserScopedCaches } from '../logout-handlers';
 import type { ChatState } from './types';
 

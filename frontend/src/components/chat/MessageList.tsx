@@ -1,6 +1,6 @@
 /** Scrollable message list — renders the branch path from the message tree. Chat-store slices: selectBranchPath, streaming, messagesLoading, activeSessionId. */
 
-import { Fragment, useEffect, useRef, useMemo, useCallback } from 'react';
+import { Fragment, useEffect, useRef, useMemo, useCallback, type ReactNode } from 'react';
 import { MessageBubble, type MessageBubbleActions } from './MessageBubble';
 import type { ForkNav } from './MessageBubble';
 import { ChatEmptyList } from './ChatEmptyList';
@@ -16,6 +16,29 @@ import { copyReply, createDocumentFromReply } from './shared/reply-actions';
 import { TurnStatusLine } from './TurnStatusLine';
 import { PromptRail, type PromptRailItem } from './PromptRail';
 import { useChatScroll } from './useChatScroll';
+
+// WHY py-3 on the column, not the scroller: a sticky code-block banner sticks
+// at the scroller's padding edge, leaving a see-through gap above it.
+// WHY chat mode reads --content-max-width: the chat column follows the document's
+// text width and its Ctrl+Alt+[ / ] presets (useTextWidthHotkey).
+// WHY no inner padding on a phone: the messages line up with the composer's px-3.
+// WHY the queue's height is reserved here: the strip lies over the stream, so without
+// it the last lines (an approval card's buttons) could never be scrolled clear of it.
+// WHY padding, not a spacer element: the scroll anchor picks the bottom-most visible
+// child, and a spacer picked there would drag the reader along with streamed growth.
+// 1.25rem = the column's own 0.75rem + the strip's pb-2 off the composer.
+function MessageColumn({ queueStripHeight, children }: { queueStripHeight: number; children: ReactNode }) {
+  const chatMode = useUIStore(selectChatMode);
+  const compactLayout = useUIStore(s => s.compactLayout);
+  return (
+    <div
+      style={queueStripHeight > 0 ? { paddingBottom: `calc(1.25rem + ${queueStripHeight}px)` } : undefined}
+      className={chatMode ? `py-3 mx-auto max-w-[var(--content-max-width)]${compactLayout ? '' : ' px-3'}` : 'py-3'}
+    >
+      {children}
+    </div>
+  );
+}
 
 export function MessageList() {
   const { t } = useTranslation();
@@ -39,8 +62,10 @@ export function MessageList() {
   const messagesError = useChatStore(s => s.messagesError);
   const chatScopeLoading = useChatStore(s => s.chatScopeLoading);
   const activeSessionId = useChatStore(s => s.activeSessionId);
+  // WHY read here, not in MessageColumn: the scroll machine re-pins the bottom on this
+  // component's commits, so a queue change has to render the list.
+  const queueStripHeight = useChatStore(s => s.queueStripHeight);
   const chatMode = useUIStore(selectChatMode);
-  const compactLayout = useUIStore(s => s.compactLayout);
   // The memory and the auto-recall this chat received — their rows sit before
   // the user message of the turn that brought them (memory first, as in the
   // agent's context).
@@ -229,12 +254,7 @@ export function MessageList() {
   return (
     <div className="relative flex-1 flex min-h-0">
       <div ref={attachContainer} onScroll={handleScroll} data-perf-region="chat" className="chat-selection chat-scroll [overflow-anchor:none] flex-1 min-w-0 overflow-y-auto px-3">
-        {/* WHY py-3 on the column, not the scroller: a sticky code-block banner sticks
-            at the scroller's padding edge, leaving a see-through gap above it.
-            WHY chat mode reads --content-max-width: the chat column follows the document's
-            text width and its Ctrl+Alt+[ / ] presets (useTextWidthHotkey).
-            WHY no inner padding on a phone: the messages line up with the composer's px-3. */}
-        <div className={chatMode ? `py-3 mx-auto max-w-[var(--content-max-width)]${compactLayout ? '' : ' px-3'}` : 'py-3'}>
+        <MessageColumn queueStripHeight={queueStripHeight}>
         {activePath.map((msg, idx) => (
           <Fragment key={msg.message_id}>
           {/* WHY one wrapper: the chips of one turn are one group, closed by a
@@ -251,7 +271,6 @@ export function MessageList() {
             isOwn={msg.role === 'user'}
             isStreaming={isStreaming && msg.message_id === streamingMessageId}
             nodes={nodesByMessage.get(msg.message_id)}
-            isLast={idx === activePath.length - 1}
             isFirst={idx === 0}
             forkNav={forkNavByRow.get(msg.message_id)}
             isAgent={isAgent}
@@ -260,7 +279,7 @@ export function MessageList() {
           </Fragment>
         ))}
         <TurnStatusLine onOpenRun={openChildView} />
-        </div>
+        </MessageColumn>
       </div>
       <PromptRail items={railItems} containerRef={containerRef} sessionId={activeSessionId} onJump={jumpToUser} />
     </div>

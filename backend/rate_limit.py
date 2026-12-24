@@ -226,6 +226,14 @@ def _login_device_key(nonce: str) -> str:
 
 _login_device_bucket = make_tier("login_device", _LOGIN_DEVICE_MAX, _LOGIN_DEVICE_WINDOW)
 
+# Page query tier: 60 outbound calls / 60s per html PAGE (SYSTEM:
+# page-live-data), counted on cache misses only. Keyed on the document, not the
+# viewer: the budget protects the connected key's own quota at the source, and
+# guests of a public link have no identity to count.
+_PAGE_QUERY_MAX = 60
+_PAGE_QUERY_WINDOW = 60
+_page_query_bucket = make_tier("page_query", _PAGE_QUERY_MAX, _PAGE_QUERY_WINDOW)
+
 # Public share tier: REMOVED. The public-share
 # router no longer rate-limits — threat-model audit found the per-IP bucket
 # protected nothing real (content is by-design public; token is 256-bit entropy;
@@ -283,6 +291,11 @@ async def check_completion_rate_limit(user_id: str) -> bool:
 async def check_verdict_rate_limit(user_id: str) -> bool:
     """Return True if the request is allowed. 30 verdict POSTs/minute per user."""
     return await _verdict_bucket.allow(user_id)
+
+
+async def check_page_query_rate_limit(document_id: str) -> bool:
+    """Return True if the page may call its source once more (60/minute per page)."""
+    return await _page_query_bucket.allow(document_id)
 
 
 async def check_transcribe_rate_limit(user_id: str) -> bool:

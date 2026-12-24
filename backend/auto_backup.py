@@ -15,9 +15,9 @@ are the only writer without a BackupLabel row, by design: a registry of FIXED la
 is the wrong place to describe arbitrary user labels.
 """
 
-import difflib
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass
 from uuid import NAMESPACE_URL, uuid5
 
@@ -28,7 +28,6 @@ import event_bus
 from config import (
     BACKUP_DANGEROUS_ABSOLUTE,
     BACKUP_DANGEROUS_RATIO,
-    BACKUP_DIFF_CAP,
     BACKUP_MIN_CONTENT,
     FLUSH_INTERVAL_SEC,
     HANDOFF_MIN_CONTENT,
@@ -130,6 +129,8 @@ LABEL_LAST_SESSION = LAST_SESSION.value
 LABEL_BEFORE_RESTORE = BEFORE_RESTORE.value
 AUTO_BACKUP_DEDUP_WINDOW_SEC = 2 * FLUSH_INTERVAL_SEC + 1.0
 _WS_NORM = re.compile(r'\s+')
+_LOSS_TOKEN = re.compile(r'\w+|[^\w\s]')
+_WORD = re.compile(r'\w')
 
 
 async def _latest_checkpoint_hash(db, document_id: str) -> str | None:
@@ -393,8 +394,8 @@ async def maybe_backup_on_content_loss(
 ) -> dict | None:
     """Create auto-backup when valuable existing content is about to be lost.
 
-    Three gates: baseline must be long enough to matter, then detect actual
-    chars lost via prefix/suffix scan, then check danger thresholds.
+    Three gates: baseline must be long enough to matter, then count the
+    chars lost by the words that disappeared, then check danger thresholds.
 
     When baseline_content is provided (from collab session cache), skips the DB read.
 
@@ -504,50 +505,28 @@ async def _derive_loss_baseline(document_id: str) -> tuple[str, str | None] | No
 
 def _count_chars_lost(baseline_content: str, new_content: str) -> int | None:
     """Characters lost or replaced; None when the change is whitespace-only."""
-    baseline_len = len(baseline_content)
-    new_len = len(new_content)
-    chars_lost = max(0, baseline_len - new_len)
-
-    # INVARIANT: content-loss is measured by actual changed characters (difflib opcodes),
-    # never by the first…last-diff span; whitespace-only reformatting is not a loss.
-    # Why: the span over-counts scattered indent edits and fired spurious 41 KB backups
-    # (doc 9b73b302). difflib counts each replaced/deleted character individually.
+    chars_lost = max(0, len(baseline_content) - len(new_content))
     if chars_lost >= BACKUP_DANGEROUS_ABSOLUTE:
         return chars_lost
-    # Gate 2a: whitespace-only fast-path (O(n), before any diffing).
+    # Gate 2a: whitespace-only fast-path.
     # If the two contents are equal after normalizing all whitespace (indent,
     # runs of spaces/newlines, CRLF), changed chars = 0 → no content-loss backup.
     if _WS_NORM.sub('', baseline_content) == _WS_NORM.sub('', new_content):
         return None
-    # Gate 2b: actual changed-character count via difflib.
+    missing = Counter(_LOSS_TOKEN.findall(baseline_content))
+    missing.subtract(_LOSS_TOKEN.findall(new_content))
     # WHY: pure length diff misses same-length replacements (select-all + paste).
-    # autojunk=False avoids mis-handling popular characters in large texts.
-    if max(baseline_len, new_len) <= BACKUP_DIFF_CAP:
-        sm = difflib.SequenceMatcher(None, baseline_content, new_content, autojunk=False)
-        changed = 0
-        for tag, i1, i2, j1, j2 in sm.get_opcodes():
-            if tag in ('replace', 'delete'):
-                changed += (i2 - i1)
-        return max(chars_lost, changed)
-    # ARCH: span fallback for large inputs — over-counts by design (see
-    # INVARIANT above); difflib is too expensive above BACKUP_DIFF_CAP.
-    # Any fix to loss-counting semantics must account for both paths.
-    return max(chars_lost, _replaced_span(baseline_content, new_content))
-
-
-def _replaced_span(baseline_content: str, new_content: str) -> int:
-    """Length of the baseline between the common prefix and the common suffix."""
-    max_check = min(len(baseline_content), len(new_content))
-    common_prefix = 0
-    while common_prefix < max_check and baseline_content[common_prefix] == new_content[common_prefix]:
-        common_prefix += 1
-
-    common_suffix = 0
-    max_suffix = max_check - common_prefix
-    while common_suffix < max_suffix and baseline_content[-(common_suffix + 1)] == new_content[-(common_suffix + 1)]:
-        common_suffix += 1
-
-    return len(baseline_content) - common_prefix - common_suffix
+    # WHY +1: a word takes the space next to it along; without it a replacement just
+    # over the threshold counts below it.
+    words_lost = sum(
+        count * (len(token) + 1 if _WORD.match(token) else 1)
+        for token, count in missing.items() if count > 0
+    )
+    # INVARIANT: loss is counted by the words that disappeared, never by the first…last-diff
+    # span; whitespace-only reformatting is not a loss, and neither is moved text.
+    # Why: the span over-counts scattered indent edits and fired spurious 41 KB backups
+    # (doc 9b73b302); text that only changed its place is still in the document.
+    return max(chars_lost, words_lost)
 
 
 async def _has_recent_auto_backup(db, document_id: str) -> bool:

@@ -31,6 +31,8 @@ export interface YjsCollabCallbacks {
   onStatusChange: (status: import('./ws-status').WsStatus) => void;
   onSynced: () => void;
   onError: (message: string) => void;
+  /** The server refused an edit as too large; it stays in this browser only. */
+  onEditRefused: () => void;
 }
 
 export function isString(v: unknown): v is string { return typeof v === 'string'; }

@@ -30,7 +30,6 @@ async def owner_user(test_db):
         "email": "owner@test.com",
         "password_hash": hash_secret("ownerpass"),
         "role": "user",
-        "user_facts": "",
     })
     token = make_token(uid, "owner", "user", "owner@test.com")
     yield uid, token
@@ -48,7 +47,6 @@ async def stranger_user(test_db):
         "email": "stranger@test.com",
         "password_hash": hash_secret("pw"),
         "role": "user",
-        "user_facts": "",
     })
     token = make_token(uid, "stranger", "user", "stranger@test.com")
     yield uid, token

@@ -106,6 +106,8 @@ export function useReferenceDelete() {
   // document switch) uses a normal POST — debuggable and avoids double-sends when
   // both unmount and pagehide fire on tab close.
   useEffect(() => {
+    // The Map is created once and only ever mutated in place.
+    const pending = pendingRef.current;
     const onPageUnload = () => {
       if (pendingRef.current.size === 0) return;
       const ids = Array.from(pendingRef.current.keys());
@@ -122,9 +124,9 @@ export function useReferenceDelete() {
         clearTimeout(flushTimerRef.current);
         flushTimerRef.current = null;
       }
-      if (pendingRef.current.size > 0) {
-        const ids = Array.from(pendingRef.current.keys());
-        pendingRef.current.clear();
+      if (pending.size > 0) {
+        const ids = Array.from(pending.keys());
+        pending.clear();
         // The hook is torn down, so there is no snapshot to restore: on failure release the
         // ids from deletedRefIds so the next list load shows the references again, and say so.
         apiClient.post(BATCH_ENDPOINT, { reference_ids: ids }).catch(() => {

@@ -24,8 +24,7 @@ PIPELINE_RUNS_RETENTION_DAYS = 90
 async def telemetry_retention_task(ctx) -> None:
     """Delete telemetry_event rows older than the retention window.
 
-    Single bounded DELETE, serial (no gather on the shared Surreal conn — backend.md).
-    Idempotent and cheap to re-run daily.
+    Bounded DELETEs, one after another. Idempotent and cheap to re-run daily.
     """
     from db import get_db
 

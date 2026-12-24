@@ -173,7 +173,7 @@ export function HistoryPanel() {
       if (!cancelled) setTimelineLoading(false);
     });
     return () => { cancelled = true; };
-  }, [loadSnapshots, loadHistory, currentDocId]);
+  }, [loadSnapshots, loadHistory, currentDocId, setSnapshotPreview]);
 
   useEvent('snapshot-created', useCallback((snap: Checkpoint) => {
     // Upsert by checkpoint_id (replace in place), NOT dedup-and-drop. A last-session

@@ -23,7 +23,7 @@ async def test_delete_reference_notifies_collab_session(sync_app, client, admin_
     )
     ref_id = resp.json()["reference_id"]
     with sync_app.websocket_connect(
-        project_collab_url(pid), cookies={"lore_session": token}
+        project_collab_url(pid, token), cookies={"lore_session": token}
     ) as ws:
         join_collab_ws(ws, ref_id)
         json.loads(ws.receive_text())  # init (join ack)

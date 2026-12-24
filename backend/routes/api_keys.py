@@ -22,10 +22,9 @@ from db import (
     extract_id,
     fetch_one,
     get_db,
-    serialize_record,
     soft_delete,
 )
-from models import ApiKeyResponse, CreateApiKey, RenameApiKey
+from models import ApiKeyResponse, CreateApiKey, UpdateApiKey
 from routes._guards import guard_row
 
 router = APIRouter()
@@ -37,6 +36,34 @@ async def _require_own_key(key_id: str, user: dict) -> dict:
     if key["user_id"] != user["user_id"]:
         raise HTTPException(status_code=403, detail="Not your API key")
     return key
+
+
+def _require_agent_capability(field: str, why: str, capabilities: list[str]) -> None:
+    """422 for a switch that means nothing without the agent capability."""
+    if "agent" not in capabilities:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{field} requires the 'agent' capability ({why}, unused on the widget surface)",
+        )
+
+
+def _key_response(row: dict) -> dict:
+    """One key row as the API shows it.
+
+    # INVARIANT(security): a stored row leaves this module only through here.
+    # Why: the row carries token_hash, and a whole-row answer hands it to the browser.
+    """
+    return ApiKeyResponse(
+        key_id=extract_id(row["id"]),
+        label=row.get("label", ""),
+        document_id=row["document_id"],
+        capabilities=row.get("capabilities") or [],
+        auto_apply=bool(row.get("auto_apply")),
+        project_skills=row.get("project_skills") is True,
+        created_at=str(row.get("created_at", "")),
+        last_used_at=str(row["last_used_at"]) if row.get("last_used_at") else None,
+        expires_at=str(row["expires_at"]) if row.get("expires_at") else None,
+    ).model_dump()
 
 
 async def get_api_key_context(authorization: str = Header(...)) -> dict:
@@ -66,25 +93,13 @@ async def list_api_keys(
     # INVARIANT(security): internal (agent-minted) keys never appear in user-facing lists —
     # Why: they are infrastructure credentials, not user-managed keys.
     rows = await db.query(
-        "SELECT id, label, document_id, capabilities, auto_apply, "
+        "SELECT id, label, document_id, capabilities, auto_apply, project_skills, "
         "created_at, last_used_at, expires_at FROM api_keys "
         "WHERE user_id = $uid AND document_id = $did AND internal = false "
         "AND deleted_at IS NONE ORDER BY created_at DESC",
         {"uid": user["user_id"], "did": document_id},
     )
-    return [
-        ApiKeyResponse(
-            key_id=extract_id(r["id"]),
-            label=r.get("label", ""),
-            document_id=r["document_id"],
-            capabilities=r.get("capabilities") or [],
-            auto_apply=bool(r.get("auto_apply")),
-            created_at=str(r.get("created_at", "")),
-            last_used_at=str(r["last_used_at"]) if r.get("last_used_at") else None,
-            expires_at=str(r["expires_at"]) if r.get("expires_at") else None,
-        ).model_dump()
-        for r in (rows or [])
-    ]
+    return [_key_response(r) for r in (rows or [])]
 
 
 @router.post("/api/api-keys")
@@ -106,11 +121,13 @@ async def create_api_key(
     # for auto-write on a surface that cannot write). No-silent-degradation, applied
     # to the API contract.
     """
-    if body.auto_apply and "agent" not in body.capabilities:
-        raise HTTPException(
-            status_code=422,
-            detail="auto_apply requires the 'agent' capability "
-                   "(it is the MCP gateway's per-key write ceiling, unused on the widget surface)",
+    if body.auto_apply:
+        _require_agent_capability(
+            "auto_apply", "it is the MCP gateway's per-key write ceiling", body.capabilities,
+        )
+    if body.project_skills:
+        _require_agent_capability(
+            "project_skills", "skills are served over MCP", body.capabilities,
         )
 
     doc = await guard_row("documents", body.document_id, not_found="Document not found")
@@ -147,6 +164,7 @@ async def create_api_key(
         "label": body.label,
         "capabilities": body.capabilities,
         "auto_apply": body.auto_apply,
+        "project_skills": body.project_skills,
     }
     expires_at_str: str | None = None
     if body.expires_in_days is not None:
@@ -162,6 +180,7 @@ async def create_api_key(
         document_id=body.document_id,
         capabilities=body.capabilities,
         auto_apply=body.auto_apply,
+        project_skills=body.project_skills,
         created_at=str(record.get("created_at", "")),
         last_used_at=None,
         expires_at=expires_at_str,
@@ -171,20 +190,29 @@ async def create_api_key(
 
 
 @router.patch("/api/api-keys/{key_id}")
-async def rename_api_key(
+async def update_api_key(
     key_id: str,
-    body: RenameApiKey,
+    body: UpdateApiKey,
     user: dict = Depends(get_current_user),
     conn: AsyncSurreal = Depends(get_db),
 ):
-    """Rename an API key (own keys only)."""
-    await _require_own_key(key_id, user)
+    """Rename a key or switch its project skills (own keys only)."""
+    key = await _require_own_key(key_id, user)
+    if body.project_skills:
+        _require_agent_capability(
+            "project_skills", "skills are served over MCP", key.get("capabilities") or [],
+        )
+        # INVARIANT(security): turning the switch on needs project-full, as minting an
+        # agent key does; turning it off needs only the key.
+        # Why: it hands out documents outside the key's subtree, and the owner may
+        # have lost full access since the key was minted.
+        await require_project_full(key["project_id"], user)
+    changes = body.model_dump(exclude_none=True)
     await conn.query(
-        "UPDATE type::record('api_keys', $id) SET label = $label",
-        {"id": key_id, "label": body.label},
+        "UPDATE type::record('api_keys', $id) MERGE $changes",
+        {"id": key_id, "changes": changes},
     )
-    updated = await fetch_one("api_keys", key_id)
-    return serialize_record(updated, "key_id") if updated else {}
+    return _key_response({**key, **changes})
 
 
 @router.delete("/api/api-keys/{key_id}")

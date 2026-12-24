@@ -38,11 +38,9 @@ interface Props {
   onClose: () => void;
   /** Open above anchor instead of below (default: by available space) */
   above?: boolean;
-  /** Hide preview panel (default: false) */
-  hidePreview?: boolean;
 }
 
-export function DocumentPickerPopup({ documents, excludedIds, leadLabel, currentId, anchorDocId, onSelect, anchorRect, onClose, above, hidePreview }: Props) {
+export function DocumentPickerPopup({ documents, excludedIds, leadLabel, currentId, anchorDocId, onSelect, anchorRect, onClose, above }: Props) {
   const { t } = useTranslation();
   // Mounted === wants open. Dominates hover previews so opening this hides them.
   const isActive = usePopupSlot('parent-picker', true);
@@ -117,7 +115,7 @@ export function DocumentPickerPopup({ documents, excludedIds, leadLabel, current
 
   // Preview panel on whichever side has more space
   const currentItem = items[clampedIndex];
-  const previewPos = (!hidePreview && currentItem && currentItem.id)
+  const previewPos = (currentItem && currentItem.id)
     ? computeBesideBoxPreviewPosition(popupLeft, popupTop, POPUP_WIDTH, PREVIEW_PICKER_MAX_HEIGHT)
     : null;
 

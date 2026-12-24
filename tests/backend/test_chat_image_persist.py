@@ -30,7 +30,7 @@ def _stub_agent_timeline(monkeypatch):
     """
     import driver.timeline
 
-    async def no_turns(session_id):
+    async def no_turns(session_id, **_turns):
         return {"turns": [], "tail_seq": None}
 
     monkeypatch.setattr(driver.timeline, "fetch_session_entries", no_turns)

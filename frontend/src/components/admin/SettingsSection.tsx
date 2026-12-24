@@ -16,14 +16,14 @@
  * are boot-frozen, so an override row could never take effect.
  */
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useMemo, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { Button, CenterHeading, Dropdown, FieldCheckbox, FieldInput, FieldTextarea, IconButton } from '../ui';
 import {
   listAdminSettings, putAdminSetting, resetAdminSetting,
   type AdminSettingEntry, type SettingsTabId,
 } from '../../api/admin';
-import { useAppStore } from '../../store/app-store';
+import { useAdminListLoad } from '../../hooks/useAdminListLoad';
 import { useTranslation } from '../../i18n';
 import type { TranslationKey } from '../../i18n/en';
 import { serverRefusalDetail } from '../../utils/server-refusal-detail';
@@ -38,28 +38,15 @@ function sourceLabel(source: AdminSettingEntry['source'], t: (k: TranslationKey)
 export function SettingsSection({ tab }: { tab: SettingsTabId }) {
   const { t } = useTranslation();
   const [entries, setEntries] = useState<AdminSettingEntry[] | null>(null);
-  const [loadFailed, setLoadFailed] = useState(false);
   // Bumped after every full refetch: fields remount (key includes it), so a
   // Reset adopts the fresh env/default value instead of keeping the override
   // draft the operator just discarded.
   const [reloadSeq, setReloadSeq] = useState(0);
-  // t rides a ref: reload is a stable useCallback consumed by the mount
-  // effect (t in its deps would refetch the list on every language switch).
-  const tRef = useRef(t);
-  tRef.current = t;
 
-  const reload = useCallback(async () => {
-    try {
-      setEntries(await listAdminSettings());
-      setReloadSeq(n => n + 1);
-      setLoadFailed(false);
-    } catch {
-      setLoadFailed(true);
-      useAppStore.getState().showToast(tRef.current('adminListLoadFailed'), 'error');
-    }
-  }, []);
-
-  useEffect(() => { void reload(); }, [reload]);
+  const { loadFailed, reload } = useAdminListLoad(async () => {
+    setEntries(await listAdminSettings());
+    setReloadSeq(n => n + 1);
+  });
 
   const handleSaved = useCallback((updated: AdminSettingEntry) => {
     setEntries(prev => (prev ? prev.map(e => (e.key === updated.key ? updated : e)) : prev));

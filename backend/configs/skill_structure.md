@@ -1,6 +1,7 @@
 ---
 name: structure
 description: Use to switch the chat's persona (a document in the Personas folder; switching is this skill's tool, never role-play), move or reorder documents, turn a document into a reference or back, see links to or from a document, re-import a reference with wrong or empty text, or move a chat under a document. «смени персону», «перенеси в папку», «сделай референсом», «что ссылается на документ», «переобработай референс», «перенеси чат под документ»; switch persona, move this document, what links here.
+mcp_description: Use to move or reorder documents, turn a document into a reference or back, or see links to or from a document. «перенеси в папку», «сделай референсом», «что ссылается на документ»; move this document, what links here.
 tools:
   - move_document
   - get_links
@@ -25,6 +26,7 @@ document becomes a reference of `parent_id` (refused if it has children), or a r
 becomes a tree document (refused for a file-backed one). A move is not undone from the
 History panel — undo it by moving back.
 
+<!-- chat-only -->
 ## Moving a chat
 
 `move_chat` moves a chat under another document or back to project level. `document_id` is
@@ -47,6 +49,7 @@ the Personas folder (its id from `get_project_structure`), or `null` for Default
 the LAST step of your turn; another of the user's chats takes its `chat_id` from
 `list_my_chats`. Only the user's own chats; a note has no persona.
 
+<!-- /chat-only -->
 ## Links
 
 `get_links` returns one document's links in both directions — what the user's links panel
@@ -54,9 +57,11 @@ shows: mentions, transclusions, attachments, pinned notes and outgoing web links
 `broken` marks a mention or transclusion whose target is deleted. Use it before moving,
 renaming or deleting something others point to, and to answer "what links here".
 
+<!-- chat-only -->
 ## Reprocessing a reference
 
 When a reference's text is wrong or empty, `reprocess_reference` re-runs its import: audio
 is transcribed again, a .docx-backed reference converted again. Never rebuild the text
 yourself. It wipes the current text and the new one arrives later, so after it applies,
 tell the user and end the turn. Images cannot be reprocessed — there is no OCR.
+<!-- /chat-only -->

@@ -5,8 +5,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import feedSource from './conversation-feed.ts?raw';
 import {
   catalogChildFor, createFeed, isFeedFrame, feedFrame, beginTurn, endTurn, replaceWindowFromRows,
-  rewindToLineage, clearFeed, __flushFeedPublishForTest, type FeedPublication,
+  rewindToLineage, publishTimelineReset, __flushFeedPublishForTest, type FeedPublication,
 } from './conversation-feed';
+import { clearChatCaches } from './reset-registry';
 
 // The relay frames the plugin/backend emit (map.ts toRelayFrame + flat lore mints).
 const DSH = (kind: string, seq: number, data: unknown = {}, extra: Record<string, unknown> = {}) =>
@@ -39,7 +40,7 @@ const last = (pubs: FeedPublication[]): Required<FeedPublication> => {
 };
 
 beforeEach(() => {
-  clearFeed(vi.fn());
+  clearChatCaches();
 });
 
 describe('isFeedFrame', () => {
@@ -189,7 +190,7 @@ describe('live turn placement', () => {
     replaceWindowFromRows([{ message_id: 'a1', frames: turn0 }, { message_id: 'a2', frames: turn1 }], 's1', reload);
     expect(reload.mock.calls[0][0].turnRows).toEqual({ 0: 'a1', 1: 'a2' });
     // Live.
-    clearFeed(vi.fn());
+    clearChatCaches();
     const feed = (f: Record<string, unknown>) => feedFrame(f, 's2', vi.fn());
     beginTurn('s2', vi.fn());
     turn0.forEach(feed);
@@ -345,7 +346,7 @@ describe('the one-mint-site INVARIANT (the browser never mints a lore node)', ()
 
 describe('createFeed — two feeds are two assemblers', () => {
   // TEST-WHY: pure-logic-edge — a second feed (a child run's read-only view) overlaps the parent's seq space; its frames and the parent's resets must never reach the other assembler.
-  it('holds its own engine: the same seq feeds both, and each feed\'s clear reaches itself only', () => {
+  it('holds its own engine: the same seq feeds both, and each feed\'s reset reaches itself only', () => {
     const kinds = (set: ReturnType<typeof vi.fn>): string[] | undefined => {
       const calls = set.mock.calls as unknown[][];
       return (calls[calls.length - 1][0] as FeedPublication).conversation?.map(n => n.kind);
@@ -365,16 +366,16 @@ describe('createFeed — two feeds are two assemblers', () => {
     expect(kinds(pset)).toEqual(['user']);
     expect(kinds(cset)).toEqual(['turn-process', 'assistant-step']);
 
-    // The parent's clear (a ghost switch / chat reset) reaches the parent only.
-    clearFeed(vi.fn());
+    // The parent's reset (project switch / logout) reaches the parent only.
+    clearChatCaches();
     child.flushForTest(cset);
     expect(kinds(cset)).toEqual(['turn-process', 'assistant-step']);
     feedFrame(parentFrame, 's1', pset);
     __flushFeedPublishForTest(pset);
     expect(kinds(pset)).toEqual(['user']);
 
-    // ...and the child's clear reaches nothing but the child.
-    child.clear();
+    // ...and the child's reset reaches nothing but the child.
+    child.reset();
     __flushFeedPublishForTest(pset);
     expect(kinds(pset)).toEqual(['user']);
   });
@@ -422,11 +423,11 @@ describe('the subagent catalog fold', () => {
 });
 
 /** The publication a session switch writes through the caller's set
- * (clearFeed → publishTimelineReset, synchronous). */
+ * (publishTimelineReset, synchronous). */
 function resetPublication(): Required<FeedPublication> {
   const pubs: FeedPublication[] = [];
   const set = (p: FeedPublication) => pubs.push(p);
-  clearFeed(set);
+  publishTimelineReset(set);
   return last(pubs);
 }
 

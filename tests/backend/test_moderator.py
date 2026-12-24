@@ -24,7 +24,6 @@ async def moderator_user(test_db):
         "email": "mod@test.com",
         "password_hash": hash_secret("pass123"),
         "role": "moderator",
-        "user_facts": "",
     })
     token = make_token(uid, "testmod", "moderator", "mod@test.com")
     yield uid, token
@@ -42,7 +41,6 @@ async def group_user(test_db, moderator_user):
         "email": "group@test.com",
         "password_hash": hash_secret("pass123"),
         "role": "user",
-        "user_facts": "",
         "moderator_id": mod_uid,
     })
     token = make_token(uid, "groupmember", "user", "group@test.com")

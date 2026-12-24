@@ -51,7 +51,7 @@ class _Resp:
     def raise_for_status(self):
         return None
 
-    def json(self):
+    def json(self, **_kw):
         return self._payload
 
 

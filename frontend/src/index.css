@@ -129,8 +129,6 @@
   --blue: #3b82f6;
   /* Public-share accent (orange doc-tree icon, plan "orange-tree-icon"). */
   --orange: #f97316;
-  /* Diff "removed" fill — matches anchorless note default (ListPill.module.css). */
-  --diff-removed-bg: rgba(255, 70, 70, 0.14);
   --handle-bg: var(--surface4);
   --handle-bg-hover: var(--accent);
   --warm-tint: #F0E7C2;
@@ -148,7 +146,6 @@
   --snapshot-tint: #C7FFC7;
   --snapshot-strong: #91D89C;
   --snapshot-solid: #53A166;
-  --purple-tint: #DAD6F2;
 
   /* SYSTEM: inbox — the unread-arrival mark.
    * ONE token pair for every inbox tint surface: the flagged list item
@@ -169,13 +166,6 @@
   --code-keyword: #0000ff;
   --code-comment: #008000;
   --code-type: #2b91af;
-
-  --color-highlight-1: #ec883c;
-  --color-highlight-agent: #ec883c;
-  --color-highlight-2: #8ab4ff;
-  --color-highlight-3: #8ab440;
-  --color-highlight-4: #a978d6;
-  --color-highlight-5: #fdd663;
 
   /* Categorical chart slots (admin token-usage charts), fixed order 1..6 + a neutral
    * "Other". WHY these steps: validated as a set for colour-blind separation against
@@ -253,8 +243,6 @@ html.dark {
   --blue: #60a5fa;
   /* Public-share accent (orange doc-tree icon, plan "orange-tree-icon"). */
   --orange: #fb923c;
-  /* Diff "removed" fill — matches anchorless note default (ListPill.module.css). */
-  --diff-removed-bg: rgba(200, 50, 50, 0.16);
   --handle-bg: var(--border);
   --handle-bg-hover: var(--accent);
   /* WHY: the warm accent is neutral in dark — a warm tint on dark surfaces was
@@ -282,7 +270,6 @@ html.dark {
   --snapshot-tint: rgba(60, 179, 113, 0.18);
   --snapshot-strong: #2d533e;
   --snapshot-solid: #32744f;
-  --purple-tint: #2A2740;
 
   /* WHY: surface2 barely separates from --bg/--surface in dark — code needs
      a clearer step up to read as a block. */

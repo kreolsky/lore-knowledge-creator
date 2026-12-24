@@ -1,7 +1,8 @@
 """Telemetry ingest — append-only diagnostics from live clients.
 
 # SYSTEM: telemetry — POST /api/telemetry ingest for the queryable telemetry_event table.
-# ARCH: thin ingest. Validates/clamps, then defers the write to telemetry_store.
+# ARCH: thin ingest. Validates/clamps, then hands the rows to telemetry_store,
+#       which buffers them: `accepted` counts buffered rows, not written ones.
 
 INVARIANT: append-only diagnostics — never mutates app state, and tolerates
 malformed/oversized input without 500s (drop/clamp, return {accepted: n}).
@@ -62,7 +63,7 @@ def _should_warn(ev: TelemetryEvent) -> bool:
 
 @router.post("/api/telemetry")
 async def ingest_telemetry(body: TelemetryBatch, user: dict = Depends(get_current_user)):
-    """Accept a bounded batch of client telemetry events; insert them append-only."""
+    """Accept a bounded batch of client telemetry events; buffer them append-only."""
     uid = user["user_id"]
     events = body.events[:MAX_BATCH]  # truncate, don't reject — keep the head
     rows: list[dict] = []
@@ -85,12 +86,7 @@ async def ingest_telemetry(body: TelemetryBatch, user: dict = Depends(get_curren
         else:
             logger.info("telemetry %s/%s user=%s", ev.category, ev.kind, uid)
 
-    try:
-        accepted = await record_telemetry_events(rows)
-    except Exception:
-        # One acceptable swallow: diagnostics ingest must never 500 a client.
-        logger.warning("telemetry insert failed (dropped %d rows)", len(rows), exc_info=True)
-        return {"accepted": 0}
+    accepted = await record_telemetry_events(rows)
     try:
         await count_access(await _human_access_rows(events, user))
     except Exception:
@@ -105,7 +101,7 @@ async def _human_access_rows(events: list[TelemetryEvent], user: dict) -> list[d
     and under the document's OWN project, never the client-sent project_id. Why: the
     body is attacker-controllable; otherwise any member could write counts for ids
     outside their reach. Document access IS project access (see get_document_access),
-    so the project lookup doubles as the check. Serial awaits — no gather on the conn.
+    so the project lookup doubles as the check.
     """
     rows: list[dict] = []
     for ev in events:

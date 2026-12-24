@@ -76,8 +76,6 @@ export interface User {
    * AI (chat, agent, pipelines, image gen) features? Admin ⇒ both true. */
   can_voice?: boolean;
   can_ai?: boolean;
-  /** Free-text biographical notes about the user (editable by user themselves). */
-  user_facts: string;
   /** IANA timezone (e.g. "Europe/Moscow"), auto-detected by the client on session start. */
   timezone?: string | null;
 }
@@ -311,6 +309,7 @@ export interface ApiKey {
   document_id: string;
   capabilities: string[];
   auto_apply?: boolean;
+  project_skills: boolean;
   created_at: string;
   last_used_at: string | null;
 }

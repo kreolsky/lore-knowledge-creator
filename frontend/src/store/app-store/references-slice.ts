@@ -148,8 +148,6 @@ export function restoreDroppedBodies(incoming: Reference[]): Reference[] {
 
 export type ReferencesSlice = Pick<
   AppState,
-  | 'references'
-  | 'referencesReloadKey'
   | 'deletedRefIds'
   | 'pendingUploadRefIds'
   | 'setReferences'
@@ -174,8 +172,6 @@ type AppGet = () => AppState;
 
 export function createReferencesSlice(set: AppSet, get: AppGet): ReferencesSlice {
   return {
-    references: [],
-    referencesReloadKey: 0,
     deletedRefIds: new Set<string>(),
     pendingUploadRefIds: new Set<string>(),
 

@@ -112,6 +112,7 @@ import com.lore.voicenotes.ui.theme.LoreSurface
 import com.lore.voicenotes.ui.theme.LoreSurface2
 import com.lore.voicenotes.ui.theme.LoreSurface3
 import com.lore.voicenotes.ui.theme.LoreText
+import com.lore.voicenotes.ui.theme.ScreenTitle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -135,9 +136,10 @@ private data class RecordFlash(
 private const val HOLD_MS = 470
 private const val FLASH_MS = 2000L
 private const val PEEK_MS = 2000L
-private const val SAVE_RING_MS = 1400L
-private const val SAVE_BUTTON_TAIL_MS = 300L
+private const val EQ_SINK_MS = 700
 private const val EQ_FADE_MS = 700
+private const val SAVE_RING_MS = (EQ_SINK_MS + EQ_FADE_MS).toLong()
+private const val SAVE_BUTTON_TAIL_MS = 300L
 private const val EQ_BARS = 60
 private const val EQ_STEP_MS = 70
 private const val EQ_TAIL_BARS = 8f
@@ -157,6 +159,10 @@ fun RecordScreen(
     val adding by viewModel.adding.collectAsStateWithLifecycle()
 
     val isRecording by AudioCaptureService.isRecording.collectAsStateWithLifecycle()
+    val recordingKeyId by AudioCaptureService.recordingKeyId.collectAsStateWithLifecycle()
+    // INVARIANT: while recording, the header and the tabs show the take's own key.
+    // Why: Settings can switch the selection mid-take, the take still goes to its key.
+    val shownKeyId = if (isRecording) recordingKeyId else selectedKeyId
     // Degradation is read as state, not collected as an event: it must show
     // even when it happened while this screen was out of composition.
     val serviceMicOnly by AudioCaptureService.micOnly.collectAsStateWithLifecycle()
@@ -410,8 +416,60 @@ fun RecordScreen(
             )
         }
 
-        // Document tabs on the right edge, under the timer line: number only,
-        // title unrolls on tap.
+        // The header pushes the timer slot down by its own height.
+        Column(Modifier.fillMaxWidth()) {
+            keys.firstOrNull { it.id == shownKeyId }?.let { DocHeader(it) }
+            // The timer slot sits right under the document header, top-left.
+            // The fail line lives in the same slot and
+            // yields to the timer and to the saved state.
+            Column(
+                modifier = Modifier
+                    .padding(start = 15.dp, top = 10.dp)
+            ) {
+                when {
+                    isRecording -> {
+                        Text(
+                            text = formatTime(elapsedSeconds),
+                            style = TimerStyle,
+                            color = LoreRed,
+                        )
+                        if (micOnlyNow) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                stringResource(R.string.record_mic_only),
+                                style = SlotWordStyle,
+                                color = LoreAmber,
+                            )
+                        }
+                    }
+
+                    flash?.kind == FlashKind.Saved -> {
+                        Text(
+                            text = formatTime(flash?.seconds ?: 0L),
+                            style = TimerStyle,
+                            color = LoreGreen,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            stringResource(R.string.record_saved),
+                            style = SlotWordStyle,
+                            color = LoreGreen,
+                        )
+                    }
+
+                    flash?.kind == FlashKind.Canceled -> SlotWord(
+                        stringResource(R.string.record_canceled),
+                    )
+
+                    flash?.kind == FlashKind.Notice -> SlotWord(flash?.text.orEmpty())
+
+                    failedCount > 0 -> FailLine(count = failedCount, onClick = onOpenHistory)
+                }
+            }
+        }
+
+        // Document tabs on the right edge: number only, title unrolls on tap,
+        // over the timer slot.
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -422,7 +480,7 @@ fun RecordScreen(
             keys.forEach { key ->
                 DocTab(
                     key = key,
-                    selected = key.id == selectedKeyId,
+                    selected = key.id == shownKeyId,
                     open = openTabId == key.id,
                     locked = isRecording,
                     onClick = {
@@ -439,55 +497,6 @@ fun RecordScreen(
                     showAddKey = true
                 },
             )
-        }
-
-        // The timer slot is the only text above the controls, top-left.
-        // The fail line lives in the same slot and
-        // yields to the timer and to the saved state.
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 15.dp, top = 10.dp)
-        ) {
-            when {
-                isRecording -> {
-                    Text(
-                        text = formatTime(elapsedSeconds),
-                        style = TimerStyle,
-                        color = LoreRed,
-                    )
-                    if (micOnlyNow) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            stringResource(R.string.record_mic_only),
-                            style = SlotWordStyle,
-                            color = LoreAmber,
-                        )
-                    }
-                }
-
-                flash?.kind == FlashKind.Saved -> {
-                    Text(
-                        text = formatTime(flash?.seconds ?: 0L),
-                        style = TimerStyle,
-                        color = LoreGreen,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        stringResource(R.string.record_saved),
-                        style = SlotWordStyle,
-                        color = LoreGreen,
-                    )
-                }
-
-                flash?.kind == FlashKind.Canceled -> SlotWord(
-                    stringResource(R.string.record_canceled),
-                )
-
-                flash?.kind == FlashKind.Notice -> SlotWord(flash?.text.orEmpty())
-
-                failedCount > 0 -> FailLine(count = failedCount, onClick = onOpenHistory)
-            }
         }
 
         // Upload row: dashed, above navigation, hidden (but holding its
@@ -562,6 +571,25 @@ fun RecordScreen(
     }
 }
 
+/** Where the recording goes: the document as the screen title, its project under it. */
+@Composable
+private fun DocHeader(key: DocumentKeyEntity) {
+    ScreenTitle(
+        key.documentTitle ?: stringResource(R.string.settings_no_value),
+        bottomPadding = 0.dp,
+        maxLines = 1,
+    )
+    // An unknown project keeps its empty line, so the timer does not jump between documents.
+    Text(
+        key.projectName.orEmpty(),
+        fontSize = 12.sp,
+        color = LoreMuted,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(horizontal = 16.dp),
+    )
+}
+
 /** Amber/green word replacing the timer (cancel, notices). */
 @Composable
 private fun SlotWord(text: String) {
@@ -621,7 +649,7 @@ private val SlotWordStyle = TextStyle(
  * 12 o'clock and travels clockwise, so one lap shows the last few seconds of
  * the take. The last bars of the lap shrink away, so the seam where the newest
  * bar enters does not jump. Red while live; on save it stays in place, turns
- * green with the button, and its bars run out silent while it fades.
+ * green with the button, all bars sink to the silent stub, and only then it fades.
  * It sits behind the button and blocks nothing.
  */
 @Composable
@@ -630,6 +658,7 @@ private fun EqRing(live: Boolean, confirming: Boolean, modifier: Modifier = Modi
     val levels = remember { FloatArray(EQ_BARS) }
     var stepProgress by remember { mutableFloatStateOf(0f) }
     val fade = remember { Animatable(1f) }
+    val sink = remember { Animatable(1f) }
     val liveNow by rememberUpdatedState(live)
 
     LaunchedEffect(live) {
@@ -637,8 +666,9 @@ private fun EqRing(live: Boolean, confirming: Boolean, modifier: Modifier = Modi
     }
     LaunchedEffect(confirming) {
         fade.snapTo(1f)
+        sink.snapTo(1f)
         if (confirming) {
-            delay(SAVE_RING_MS - EQ_FADE_MS)
+            sink.animateTo(0f, tween(EQ_SINK_MS, easing = EaseOut))
             fade.animateTo(0f, tween(EQ_FADE_MS, easing = EaseOut))
         }
     }
@@ -687,7 +717,7 @@ private fun EqRing(live: Boolean, confirming: Boolean, modifier: Modifier = Modi
             val age = i + progress
             val entering = age.coerceAtMost(1f)
             val leaving = ((EQ_BARS - age) / EQ_TAIL_BARS).coerceIn(0f, 1f)
-            val outer = inner + stub + span * levels[i] * entering * leaving
+            val outer = inner + stub + span * levels[i] * entering * leaving * sink.value
             val angle = age * 2f * PI.toFloat() / EQ_BARS
             val sinA = sin(angle)
             val cosA = cos(angle)

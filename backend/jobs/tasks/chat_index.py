@@ -4,7 +4,9 @@
 # the pair's live, indexable messages against chat_chunks by (content_hash,
 # model): it purges chunks whose message is gone / deleted, whose session is
 # deleted / a note / `unindexed`, or whose hash or model is stale; then embeds
-# the pending messages, newest first, up to CHAT_INDEX_RUN_BUDGET chunks.
+# the pending messages, newest first, up to CHAT_INDEX_RUN_BUDGET chunks. Old
+# chunks of a live message are dropped up to CHAT_PURGE_RUN_BUDGET per run, and a
+# message is indexed only once none of them is left.
 # A run RE-PLANS until a pass finds no work or the budget is spent: a trigger
 # posted while the run is in flight collapses onto it (same job_id), so the run
 # itself must pick up what landed meanwhile. Leftovers past the budget wait for
@@ -17,7 +19,7 @@
 from __future__ import annotations
 
 import logging
-from collections import defaultdict
+from itertools import batched
 
 import settings
 from agent_config_load import instance_skill_disabled
@@ -25,6 +27,7 @@ from chat_sessions.conversation import origin_of
 from chat_sessions.recall import CHAT_RECALL_SKILL, schedule_chat_index, take_rerun
 from content_hash import hash_content
 from markdown_chunker import chunk_markdown
+from vector_purge import purge_chunks
 
 import embeddings
 from db import get_db
@@ -34,6 +37,10 @@ logger = logging.getLogger(__name__)
 # Chunks written per pair run (embedded or reused). A cold corpus drains over
 # the next triggers and hourly sweeps instead of one provider burst.
 CHAT_INDEX_RUN_BUDGET = 200
+# Superseded chunks (old text or model of a live message) dropped per pair run.
+# Why a cap: after a model change every pair is posted at once, and uncapped
+# paced purges sharing one lock would hold all worker slots for many minutes.
+CHAT_PURGE_RUN_BUDGET = 1000
 # Plan passes per run; only bounds a writer that keeps landing messages faster
 # than the run drains them.
 CHAT_INDEX_MAX_PASSES = 5
@@ -41,18 +48,20 @@ CHAT_INDEX_MAX_PASSES = 5
 
 async def _live_messages(db, user_id: str, project_id: str) -> list[dict]:
     """The pair's indexable messages: live, non-empty, in a live non-note,
-    non-`unindexed` session the user owns in this project.
+    non-`unindexed` session the user owns in this project. Each row carries its
+    text's `content_hash` (content_hash.hash_content, computed by the DB), never
+    the text: only what is about to be embedded is loaded (_contents).
 
     WHY no documents.chats_unindexed filter: hidden-document chats stay
     indexed — inside-subtree viewers and digest both search them through the
     same index; filtering here would silently kill both (the hide is a
     read-time predicate in recall_search.visible_sessions).
     """
-    # DEBT: every search (index_coverage) and every turn-end reconcile reads the
-    # pair's whole message corpus plus all its chunks — O(corpus) per call; a
-    # stored per-message hash would let the diff run in the DB. Why deferred: a
-    # small trusted group's corpora are small, and the full diff is what keeps
-    # the index a disposable, self-healing cache.
+    # DEBT: every search (index_coverage) and every turn-end reconcile makes the
+    # DB hash the pair's whole message corpus — O(corpus) per call; a stored
+    # per-message hash would spare it. Why deferred: hashing in the DB is fast
+    # enough at today's corpora, and the full diff is what keeps the index a
+    # disposable, self-healing cache.
     sessions = await db.query(
         "SELECT meta::id(id) AS sid FROM chat_sessions "
         "WHERE user_id = $uid AND project_id = $pid AND deleted_at IS NONE "
@@ -61,25 +70,43 @@ async def _live_messages(db, user_id: str, project_id: str) -> list[dict]:
     ) or []
     if not sessions:
         return []
+    # WHY blank is a column, not a WHERE: a function call in the WHERE costs
+    # SurrealDB its pre-decode filter and makes a small pair's read 3x slower.
     rows = await db.query(
-        "SELECT meta::id(id) AS id, chat_id, role, content, created_at, origin_id "
+        "SELECT meta::id(id) AS id, chat_id, role, created_at, origin_id, "
+        "crypto::sha256(content) AS content_hash, string::trim(content) = '' AS blank "
         "FROM messages WHERE chat_id IN $sids AND deleted_at IS NONE",
         {"sids": [s["sid"] for s in sessions]},
     ) or []
-    return [r for r in rows if (r.get("content") or "").strip()]
+    return [r for r in rows if not r["blank"]]
+
+
+async def _contents(db, message_ids: list[str]) -> dict[str, str]:
+    """`message id → text` for the still-live messages among `message_ids`."""
+    rows = await db.query(
+        "SELECT meta::id(id) AS id, content "
+        "FROM $ids.map(|$x| type::record('messages', $x)) WHERE deleted_at IS NONE",
+        {"ids": message_ids},
+    ) or []
+    return {r["id"]: r["content"] for r in rows}
 
 
 async def plan_chat_index(
     db, user_id: str, project_id: str, model: str,
-) -> tuple[list[dict], list[str]]:
-    """`(pending messages newest first, stale chunk ids)` for the pair.
+) -> tuple[list[dict], list[dict]]:
+    """`(pending messages newest first, stale chunks as {id, message_id})` for the pair.
 
     A message is indexed iff it has chunks and every one carries its current
     content hash and the current model; any stale chunk re-queues the WHOLE
     message (all its chunks are dropped), so a message is never half-indexed.
     """
     messages = await _live_messages(db, user_id, project_id)
-    fresh, stale = await _fresh_and_stale(db, messages, user_id, project_id, model)
+    fresh, outdated = await _fresh_and_outdated(db, messages, user_id, project_id, model)
+    stale = await db.query(
+        "SELECT meta::id(id) AS id, message_id FROM chat_chunks "
+        "WHERE user_id = $uid AND project_id = $pid AND message_id IN $mids",
+        {"uid": user_id, "pid": project_id, "mids": sorted(outdated)},
+    ) or [] if outdated else []
     pending = [m for m in messages if m["id"] not in fresh]
     pending.sort(key=lambda m: str(m.get("created_at") or ""), reverse=True)
     return pending, stale
@@ -96,29 +123,25 @@ async def index_coverage(
     messages = [m for m in await _live_messages(db, user_id, project_id)
                 if m["chat_id"] not in exclude_chat_ids
                 and (only_chat_ids is None or m["chat_id"] in only_chat_ids)]
-    fresh, _ = await _fresh_and_stale(db, messages, user_id, project_id, model)
+    fresh, _ = await _fresh_and_outdated(db, messages, user_id, project_id, model)
     return sum(1 for m in messages if m["id"] in fresh), len(messages)
 
 
-async def _fresh_and_stale(
+async def _fresh_and_outdated(
     db, messages: list[dict], user_id: str, project_id: str, model: str,
-) -> tuple[set[str], list[str]]:
-    """`(ids of fully indexed messages, ids of stale chunks)` for the pair."""
-    want = {m["id"]: hash_content(m["content"]) for m in messages}
-    chunks = await db.query(
-        "SELECT meta::id(id) AS id, message_id, content_hash, model FROM chat_chunks "
-        "WHERE user_id = $uid AND project_id = $pid",
+) -> tuple[set[str], set[str]]:
+    """The pair's message ids that hold chunks, split into fully indexed ones
+    and ones whose chunks are all to be dropped."""
+    want = {m["id"]: m["content_hash"] for m in messages}
+    groups = await db.query(
+        "SELECT message_id, content_hash, model FROM chat_chunks "
+        "WHERE user_id = $uid AND project_id = $pid "
+        "GROUP BY message_id, content_hash, model",
         {"uid": user_id, "pid": project_id},
     ) or []
-    by_msg: dict[str, list[dict]] = defaultdict(list)
-    for c in chunks:
-        by_msg[c["message_id"]].append(c)
-    fresh = {
-        mid for mid, cs in by_msg.items()
-        if all(c["content_hash"] == want.get(mid) and c["model"] == model for c in cs)
-    }
-    stale = [c["id"] for mid, cs in by_msg.items() if mid not in fresh for c in cs]
-    return fresh, stale
+    outdated = {g["message_id"] for g in groups
+                if g["content_hash"] != want.get(g["message_id"]) or g["model"] != model}
+    return {g["message_id"] for g in groups} - outdated, outdated
 
 
 async def _stored_vectors(db, hashes: list[str], model: str) -> dict[tuple[str, str], list]:
@@ -162,19 +185,25 @@ async def _index_pending(
     One INSERT per message, so a crash never leaves a message half-indexed."""
     max_chars = await settings.get("RETRIEVAL_CHUNK_MAX_CHARS")
     input_max = await settings.get("EMBEDDING_INPUT_MAX_CHARS")
-    vectors = await _stored_vectors(
-        db, sorted({hash_content(m["content"]) for m in pending}), model)
     written = 0
-    for message in pending:
-        texts = [c.content for c in chunk_markdown(
-            message["content"], max_chunk_chars=max_chars, input_max_chars=input_max)]
-        if not texts:
-            continue
-        if written and written + len(texts) > budget:
-            break
-        rows = await _chunk_rows(message, texts, user_id, project_id, model, vectors)
-        await db.query("INSERT INTO chat_chunks $rows", {"rows": rows})
-        written += len(rows)
+    # WHY batches: a cold corpus has thousands pending and a run writes at most
+    # `budget` chunks, so the text past the batch that spends it is never read.
+    for batch in batched(pending, CHAT_INDEX_RUN_BUDGET):
+        contents = await _contents(db, [m["id"] for m in batch])
+        vectors = await _stored_vectors(
+            db, sorted({m["content_hash"] for m in batch}), model)
+        for message in batch:
+            content = contents.get(message["id"]) or ""
+            texts = [c.content for c in chunk_markdown(
+                content, max_chunk_chars=max_chars, input_max_chars=input_max)]
+            if not texts:
+                continue
+            if written and written + len(texts) > budget:
+                return written
+            rows = await _chunk_rows(
+                {**message, "content": content}, texts, user_id, project_id, model, vectors)
+            await db.query("INSERT INTO chat_chunks $rows", {"rows": rows})
+            written += len(rows)
     return written
 
 
@@ -188,12 +217,33 @@ async def _embedding_model() -> str | None:
 
 
 async def _purge(db, user_id: str, project_id: str, chunk_ids: list[str]) -> None:
-    if chunk_ids:
-        await db.query(
-            "DELETE $ids.map(|$x| type::record('chat_chunks', $x)) "
-            "WHERE user_id = $uid AND project_id = $pid",
-            {"uid": user_id, "pid": project_id, "ids": chunk_ids},
-        )
+    await purge_chunks(db, "chat_chunks", chunk_ids, "user_id = $uid AND project_id = $pid",
+                       {"uid": user_id, "pid": project_id})
+
+
+def _split_stale(
+    pending: list[dict], stale: list[dict], budget: int, first: bool,
+) -> tuple[list[str], list[str], list[dict]]:
+    """`(unindexable chunk ids, superseded chunk ids to drop now, messages free to
+    index)`. Superseded chunks go whole messages at a time, in the order of
+    `pending`, up to `budget`; the `first` message goes even if it is larger."""
+    by_message: dict[str, list[str]] = {}
+    for c in stale:
+        by_message.setdefault(c["message_id"], []).append(c["id"])
+    superseded: list[str] = []
+    free: list[dict] = []
+    full = False
+    for m in pending:
+        ids = by_message.pop(m["id"], [])
+        if ids:
+            full = full or (len(superseded) + len(ids) > budget
+                            and not (first and not superseded))
+            if full:
+                continue
+            superseded += ids
+        free.append(m)
+    # What is left belongs to no indexable message.
+    return [i for ids in by_message.values() for i in ids], superseded, free
 
 
 async def _purge_unindexable(db, user_id: str, project_id: str) -> int:
@@ -243,23 +293,36 @@ async def index_chat_messages(ctx, user_id: str, project_id: str) -> None:
             logger.info("chat index off user=%s project=%s: purged %d chunks",
                         user_id, project_id, purged)
         return
-    purged = written = 0
+    purged = written = superseded = 0
     await take_rerun(ctx)
     for _ in range(CHAT_INDEX_MAX_PASSES):
         pending, stale = await plan_chat_index(db, user_id, project_id, model)
-        await _purge(db, user_id, project_id, stale)
+        gone, old, free = _split_stale(
+            pending, stale, CHAT_PURGE_RUN_BUDGET - superseded, first=not superseded)
+        # INVARIANT(security): unindexable chunks go first and in full, outside the cap.
+        # Why: a chat marked «Не запоминать» during a run must lose its chunks in that
+        # run (see the INVARIANT in recall._post_reconcile), not at the hourly sweep.
+        await _purge(db, user_id, project_id, gone)
+        await _purge(db, user_id, project_id, old)
+        superseded += len(old)
         # WHY the guard: _index_pending writes its first message whatever the
         # budget, and a rerun pass past the budget is owed the purge only.
         wrote = await _index_pending(
-            db, pending if written < CHAT_INDEX_RUN_BUDGET else [],
+            db, free if written < CHAT_INDEX_RUN_BUDGET else [],
             user_id, project_id, model, CHAT_INDEX_RUN_BUDGET - written)
-        purged, written = purged + len(stale), written + wrote
+        dropped = len(gone) + len(old)
+        purged, written = purged + dropped, written + wrote
         # WHY the rerun flag first: a post that collapsed onto this run (a
         # «Не запоминать» toggle) owes a purge pass even once the write budget
         # is spent — that pass purges and writes nothing (see the INVARIANT in
-        # recall._post_reconcile).
-        if not await take_rerun(ctx) and ((not stale and not wrote) or written >= CHAT_INDEX_RUN_BUDGET):
+        # recall._post_reconcile). Stale chunks over the purge cap stay stale by design,
+        # so the loop ends on a pass that did nothing, not on an empty plan.
+        if not await take_rerun(ctx) and ((not dropped and not wrote) or written >= CHAT_INDEX_RUN_BUDGET):
             break
+    else:
+        # WHY: the last pass may have consumed the flag of a «Не запоминать» toggle
+        # with no pass left to act on it — the purge it owes runs here.
+        purged += await _purge_unindexable(db, user_id, project_id)
     if purged or written:
         logger.info("chat index user=%s project=%s: purged %d, wrote %d chunks",
                     user_id, project_id, purged, written)

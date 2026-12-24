@@ -7,6 +7,7 @@ How the agent behaves in a project is set by documents in the system section of 
 A persona is an additional system prompt that gives the agent a role and a manner: for example, "critic", "style editor", "game designer".
 
 - Create a document inside the Personas folder. It becomes a persona right away.
+- Or ask in the chat: "create a persona". The agent asks about the role, recommends an answer to each question, writes the persona with its settings, and offers to switch the chat to it.
 - Choose the persona in the chat, in the persona list at the left of the row above the chat input. By default no persona is selected («Default»). A brain before a name marks a persona with conversation memory — «Default» included.
 
 ### Persona settings
@@ -38,7 +39,9 @@ A skill is, for a persona, in one of three states: **loaded from the first messa
 
 - A ban always beats a permission: `deny` wins over `allow` and over `skills`, whatever lists they are in. With `allow: [main-*]` and `deny: [main-files]` the persona does not see `main-files`.
 
-- `base_prompt: false` — the persona's own text is the agent's whole role. The default description of the agent (Lore's home agent) and its rules about when to answer and when to change a document are not added; the lines every agent keeps — whose rights it acts with, and what a landed change is — stay. Without this key, or with any other value, the default text is kept.
+- `base_prompt: false` — the persona's own text is the agent's whole role. The default description of the agent (Lore's home agent) and its rules about when to answer and when to change a document are not added; the lines every agent keeps — whose rights it acts with, and what a landed change is — stay. Without this key, or with any other value, the default text is kept; for a value other than `true` or `false` the chat shows a warning.
+
+- `compass` — one short line the agent is reminded of at every message, for example `compass: "Check what we discussed before you give advice"`. In a long chat the agent can lose sight of the persona's text at the start; this line stays in view. Up to 400 characters; since it repeats every time, keep it to the one thing that matters most. It is set only in a persona, not in the profile or by the administrator. An empty or longer value is dropped, and the chat shows a warning.
 
 - `chat_memory_budget` — the size of conversation memory in tokens (see below), for example `chat_memory_budget: 1500`; `0` turns memory off for this persona. Memory is on by default (8000 tokens unless the administrator or your profile says otherwise). The administrator sets a ceiling (16000 tokens by default; 8000 for recall); a larger number is reduced to it. How much fits: the budget is counted as characters ÷ 4 × 0.85 — about 1.5 tokens per Russian word and 1.3 per English word; a chat with three topics takes about 200 tokens. A misspelled value (for example `"2000"` in quotes, or a negative number) is ignored — the value from your profile or the administrator applies — and the chat says so.
 
@@ -71,7 +74,7 @@ You are a careful research assistant...
 - The chat skill (chat-recall) is not listed: the agent loads it itself when it needs to search, list or read your other chats, whether memory is on or off. List `chat-recall` in `skills` to have it loaded from the first message. The skill must not be switched off (see [Skills](help:skills)) or hidden by the persona's own `allow` / `deny` — in both cases conversation memory is off, and the chat says why. The brain in the chat list and the persona picker looks only at the memory budget, so it still shows for such a persona; the chat itself says memory is off and why.
 - The settings take effect at the next message; nothing needs restarting. A chat that has already received memory keeps it; a chat that has not gets it at its next turn.
 
-If the block cannot be read (for example, a typo in its syntax), the persona works as before with its whole text, and its settings are ignored — the six settings above come from your profile and the administrator; when the block mentions `chat_memory_budget`, memory is off and the chat says so.
+If the block cannot be read (for example, a typo in its syntax), the persona works as before with its whole text, and its settings are ignored — the eight settings above come from your profile and the administrator; when the block mentions `chat_memory_budget`, memory is off and the chat says so.
 
 ### Examples: personas and skills
 

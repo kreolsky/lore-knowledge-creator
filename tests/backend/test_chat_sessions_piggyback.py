@@ -65,7 +65,7 @@ async def test_piggyback_timeline_outage_returns_null_active_messages(
     user_id = (await _post_message(client, token, sid, "hello"))["message_id"]
     await _insert_stamped_assistant(sid, user_id)
 
-    async def fake_fetch(_session_id):
+    async def fake_fetch(_session_id, **_turns):
         raise DriverTimelineUnavailable("harness", "down")
 
     import driver.timeline

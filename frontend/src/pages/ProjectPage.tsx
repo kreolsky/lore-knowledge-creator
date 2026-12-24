@@ -7,6 +7,8 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
+import { RouteLoading } from '../components/ui';
+import { useOpenLastDocument } from '../hooks/useOpenLastDocument';
 import { Sidebar } from '../components/Sidebar';
 import { TableOfContents } from '../components/TableOfContents';
 import { NotesPanel } from '../components/NotesPanel';
@@ -31,7 +33,7 @@ import { ChatModeList } from '../components/chat/ChatModeList';
 import { ChatModeDocHeader } from '../components/chat/ChatModeDocHeader';
 import { useChatDocFollow } from '../hooks/useChatDocFollow';
 import { useAppStore } from '../store/app-store';
-import { selectOpenPageLocked } from '../utils/page-lock';
+import { LOCK_PENDING, selectOpenPageLocked, selectOpenPageLockedBy } from '../utils/page-lock';
 import { resolveRightTabs } from '../utils/right-panel-tabs';
 import { useUIStore, useDocState, selectChatMode, ORPHAN_KEY, type RightTab } from '../store/ui-store';
 import { readRefOpenMode, refIsScope } from '../store/ui-store/documents-slice';
@@ -48,7 +50,6 @@ import { FileText, List, StickyNote, Paperclip, Archive, MessagesSquare, Message
 import { isRightPanelReady } from '../utils/right-panel-ready';
 import { useAudioRecorder } from '../hooks/useAudioRecorder';
 import { useVoiceInput } from '../hooks/useVoiceInput';
-import { useVoiceTranscriptionError } from '../hooks/useVoiceTranscriptionError';
 import { deleteActiveSession, hasUnsent, restorePendingRecordings } from '../utils/recording-cache';
 import type { Reference } from '../types';
 import { useProjectConnection } from '../hooks/useProjectConnection';
@@ -61,11 +62,23 @@ import { getEditorView } from '../editor/active-editor';
 import { voiceWidgetField, voiceWidgetRemove } from '../components/editor/voice-widget';
 import { uploadReferenceFile } from '../api/reference-upload';
 
+/** The center of a project URL without a document: still resolving which one to open, or none chosen. */
+function NoDocument({ opening, chatMode }: { opening: boolean; chatMode: boolean }) {
+  const { t } = useTranslation();
+  if (opening) return <RouteLoading className="h-full bg-bg" testId="document-loading" />;
+  return (
+    <div className="h-full flex items-center justify-center px-6 text-center text-text-dim bg-bg">
+      {chatMode ? t('chatModeNoDocument') : t('selectOrCreateDocument')}
+    </div>
+  );
+}
+
 export function ProjectPage() {
   const { projectId, documentId: urlDocId } = useDocumentRoute();
   const location = useLocation();
   const { t } = useTranslation();
   const hasDocument = location.pathname.includes('/docs/');
+  const openingLast = useOpenLastDocument();
   const dockedToolbarOn = useDockedToolbarOn();
   const currentReference = useAppStore(s => s.currentReference);
 
@@ -92,7 +105,7 @@ export function ProjectPage() {
   // ("spinner → stale chat → spinner → new chat"). The inner chatScopeLoading spinner
   // becomes the single loading indicator.
   const projectPrefsLoaded = useUIStore(s => s.projectPrefsLoaded);
-  const docPending = !!urlDocId && currentDocId !== urlDocId;
+  const docPending = openingLast || (!!urlDocId && currentDocId !== urlDocId);
   const rightPanelReady = isRightPanelReady({ projectPrefsLoaded, docPending, currentDocId });
   const accessLevel = useAppStore(s => s.accessLevel);
   // see SYSTEM: capability-tiers — can_ai from /me drops the chat tab (see
@@ -100,6 +113,7 @@ export function ProjectPage() {
   // the flags must not hide chat).
   const canAi = useAppStore(s => s.currentUser?.can_ai) !== false;
   const pageLocked = useAppStore(selectOpenPageLocked);
+  const lockPending = useAppStore(s => selectOpenPageLockedBy(s) === LOCK_PENDING);
   // Ephemeral technical-tab overlay (see documents-slice INVARIANT): while alive for the
   // current doc, that tab renders + highlights as active instead of the stored tab.
   const overlayTab = useUIStore(s => {
@@ -121,11 +135,14 @@ export function ProjectPage() {
 
   // Persist the fallback when the saved tab is no longer permitted for this role
   // (e.g. role changed, or localStorage carried a full-only tab into a lower role).
+  // INVARIANT(persisted): never while the PIN gate is PENDING. Why: until the document list arrives every
+  // page reads as locked to a user who has any PIN page, so each reload replaced the remembered
+  // Refs/Notes tab with Chat for good.
   useEffect(() => {
-    if (rightPanelReady && fallbackTab && !tabAllowed) {
+    if (rightPanelReady && fallbackTab && !tabAllowed && !lockPending) {
       setRightPanelTab(currentDocId, fallbackTab);
     }
-  }, [rightPanelReady, tabAllowed, currentDocId, setRightPanelTab, fallbackTab]);
+  }, [rightPanelReady, tabAllowed, lockPending, currentDocId, setRightPanelTab, fallbackTab]);
 
   const { projectCollabConn } = useProjectConnection({ projectId });
   useReferenceEvents();
@@ -136,7 +153,6 @@ export function ProjectPage() {
   const updateReference = useAppStore(s => s.updateReference);
   const replaceReference = useAppStore(s => s.replaceReference);
   const { handleVoiceRecording } = useVoiceInput();
-  useVoiceTranscriptionError();
 
   // Boot restore: takes the previous session left unsent (tab closed
   // mid-upload, crash mid-recording) are re-sent through the async path, deduped
@@ -397,11 +413,7 @@ export function ProjectPage() {
       {dockedToolbarOn && <DockedFormatToolbar />}
       <Outlet />
     </div>
-  ) : (
-    <div className="h-full flex items-center justify-center px-6 text-center text-text-dim bg-bg">
-      {chatMode ? t('chatModeNoDocument') : t('selectOrCreateDocument')}
-    </div>
-  );
+  ) : <NoDocument opening={openingLast} chatMode={chatMode} />;
   const renderDocument = () => chatMode ? (
     <div className="chat-mode-doc flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
       <ChatModeDocHeader />

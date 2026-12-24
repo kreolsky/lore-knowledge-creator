@@ -37,7 +37,6 @@ async def _mk_user(test_db, uid: str, *, role: str = "user", moderator_id: str |
         "email": f"{uid}@ua-test.com",
         "password_hash": hash_secret("uapass"),
         "role": role,
-        "user_facts": "",
     }
     if moderator_id:
         content["moderator_id"] = moderator_id
@@ -238,7 +237,7 @@ async def test_put_group_members_removal_revokes_collab_client(
     await _mk_project(test_db, pid, _OWNER, [_row(f"group:{_G1}", "full")])
     doc_id = await _mk_doc(client, make_token(_OWNER, "owner", "user"), pid)
     with sync_app.websocket_connect(
-        project_collab_url(pid), cookies={"lore_session": make_token("ua-u3", "u3", "user")},
+        project_collab_url(pid, make_token("ua-u3", "u3", "user")), cookies={"lore_session": make_token("ua-u3", "u3", "user")},
     ) as ws:
         join_collab_ws(ws, doc_id)
         json.loads(ws.receive_text())  # init
@@ -262,7 +261,7 @@ async def test_delete_group_strips_row_and_revokes(
     ])
     doc_id = await _mk_doc(client, make_token(_OWNER, "owner", "user"), pid)
     with sync_app.websocket_connect(
-        project_collab_url(pid), cookies={"lore_session": make_token("ua-u3", "u3", "user")},
+        project_collab_url(pid, make_token("ua-u3", "u3", "user")), cookies={"lore_session": make_token("ua-u3", "u3", "user")},
     ) as ws:
         join_collab_ws(ws, doc_id)
         json.loads(ws.receive_text())  # init

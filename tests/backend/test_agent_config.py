@@ -133,7 +133,7 @@ async def test_build_prompt_and_skill_docs_wires_all_three_layers(
         "find_documents", "list_tasks", "next_task", "claim_task", "set_task_status",
     ]
     assert _front(shipped["secrets"]["content"])["tools"] == [
-        "list_secrets", "http_request",
+        "list_secrets", "http_request", "connect_page_data",
     ]
     # The pipeline pack (plan pipeline-agent-tools): binding consent + the run
     # log read the agent verifies with — pinned like every other pack.

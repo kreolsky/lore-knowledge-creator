@@ -104,11 +104,8 @@ async def _introspect_schema(db) -> dict[str, dict]:
     as the new normal. The caller (_fingerprint_check) treats the raise as a failed
     check (advisory skip), never as drift; boot is never blocked by it.
 
-    # WHY serial, not asyncio.gather: surrealdb-py multiplexes every query over ONE shared
-    # WebSocket with a single reader task, so gathered queries contend instead of
-    # overlapping. Measured on the live stack over 23 tables, 9 samples: serial median
-    # 18.2 ms vs gathered 60.0 ms — 3.3x slower. See
-    # lessons/2026-06-02-no-gather-on-shared-surreal-conn.md.
+    # WHY serial: a pass over 23 tables takes ~18 ms and runs only at boot — running the
+    # reads together has nothing to win.
     """
     infodb = await db.query("INFO FOR DB")
     blob = infodb[0] if isinstance(infodb, list) else infodb

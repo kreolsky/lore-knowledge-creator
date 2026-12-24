@@ -91,8 +91,8 @@ const anchorRect = { top: 0, left: 0, bottom: 10, right: 10, width: 10, height: 
 function renderFor(doc?: DocumentTreeNode) {
   act(() => {
     root.render(createElement(ParentPickerPopup, doc
-      ? { doc, anchorRect, onClose, hidePreview: true }
-      : { currentDocumentId: 'mover', onMoved: vi.fn<(id: string | null) => void>(), anchorRect, onClose, hidePreview: true }));
+      ? { doc, anchorRect, onClose }
+      : { currentDocumentId: 'mover', onMoved: vi.fn<(id: string | null) => void>(), anchorRect, onClose }));
   });
 }
 

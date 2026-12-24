@@ -429,6 +429,7 @@ export function DocumentTree({ onDelete, onCreateChild, onChangeParent, canEdit 
   const hoverTitle = useDocumentTitle(hoverDocId);
 
   const hover = useHoverPreview({ shiftOffset: SHIFT_OFFSET, getPopupLeft: treePopupLeft });
+  const { handleHover } = hover;
 
   // WHY no isPublicShare gate here (was previously early-return): the public
   // path now works because `fetchDocumentContent` (called transitively via
@@ -438,8 +439,8 @@ export function DocumentTree({ onDelete, onCreateChild, onChangeParent, canEdit 
   // and surfaces as the preview's error state (no silent empty popup).
   const handleDocHover = useCallback((docId: string, titleEl: HTMLElement) => {
     setHoverDocId(docId);
-    hover.handleHover(titleEl);
-  }, [hover.handleHover]);
+    handleHover(titleEl);
+  }, [handleHover]);
 
   /** Flat list of visible doc IDs in tree order (respects collapsed state). */
   const visibleDocIds = useMemo(() => {

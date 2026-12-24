@@ -4,9 +4,10 @@ The cabinet routes write rows (name, description, bound hosts, header shape,
 Fernet ciphertext); the http_request tool decrypts a row to call one of its
 bound hosts. A row's plaintext is the key's value and, optionally, a hidden
 base path the server puts in front of every call's path (`seal_parts`). Both
-exist only inside this module's decrypt and the two readers — the http_request
-handler and the MCP key renderer (backend/mcp_servers.py) — never in a REST
-response, a frame or the model context.
+exist only inside this module's decrypt and its readers — the http_request
+handler, an html page's declared query (backend/routes/artifact_data.py) and the
+MCP key renderer (backend/mcp_servers.py) — never in a REST response, a frame or
+the model context.
 """
 from __future__ import annotations
 
@@ -256,9 +257,10 @@ def decrypt_value(token: str) -> str | None:
     a frame, a REST response or the model context.
     # Why: sandbox_bash returns stdout to the model, so any secret in a
     command's env can be printed; the box is one shared unix account with
-    open internet. The plaintext readers are the http_request tool handler,
-    which injects the header directly into the outbound request and scrubs
-    the value and the base path from everything it returns, and the MCP key
+    open internet. The plaintext readers are the http_request tool handler
+    and an html page's declared query (backend/routes/artifact_data.py),
+    which inject the header directly into the outbound request and scrub
+    the value and the base path from everything they return, and the MCP key
     renderer, which injects the key into that server's header. The cabinet
     reads only the flags (`is_set`, `has_base_path`).
 
@@ -439,7 +441,7 @@ async def server_key_row(db: AsyncSurreal, user_id: str, server_id: str) -> dict
     return rows[0] if rows else None
 
 
-def _unique_violation(exc: Exception) -> bool:
+def is_unique_violation(exc: Exception) -> bool:
     """SurrealDB's wording ("Database index `…` already contains […]"), both
     markers, not bare "index": a foreign error that happens to mention an
     index (e.g. "index file locked") must propagate — same classifier as
@@ -484,7 +486,7 @@ async def put_server_key(
             {"id": uuid.uuid4().hex, "data": data},
         )
     except Exception as exc:  # noqa: BLE001 — a concurrent PUT lost the UNIQUE race
-        if not _unique_violation(exc):
+        if not is_unique_violation(exc):
             raise
         lost = await server_key_row(db, user_id, server_id)
         if not lost:

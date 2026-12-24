@@ -484,7 +484,7 @@ async def test_db():
     # Warmup: verify the connection handles real writes, not just RETURN 1.
     # WHY: CI Docker networking can have transient latency; the first actual
     # CREATE/DELETE may fail if the WS connection is still stabilising.
-    await db.query("CREATE users:__warmup__ CONTENT {name: 'warmup', role: 'user', user_facts: ''}")
+    await db.query("CREATE users:__warmup__ CONTENT {name: 'warmup', role: 'user'}")
     await db.query("DELETE users:__warmup__")
 
     _schema_applied_loops.add(id(asyncio.get_running_loop()))
@@ -730,7 +730,6 @@ async def admin_user(test_db):
         "email": "admin@test.com",
         "password_hash": _admin_hash(),
         "role": "admin",
-        "user_facts": "",
     })
     token = make_token(uid, "testadmin", "admin", "admin@test.com")
     yield uid, token
@@ -748,7 +747,6 @@ async def regular_user(test_db):
         "email": "user@test.com",
         "password_hash": _user_hash(),
         "role": "user",
-        "user_facts": "",
     })
     token = make_token(uid, "testuser", "user", "user@test.com")
     yield uid, token
@@ -1121,6 +1119,15 @@ def _pin_gateway_models():
     comp._gateway_models_cache_at = time.monotonic()
     yield
     comp._gateway_models_cache, comp._gateway_models_cache_at = saved, saved_at
+
+
+@pytest.fixture(autouse=True)
+def _isolate_telemetry_buffer():
+    """Drop telemetry a test left buffered, so no later test's flush writes it."""
+    import telemetry_store
+    telemetry_store.reset_for_test()
+    yield
+    telemetry_store.reset_for_test()
 
 
 @pytest.fixture(autouse=True)

@@ -98,7 +98,7 @@ export function useEditorFileDrop({
       console.error('CSV/TSV table drop failed', err);
       useAppStore.getState().showToast(t('csvImportFailed'), 'error');
     }
-  }, [t]);
+  }, [t, editorViewRef]);
   const handleTableInsertRef = useRef(handleTableInsert);
   handleTableInsertRef.current = handleTableInsert;
 
@@ -155,7 +155,7 @@ export function useEditorFileDrop({
     // WHY one splice after all uploads: drop order survives upload order, and one
     // undo removes the whole drop.
     spliceAt(view, dropInsertSpec(view.state.doc, pos, dropImageRow(view, embeds, files.length > 1), 'inline'));
-  }, [t]);
+  }, [t, activeItemRef]);
   const handleImageDropRef = useRef(handleImageDrop);
   handleImageDropRef.current = handleImageDrop;
 
@@ -199,7 +199,7 @@ export function useEditorFileDrop({
     }
     // .docx/text always lands in the HOST view — a table inside a cell is not a thing.
     setPendingDrop({ file, pos: coords.hostPos });
-  }, [t, getDropGuard]);
+  }, [t, getDropGuard, editorViewRef]);
   const handleEditorFileDropRef = useRef(handleEditorFileDrop);
   handleEditorFileDropRef.current = handleEditorFileDrop;
 
@@ -242,7 +242,7 @@ export function useEditorFileDrop({
     } finally {
       setImporting(false);
     }
-  }, [t]);
+  }, [t, activeItemRef, editorViewRef]);
 
   // A pasted image is a drop at the caret: same guard, same upload, same embed.
   const handleEditorImagePaste = useCallback((images: File[], view: EditorView, pos: number) => {

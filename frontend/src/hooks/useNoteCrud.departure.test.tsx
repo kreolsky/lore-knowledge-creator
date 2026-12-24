@@ -23,7 +23,7 @@ import { useNoteChatStore } from '../store/note-chat-store';
 import type { Document, Project } from '../types';
 
 function Host() {
-  useNoteCrud({ highlightNote: () => {} });
+  useNoteCrud();
   return null;
 }
 

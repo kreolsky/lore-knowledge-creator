@@ -63,7 +63,7 @@ class TestMalformedJsonProjectWS:
         """Sending non-JSON on project WS returns an error message, not silent drop."""
         pid, doc_id, admin_token, _, _, _ = collab_project
         with sync_app.websocket_connect(
-            project_collab_url(pid), cookies={"lore_session": admin_token}
+            project_collab_url(pid, admin_token), cookies={"lore_session": admin_token}
         ) as ws:
             ws.send_text("not valid json {{{")
             msg = json.loads(ws.receive_text())

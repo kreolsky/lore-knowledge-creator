@@ -35,7 +35,6 @@ interface Props {
   isStreaming: boolean;
   canSend: boolean;
   placeholder: string;
-  disabled?: boolean;
   /** Hard cap on the text (the public guest composer: the server refuses longer). */
   maxLength?: number;
   // Mic — omitted where no transcription endpoint is reachable (the public page):
@@ -61,6 +60,8 @@ interface Props {
   // Empty → not rendered.
   queued?: QueuedMessage[];
   onRemoveQueued?: (messageId: string) => void;
+  /** The queue strip's rendered height, for the host's list to reserve; must be stable. */
+  onQueueHeight?: (height: number) => void;
   // Set only while the host's message list is scrolled up past its stick threshold;
   // undefined hides the scroll-to-bottom button.
   onScrollToBottom?: () => void;
@@ -90,7 +91,6 @@ export function ChatComposer({
   isStreaming,
   canSend,
   placeholder,
-  disabled = false,
   maxLength,
   recording = false,
   transcribing = false,
@@ -106,6 +106,7 @@ export function ChatComposer({
   queued,
   dock,
   onRemoveQueued,
+  onQueueHeight,
   onScrollToBottom,
   topControls,
   leftControls,
@@ -113,6 +114,7 @@ export function ChatComposer({
   textareaRef,
 }: Props) {
   const { t } = useTranslation();
+  const stripAnchorRef = useRef<HTMLDivElement>(null);
   const compactLayout = useUIStore(s => s.compactLayout);
   const chatMode = useUIStore(selectChatMode);
   const { height: inputHeight, handleRef: dragHandleRef } = useVerticalDragResize({
@@ -209,7 +211,7 @@ export function ChatComposer({
         // queue sits below and lifts the button, they never overlap (operator requirement).
         // WHY: pointer-events-none on the column so its empty area does not swallow
         // clicks/wheel meant for the messages underneath; controls opt back in.
-        <div className="relative z-10 flex-shrink-0">
+        <div ref={stripAnchorRef} className="relative z-10 flex-shrink-0">
           <div className="absolute bottom-0 left-0 right-0 px-3 pb-2 flex flex-col items-end gap-2 pointer-events-none">
             {voiceFirst ? (
               // WHY the mic centred and the jump button pinned right in ONE row: both
@@ -224,8 +226,8 @@ export function ChatComposer({
               </div>
             ) : onScrollToBottom && <ScrollToBottomButton onClick={onScrollToBottom} />}
             {queued && onRemoveQueued && (
-              <div className="self-stretch pointer-events-auto">
-                <QueuedChips queued={queued} onRemove={onRemoveQueued} />
+              <div className="self-stretch">
+                <QueuedChips queued={queued} onRemove={onRemoveQueued} onHeight={onQueueHeight} anchorRef={stripAnchorRef} />
               </div>
             )}
           </div>
@@ -264,7 +266,6 @@ export function ChatComposer({
               onKeyDown={onKeyDown}
               onPaste={onPaste}
               placeholder={placeholder}
-              disabled={disabled}
               maxLength={maxLength}
               highlight={highlight}
               rows={voiceFirst ? 1 : compactLayout ? 2 : undefined}
@@ -297,11 +298,11 @@ export function ChatComposer({
           {/* WHY: on the phone the bottom row keeps only the selectors — the mic floats
               and send sits beside the field. */}
           {voiceFirst && leftControls && (
-            <div className="px-3 pb-3 flex-shrink-0 flex items-center gap-2">{leftControls}</div>
+            <div className="px-3 pb-3 flex-shrink-0 flex items-center gap-1">{leftControls}</div>
           )}
           {!voiceFirst && <div className="px-3 pb-3 flex-shrink-0">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex-1 min-w-0 flex items-center gap-2">
+              <div className="flex-1 min-w-0 flex items-center gap-1">
                 {leftControls}
               </div>
               <div className="flex items-center gap-1 shrink-0">

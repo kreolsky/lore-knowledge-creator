@@ -83,9 +83,6 @@ interface Props {
    * frameless rows (pre-harness / abnormal turns) — those render from the
    * row's own fields as before. */
   nodes?: TurnNodeLike[];
-  /** True when this bubble is the last entry in the active path. Forwarded to
-   *  the segment timeline (the running plate / halt card may want it). */
-  isLast?: boolean;
   // ARCH: AI (non-note) chats have no branching — Edit/Delete/Fork/Regenerate are
   // hidden. Computed once by MessageList and passed in to avoid a per-bubble
   // sessions.find() on every render.

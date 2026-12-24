@@ -1,5 +1,5 @@
 """Gateway-only tool declarations — the MCP-surface tools with no Tool-API
-route and no agent-surface presence (init, get_file, get_artifact_source,
+route and no agent-surface presence (init, get_skill, get_file, get_artifact_source,
 upload_artifact, attach_file, reprocess_file, preview_extractor). MCP is a
 CLIENT of the registry: its tool list and call routing read THIS table like every other surface.
 
@@ -14,6 +14,7 @@ from agent_tools.specs.gateway import (
     ATTACH_FILE_TOOL,
     GET_ARTIFACT_SOURCE_TOOL,
     GET_FILE_TOOL,
+    GET_SKILL_TOOL,
     INIT_TOOL,
     PREVIEW_EXTRACTOR_TOOL,
     REPROCESS_FILE_TOOL,
@@ -25,6 +26,11 @@ _MCP = frozenset({"mcp"})
 register(ToolEntry(
     spec=INIT_TOOL, request_model=None,
     handler_path="mcp_gateway.gateway_tools:tool_init",
+    surfaces=_MCP,
+))
+register(ToolEntry(
+    spec=GET_SKILL_TOOL, request_model=None,
+    handler_path="mcp_gateway.gateway_tools:tool_get_skill",
     surfaces=_MCP,
 ))
 register(ToolEntry(

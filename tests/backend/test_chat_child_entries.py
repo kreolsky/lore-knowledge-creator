@@ -39,7 +39,7 @@ class _Resp:
         self._body = body
         self.text = body if isinstance(body, str) else str(body)
 
-    def json(self):
+    def json(self, **_kw):
         if isinstance(self._body, str):
             raise ValueError("not json")
         return self._body

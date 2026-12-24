@@ -21,8 +21,6 @@ interface DateFieldProps {
   min?: string;
   max?: string;
   ariaLabel: string;
-  /** Layout only (width / flex / margin), as for FieldInput. */
-  className?: string;
 }
 
 const DAY_MS = 86_400_000;
@@ -58,7 +56,7 @@ function gridDays(first: number): number[] {
   return Array.from({ length: 42 }, (_, i) => first + (i - lead) * DAY_MS);
 }
 
-export function DateField({ value, onChange, min, max, ariaLabel, className }: DateFieldProps) {
+export function DateField({ value, onChange, min, max, ariaLabel }: DateFieldProps) {
   const { t, language } = useTranslation();
   const [text, setText] = useState(value);
   const [shownValue, setShownValue] = useState(value);
@@ -91,7 +89,7 @@ export function DateField({ value, onChange, min, max, ariaLabel, className }: D
   const viewMonth = new Date(view).getUTCMonth();
 
   return (
-    <div className={`flex items-center ${className ?? ''}`.trim()}>
+    <div className="flex items-center">
       <FieldInput
         value={text}
         onChange={onText}

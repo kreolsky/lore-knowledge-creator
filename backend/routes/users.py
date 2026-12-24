@@ -6,9 +6,11 @@
 # and scope a moderator's rows to moderator_id = <self>.
 """
 
+import asyncio
 from uuid import uuid4
 
 import mcp_servers
+import page_connections
 import user_secrets
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
@@ -119,7 +121,7 @@ async def _collect_admin_field_updates(
     return updates
 
 
-def _manager_field_updates(body: UpdateUserAdmin) -> dict:
+async def _manager_field_updates(body: UpdateUserAdmin) -> dict:
     """MANAGER_FIELDS (name/email/password/tier) → write set (password → password_hash)."""
     updates: dict = {}
     if body.name is not None:
@@ -127,7 +129,7 @@ def _manager_field_updates(body: UpdateUserAdmin) -> dict:
     if body.email is not None:
         updates["email"] = body.email
     if body.password is not None:
-        updates["password_hash"] = hash_secret(body.password)
+        updates["password_hash"] = await asyncio.to_thread(hash_secret, body.password)
     if body.tier is not None:
         updates["tier"] = body.tier
     return updates
@@ -224,7 +226,7 @@ async def list_users(
     """List active users — admin sees all (?role= filters for the moderator select);
     a moderator sees only their own group."""
     sql = (
-        "SELECT id, name, email, role, user_facts, timezone, created_by, moderator_id, "
+        "SELECT id, name, email, role, timezone, created_by, moderator_id, "
         "tier, created_at, token_version, updated_at FROM users WHERE deleted_at IS NONE"
     )
     params: dict = {"limit": limit, "offset": offset}
@@ -292,9 +294,8 @@ async def create_user_admin(body: CreateUserAdmin, manager: dict = Depends(requi
     record = await create_record("users", uid, {
         "name": body.name,
         "email": body.email,
-        "password_hash": hash_secret(body.password),
+        "password_hash": await asyncio.to_thread(hash_secret, body.password),
         "role": role,
-        "user_facts": "",
         # Capability tier (see SYSTEM: capability-tiers): kept from the body for a
         # moderator's create too (no ceiling); None → the schema default 'ai'.
         "tier": body.tier or "ai",
@@ -309,17 +310,15 @@ async def create_user_admin(body: CreateUserAdmin, manager: dict = Depends(requi
 
 @router.put("/api/users/{user_id}")
 async def update_user(user_id: str, body: UpdateUser, current_user: dict = Depends(get_current_user), db: AsyncSurreal = Depends(get_db)):
-    """Update user's personal facts and/or auto-detected timezone. Users can only edit their own."""
+    """Update the user's auto-detected timezone. Users can only edit their own."""
     if user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="Cannot edit another user")
     updates: dict = {}
-    if body.user_facts is not None:
-        updates["user_facts"] = body.user_facts
     if body.timezone is not None:
         updates["timezone"] = body.timezone
     if not updates:
         raise HTTPException(status_code=400, detail="Nothing to update")
-    # NOTE: set_clause keys are hardcoded ("user_facts", "timezone"), not user input — safe from injection
+    # NOTE: set_clause keys are hardcoded ("timezone"), not user input — safe from injection
     set_clause = build_set_clause(updates) + ", updated_at = time::now()"
     rows = await db.query(
         f"UPDATE type::record('users', $id) SET {set_clause} RETURN AFTER",
@@ -346,7 +345,7 @@ async def patch_user_admin(user_id: str, body: UpdateUserAdmin, current_user: di
         updates = await _collect_admin_field_updates(db, target, body, current_user, user_id)
     except _GroupNotEmpty as exc:
         return _group_not_empty(exc.moderator_uid, exc.n)
-    updates.update(_manager_field_updates(body))
+    updates.update(await _manager_field_updates(body))
     if not updates:
         raise HTTPException(status_code=400, detail="Nothing to update")
     row = await _apply_user_updates(db, user_id, updates)
@@ -407,6 +406,7 @@ async def delete_user(user_id: str, current_user: dict = Depends(require_user_ma
     # ciphertext included.
     # Why: nothing can spend a deleted user's keys, so a row kept past the
     # account is only a credential left in the database and its dumps.
+    await page_connections.delete_for_user(db, user_id)
     await user_secrets.delete_user_rows(db, user_id)
     # The user's per-server toggle marks die with the account: a dead uid in
     # a server's disabled_by is unremovable noise (SYSTEM: mcp-servers).

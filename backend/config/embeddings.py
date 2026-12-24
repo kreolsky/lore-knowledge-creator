@@ -70,9 +70,8 @@ RETRIEVAL_CHUNK_MAX_CHARS = setting(
          "indexing. Bigger = fewer, broader chunks: each hit carries more "
          "context but matches less precisely and spends more of the search "
          "budget; smaller = sharper but more fragmented hits. Applies only to "
-         "documents re-chunked after the change — on their next edit, or all "
-         "at once via Admin → Embeddings → Rebuild index, then Embed now. "
-         "Reset does not undo chunks already rebuilt. The score floor in "
+         "documents re-chunked after the change — on their next edit. "
+         "Setting it back does not undo chunks already rebuilt. The score floor in "
          "Embedding calibration was measured at 3000. A value above the "
          "embedding input ceiling is capped at the ceiling.",
 )

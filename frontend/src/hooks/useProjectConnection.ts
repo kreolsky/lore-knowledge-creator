@@ -14,6 +14,7 @@ import { clearProjectRecordings } from '../utils/recording-cache';
 import { useChatStore } from '../store/chat-store';
 import { dispatchChatFrame } from '../store/chat-store/streaming';
 import { clearRunningSessions } from '../store/chat-store/inbox-slice';
+import { emit } from '../events';
 import { t } from '../i18n';
 
 interface UseProjectConnectionParams {
@@ -89,6 +90,7 @@ export function useProjectConnection({ projectId }: UseProjectConnectionParams) 
         // clears (inbox-slice.ts owns the ruling).
         clearRunningSessions(patch => useChatStore.setState(patch));
         void useChatStore.getState().resyncOpenHarnessTurn();
+        emit('project-ws-resync');
       },
       onStatusChange: () => {},
       onError: (msg) => useAppStore.getState().showToast(msg, 'error'),

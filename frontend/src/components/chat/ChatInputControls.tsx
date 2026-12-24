@@ -259,7 +259,7 @@ export function ComposerLeftControls({ m, isStreaming }: SlotProps) {
         checked={m.autoApply}
         onChange={m.handleAutoApplyToggle}
         label={t('chatAutoApply')}
-        className="text-text-muted"
+        className="ml-1 text-text-muted"
         disabled={!m.canAgent || isStreaming}
         title={!m.canAgent && m.accessLevel === 'full' && !m.agentAvailable
           ? (m.agentUnavailableReason ?? t('chatAgentDisabledReason'))

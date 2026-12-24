@@ -18,7 +18,7 @@ export type ThemeSlice = Pick<
   UIState,
   | 'theme' | 'colorOverrides' | 'language' | 'panelWidths' | 'splitRatio' | 'globalPrefsLoaded'
   | 'showArchived' | 'adminSectionTab' | 'cabinetSectionTab' | 'sidebarPinned' | 'chatsSidebarPinned'
-  | 'setTheme' | 'setLanguage' | 'setPanelWidth' | 'setSplitRatio' | 'getSplitRatio' | 'loadGlobalPrefs'
+  | 'setTheme' | 'setLanguage' | 'setPanelWidth' | 'setSplitRatio' | 'loadGlobalPrefs'
   | 'setShowArchived' | 'setAdminSectionTab' | 'setCabinetSectionTab' | 'setSidebarPinned' | 'setChatsSidebarPinned'
   | 'setColorOverride' | 'replaceColorOverrides' | 'flushColorSave'
   | 'soundPreset' | 'setSoundPreset'
@@ -161,7 +161,6 @@ export function createThemeSlice(set: UISet, get: UIGet): ThemeSlice {
       set({ splitRatio: clamped });
       get().saveGlobalPrefsNow();
     },
-    getSplitRatio: () => get().splitRatio,
     // Persists on _global (setShowArchived → saveGlobalPrefsNow).
     setShowArchived: (showArchived) => { set({ showArchived }); get().saveGlobalPrefsNow(); },
     // Admin section pref — same persistence route as showArchived (per-user _global).

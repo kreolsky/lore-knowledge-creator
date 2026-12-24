@@ -270,8 +270,7 @@ async def _on_access_changed(project_id: str, user_id: str | None, access: str |
                 if await get_doc_project_id(session.entity_id) != project_id:
                     continue
             notified = 0
-            # Sequential per session (shared SurrealDB connection — no gather),
-            # one recompute per client; the count keeps the fan-out observable.
+            # One recompute per client; the count keeps the fan-out observable.
             for client in list(session.clients.values()):
                 level = await recompute_project_access(project_id, client.user_id)
                 await _notify_user_access(session, client, level)

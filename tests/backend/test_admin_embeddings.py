@@ -1,6 +1,5 @@
-"""API tests for admin embeddings endpoints — stats, embed-missing, reset, status."""
+"""API tests for admin embeddings endpoints — stats, embed-missing, index-chats."""
 
-import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -10,23 +9,6 @@ from enqueue_recorder import EnqueueRecorder
 from helpers import dim_vec
 
 from db import get_db
-
-
-async def _cancel_running_task():
-    """Cancel any running background embed task so the next test can start fresh."""
-    import routes.admin_embeddings as mod
-    task = mod._embed_task
-    if task and not task.done():
-        try:
-            task.cancel()
-            try:
-                await task
-            except (asyncio.CancelledError, Exception):
-                pass
-        except RuntimeError:
-            pass
-    mod._embed_task = None
-    mod._embed_progress = {"running": False, "operation": "embedding", "processed": 0, "total": 0, "errors": 0}
 
 
 @pytest.mark.asyncio
@@ -221,7 +203,6 @@ async def test_embed_missing_scoped_to_one_project(client, admin_user, project_w
     was a deliberate act rather than a routine repair (plan 1785964800000, Backfill).
     The filter is what makes "re-embed this project" an ordinary operation.
     """
-    await _cancel_running_task()
     pid, _idx, _uid = project_with_doc
     await _seed_doc(pid, "embmiss-mine-1")
     await _seed_doc("embmiss-other-project", "embmiss-theirs-1")
@@ -241,7 +222,6 @@ async def test_embed_missing_retries_a_failed_document(client, admin_user, proje
     marked failed forever with stale chunks and nothing to pick it up. Retrying is the
     whole point of recording the status.
     """
-    await _cancel_running_task()
     pid, _idx, _uid = project_with_doc
     await _seed_doc(pid, "embmiss-failed-1", status="failed", with_chunk=True)
     await _seed_doc(pid, "embmiss-ok-1", status="ok", with_chunk=True)
@@ -250,64 +230,6 @@ async def test_embed_missing_retries_a_failed_document(client, admin_user, proje
 
     assert "embmiss-failed-1" in ids, "a failed document is never retried"
     assert "embmiss-ok-1" not in ids, "an embedded, healthy document was re-embedded"
-
-
-@pytest.mark.asyncio
-async def test_status_during_embed(client, admin_user, project_with_doc):
-    """Status endpoint returns running state."""
-    _, token = admin_user
-    resp = await client.get(
-        "/api/admin/embeddings/status",
-        cookies={"lore_session": token},
-    )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert "running" in data
-    assert "processed" in data
-    assert "total" in data
-    assert "operation" in data
-
-
-async def _await_reset_done(timeout: float = 10) -> None:
-    """Wait for the reset background task to finish (it swallows batch errors).
-
-    Shield so a wait_for timeout cancels the wait, not the task itself.
-    """
-    import routes.admin_embeddings as mod
-
-    task = mod._embed_task
-    if task and not task.done():
-        await asyncio.wait_for(asyncio.shield(task), timeout)
-
-
-@pytest.mark.asyncio
-async def test_reset_docs(client, admin_user, project_with_doc):
-    """Reset deletes every doc_chunks row — the COUNT reaching 0 is the acceptance.
-
-    # INVARIANT: reset's batch DELETE matches by bare id through the
-    # record-targeted form. Why: SurrealDB never equates a record id with its string form,
-    # so a string-form predicate still answers {started: true} while deleting
-    # nothing — {started} alone is never acceptance for reset.
-    # Kept meaningful by test_reset_string_form_predicate_deletes_nothing.
-    """
-    await _cancel_running_task()
-    pid, _idx, _uid = project_with_doc
-    await _seed_doc(pid, "reset-docs-1", with_chunk=True)
-    db = await get_db()
-    rows = await db.query("SELECT count() AS c FROM doc_chunks GROUP ALL")
-    assert rows and rows[0]["c"] >= 1, "seeded chunk is missing before reset"
-
-    resp = await client.post(
-        "/api/admin/embeddings/reset-docs",
-        json={},
-        cookies={"lore_session": admin_user[1]},
-    )
-    assert resp.status_code == 200
-    assert resp.json()["started"] is True
-    await _await_reset_done()
-
-    rows = await db.query("SELECT count() AS c FROM doc_chunks GROUP ALL")
-    assert (rows[0]["c"] if rows else 0) == 0, "reset left chunks behind"
 
 
 @pytest.mark.asyncio

@@ -73,6 +73,22 @@ class ToolHttpRequest(BaseModel):
     apply: ToolApply = ToolApply.confirm
 
 
+class PageDataSource(BaseModel):
+    """One address an html page may load, and the caller's key it uses."""
+
+    secret: str = Field(min_length=1, max_length=64)
+    address: str = Field(min_length=8, max_length=2048)
+
+
+class ToolConnectPageData(BaseModel):
+    """`connect_page_data` body. `apply` is the chat's auto mode, injected by
+    the driver; the handler ignores it: the card is always shown."""
+
+    document_id: str
+    sources: list[PageDataSource] = Field(min_length=1, max_length=10)
+    apply: ToolApply = ToolApply.confirm
+
+
 class ToolSandboxRunStatus(BaseModel):
     """Args for `sandbox_run_status` — poll a detached run.
 

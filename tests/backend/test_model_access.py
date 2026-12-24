@@ -61,7 +61,7 @@ def gateway(monkeypatch, http_pool):
 async def _user(uid: str, name: str, role: str, moderator_id: str | None = None) -> str:
     await create_record("users", uid, {
         "name": name, "email": f"{uid}@test.com", "password_hash": hash_secret("p"),
-        "role": role, "user_facts": "", "moderator_id": moderator_id,
+        "role": role, "moderator_id": moderator_id,
     })
     return make_token(uid, name, role, f"{uid}@test.com")
 

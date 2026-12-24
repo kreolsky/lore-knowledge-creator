@@ -3,7 +3,9 @@ import { apiClient } from '../../api/client';
 import { useAppStore } from '../app-store';
 import { t } from '../../i18n';
 import type { ChatState, Set, Get } from './types';
+import { INITIAL_CHAT_STATE } from './initial-state';
 import { clearChatCaches } from './reset-registry';
+import { getLogoutEpoch } from '../logout-handlers';
 import { sendTelemetry } from '../../telemetry/telemetry';
 import { createPendingImagesSlice } from './pending-images';
 
@@ -69,8 +71,14 @@ export function createMiscSlice(set: Set, get: Get): MiscSlice {
 
     async loadModels() {
       if (get().modelsLoaded) return;
+      // WHY: the sign-out reset re-runs the mounted header's load effect; its 401 would
+      // reload the page under the sign-in form.
+      if (!useAppStore.getState().currentUser) return;
+      // WHY: the list is per user — a reply that outlives a sign-out is the previous user's.
+      const epoch = getLogoutEpoch();
       try {
         const data = await apiClient.get('/chat/models');
+        if (epoch !== getLogoutEpoch()) return;
         // L1: the shared attachment budget now lives
         // in app-store (single source for AI-chat + note-chat). loadModels stays in
         // chat-store (it also loads models/defaultModel/agent flags).
@@ -104,6 +112,7 @@ export function createMiscSlice(set: Set, get: Get): MiscSlice {
           modelsLoaded: true,
         });
       } catch {
+        if (epoch !== getLogoutEpoch()) return;
         useAppStore.getState().showToast(t('failedToLoadModels'), 'error');
       }
     },
@@ -154,47 +163,7 @@ export function createMiscSlice(set: Set, get: Get): MiscSlice {
       // Each cache owner registers its own clear() at module
       // load (see reset-registry.ts) — adding a future cache needs no edit here.
       clearChatCaches();
-      set({
-        sessions: [],
-        activeSessionId: null,
-        documentId: null,
-        messages: [],
-        messagesLoading: false,
-        messagesError: false,
-        chatScopeLoading: false,
-        forks: [],
-        pendingScroll: null,
-        streaming: null,
-        // The assembler's published timeline — the registry handler above
-        // cleared the engine/feed state itself (conversation-feed.ts).
-        conversation: [],
-        turnRows: {},
-        sessionRows: {},
-        turnStartSeq: null,
-        todos: null,
-        subagentCatalog: [],
-        // The child run view too — the registry handler dropped its feed.
-        childView: null,
-        pendingImages: [],
-        pendingImageMeta: {},
-        pendingFiles: [],
-        // Shared composer draft — logout hygiene: the prior user's draft must
-        // never render after a same-tab re-login.
-        draft: '',
-        // The active chat's queue view — the queue itself lives in dsh.
-        inboxQueue: [],
-        dshRunning: false,
-        // Per-session working set — logout hygiene, same as the queue above.
-        runningSessions: new Set(),
-        liveSend: null,
-        ghostAgentAuto: false,
-        ghostUnindexed: false,
-        ghostSystemPromptId: null,
-        ghostModel: '',
-        ghostReasoningEffort: null,
-        memoryPersonaIds: new Set(),
-        memoryPersonasProject: null,
-      });
+      set(INITIAL_CHAT_STATE);
     },
   };
 }

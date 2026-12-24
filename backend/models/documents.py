@@ -69,6 +69,15 @@ class DocumentBatchRequest(BaseModel):
     ids: list[str] = Field(max_length=200)
 
 
+class PageQueryRequest(BaseModel):
+    """POST …/documents/{id}/data body — a query the page declares, by name,
+    and the values of its variables. No url: the server reads that from the
+    page. The values are checked where they are used, so that a bad one is a
+    refusal with a code (backend/page_connections.fill_variables)."""
+    name: str
+    vars: dict[str, object] = Field(default_factory=dict)
+
+
 class CreateCheckpoint(BaseModel):
     document_id: str
     content: str | None = None

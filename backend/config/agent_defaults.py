@@ -84,13 +84,6 @@ AGENT_DEFAULT_CHAT_RECALL_MAX = setting(
 )
 
 _section("memory", "Auto-recall query")
-AGENT_DEFAULT_CHAT_RECALL_QUERY = setting(
-    "AGENT_DEFAULT_CHAT_RECALL_QUERY", str, default="message", choices=("message", "context", "model"),
-    label="Auto-recall query",
-    help="message = the user's message is searched as is; context = the message plus the "
-         "previous user message; model = CHAT_RECALL_QUERY_MODEL rewrites the exchange into one "
-         "query (or none for «спасибо»). Without that model, model mode warns and searches the message.",
-)
 CHAT_RECALL_QUERY_MODEL = setting(
     "CHAT_RECALL_QUERY_MODEL", str, default="",
     label="Auto-recall query model",
@@ -99,16 +92,15 @@ CHAT_RECALL_QUERY_MODEL = setting(
          "model: empty = model mode warns and searches the message as is. Runs inside the "
          "6 s model-mode recall bound (3 s in the other modes).",
 )
+AGENT_DEFAULT_CHAT_RECALL_QUERY = setting(
+    "AGENT_DEFAULT_CHAT_RECALL_QUERY", str, default="message", choices=("message", "context", "model"),
+    label="Auto-recall query",
+    help="message = the user's message is searched as is; context = the message plus the "
+         "previous user message; model = CHAT_RECALL_QUERY_MODEL rewrites the exchange into one "
+         "query (or none for «спасибо»). Without that model, model mode warns and searches the message.",
+)
 
 _section("memory", "Topic labelling")
-# WHY: memory on by default makes every chat with history eligible for topic
-# labelling at once; the window bounds that backlog — an older chat is labelled
-# again once it gets a new message, and its existing toc is still read.
-CHAT_TOPICS_BACKFILL_DAYS = setting(
-    "CHAT_TOPICS_BACKFILL_DAYS", int, default=14, min=1, max=3650,
-    label="Topic labelling window, days",
-    help="Chats whose last message is older than this are not labelled into topics.",
-)
 # WHY no per-user model gate when set (operator ruling 2026-12-21 — the labeller
 # model is the admin's choice): every chat is labelled with it as a system consumer,
 # byok chats included, on the instance key; empty = the model the chat ran on,
@@ -120,4 +112,12 @@ CHAT_TOPICS_MODEL = setting(
          "on (the default chat model when unrecorded); a user's own connection or a "
          "model the user lost is then not labelled. Set = every chat is labelled with "
          "it on the instance key.",
+)
+# WHY: memory on by default makes every chat with history eligible for topic
+# labelling at once; the window bounds that backlog — an older chat is labelled
+# again once it gets a new message, and its existing toc is still read.
+CHAT_TOPICS_BACKFILL_DAYS = setting(
+    "CHAT_TOPICS_BACKFILL_DAYS", int, default=14, min=1, max=3650,
+    label="Topic labelling window, days",
+    help="Chats whose last message is older than this are not labelled into topics.",
 )

@@ -150,7 +150,7 @@ async def _make_owned_project_with_full_member(test_db, owner_uid, member_uid):
     for uid, email in ((owner_uid, "owner@vis.com"), (member_uid, "member@vis.com")):
         await create_record("users", uid, {
             "name": uid, "email": email, "password_hash": hash_secret("x"),
-            "role": "user", "user_facts": "",
+            "role": "user",
         })
     await create_record("projects", pid, {
         "name": "Vis Project", "status": "active", "project_context": "",

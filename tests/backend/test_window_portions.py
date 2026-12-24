@@ -76,7 +76,7 @@ async def _make_ref(test_db, project_id, host_id, slug, *, chars, created_at):
 # ─── HTTP tool-api helpers (real Pi surface) ────────────────────────────────
 
 
-async def _make_agent_key(test_db, user_id, project_id, *, auto_apply=False):
+async def _make_agent_key(test_db, user_id, project_id, *, auto_apply=False, internal=True):
     from db import create_record
 
     token = "lore_" + secrets.token_hex(32)
@@ -85,7 +85,7 @@ async def _make_agent_key(test_db, user_id, project_id, *, auto_apply=False):
     await create_record("api_keys", key_id, {
         "user_id": user_id, "project_id": project_id, "document_id": "",
         "token_hash": token_hash, "label": "agent", "capabilities": ["agent"],
-        "auto_apply": auto_apply,
+        "auto_apply": auto_apply, "internal": internal,
     })
     return token
 

@@ -113,12 +113,13 @@ export function ChatEmptyList({ activeColor, titleQuery = '', footer }: ChatEmpt
     shiftOffset: RIGHT_PANEL_PREVIEW_SHIFT,
     getPopupLeft: chatMode ? getLeftPanelPopupLeft : getRightPanelPopupLeft,
   });
+  const { handleHover } = hover;
 
   const handleBodyHover = useCallback((sessionId: string, el: HTMLElement) => {
     setHoverKind('session');
     setHoverSessionId(sessionId);
-    hover.handleHover(el);
-  }, [hover.handleHover]);
+    handleHover(el);
+  }, [handleHover]);
 
   // Parent-label enter/leave only swap content (the pill enter owns positioning).
   // A ref-scoped chat's parent IS the reference → route to the shared reference preview

@@ -1,9 +1,8 @@
-"""Admin embeddings routes — stats, status, embed-missing, index-chats, reset."""
-# ARCH: embed-missing enqueues per-doc jobs via arq. reset uses inline background task.
+"""Admin embeddings routes — stats, embed-missing, index-chats."""
+# ARCH: embed-missing enqueues per-doc jobs via arq.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from chat_sessions.recall import schedule_chat_index
@@ -13,16 +12,13 @@ from pydantic import BaseModel
 from surrealdb import AsyncSurreal
 
 from auth import require_admin
-from db import get_db, validate_record_id
+from db import get_db
 from jobs import pool as jobs_pool
 from jobs.tasks.chat_index import indexing_state, pairs_with_work
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/embeddings", tags=["admin-embeddings"])
-
-_embed_task: asyncio.Task | None = None
-_embed_progress: dict = {"running": False, "operation": "embedding", "processed": 0, "total": 0, "errors": 0}
 
 
 # ARCH: every stats numerator is derived from ONE population — embedding_coverage
@@ -97,11 +93,6 @@ async def _chat_stats(db) -> dict:
         "pending_messages": sum(p[2] for p in pairs) if pairs is not None else None,
         "stale_chunks": sum(p[3] for p in pairs) if pairs is not None else None,
     }
-
-
-@router.get("/status")
-async def get_status(_: dict = Depends(require_admin)):
-    return _embed_progress
 
 
 class EmbedMissingRequest(BaseModel):
@@ -184,51 +175,4 @@ async def index_chats(_: dict = Depends(require_admin), db: AsyncSurreal = Depen
     for user_id, project_id, _, _ in pairs:
         await schedule_chat_index(user_id, project_id)
     return {"started": True, "count": len(pairs)}
-
-
-_RESET_BATCH_SIZE = 50
-_RESET_TABLES = {"doc_chunks"}
-
-
-@router.post("/reset-docs")
-async def reset_docs(_: dict = Depends(require_admin)):
-    global _embed_task
-    if _embed_task and not _embed_task.done():
-        return {"success": False, "error": "operation already running"}
-    _embed_task = asyncio.create_task(_run_reset("doc_chunks", "reset_docs"))
-    return {"started": True}
-
-
-async def _run_reset(table: str, operation: str) -> None:
-    global _embed_progress
-    if table not in _RESET_TABLES:
-        raise ValueError(f"Invalid table: {table}")
-    db = await get_db()
-    rows = await db.query(f"SELECT meta::id(id) AS id FROM {table}")
-    ids = [r["id"] for r in (rows or [])]
-    total = len(ids)
-    _embed_progress = {"running": True, "operation": operation, "processed": 0, "total": total, "errors": 0}
-
-    for i in range(0, total, _RESET_BATCH_SIZE):
-        if _embed_task and _embed_task.cancelled():
-            break
-        batch_ids = ids[i:i + _RESET_BATCH_SIZE]
-        safe_ids = [validate_record_id(rid) for rid in batch_ids]
-        try:
-            # WHY: matches by bare id through the record-targeted form, never
-            # `id IN` with "<table>:<id>" strings — SurrealDB never equates a
-            # record id with its string form, so the string form deleted nothing
-            # while the endpoint still answered {started: true}. Acceptance is
-            # the chunk count reaching 0, never {started} alone.
-            await db.query(
-                f"DELETE $ids.map(|$x| type::record('{table}', $x))",
-                {"ids": safe_ids},
-            )
-            _embed_progress["processed"] = min(i + _RESET_BATCH_SIZE, total)
-        except Exception:
-            logger.exception("Reset batch failed for %s", table)
-            _embed_progress["errors"] += len(batch_ids)
-            _embed_progress["processed"] = min(i + _RESET_BATCH_SIZE, total)
-
-    _embed_progress["running"] = False
 

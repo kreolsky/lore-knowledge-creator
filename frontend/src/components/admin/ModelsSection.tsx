@@ -17,7 +17,7 @@
  * a drop PUTs the full order, which every model picker follows.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { CenterHeading, FieldCheckbox, IconButton, SegmentedControl } from '../ui';
 import {
@@ -26,6 +26,7 @@ import {
 } from '../../api/admin';
 import { rowDropLine, useSiblingDragReorder, type SiblingDragAdapter } from '../../hooks/useSiblingDragReorder';
 import { useAppStore } from '../../store/app-store';
+import { useAdminListLoad } from '../../hooks/useAdminListLoad';
 import { useTranslation } from '../../i18n';
 import { serverRefusalDetail } from '../../utils/server-refusal-detail';
 import { groupLabel } from './GroupsSection';
@@ -70,7 +71,6 @@ export function ModelsSection() {
   const { t } = useTranslation();
   const [models, setModels] = useState<AdminModelAccess[] | null>(null);
   const [groups, setGroups] = useState<AdminGroup[]>([]);
-  const [loadFailed, setLoadFailed] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ id: string; text: string } | null>(null);
@@ -111,19 +111,11 @@ export function ModelsSection() {
   }), []);
   useSiblingDragReorder(listRef, models !== null, dragAdapter);
 
-  const reload = useCallback(async () => {
-    try {
-      const [m, g] = await Promise.all([listAdminModels(), listAdminGroups()]);
-      setModels(m);
-      setGroups(g);
-      setLoadFailed(false);
-    } catch {
-      setLoadFailed(true);
-      useAppStore.getState().showToast(tRef.current('adminListLoadFailed'), 'error');
-    }
-  }, []);
-
-  useEffect(() => { void reload(); }, [reload]);
+  const { loadFailed } = useAdminListLoad(async () => {
+    const [m, g] = await Promise.all([listAdminModels(), listAdminGroups()]);
+    setModels(m);
+    setGroups(g);
+  });
 
   const setRow = (id: string, row: Pick<AdminModelAccess, 'subjects' | 'parked'>) =>
     setModels(prev => prev?.map(m => (m.id === id ? { ...m, ...row } : m)) ?? prev);

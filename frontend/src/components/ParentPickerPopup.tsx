@@ -34,8 +34,6 @@ interface Props {
   onClose: () => void;
   /** Open above anchor instead of below (default: false) */
   above?: boolean;
-  /** Hide preview panel (default: false) */
-  hidePreview?: boolean;
   /**
    * Override the document list (default: the app store's documents). Used by
    * cross-project surfaces (AccessPanel move section) that feed the picker a
@@ -46,7 +44,7 @@ interface Props {
   noParentLabel?: string;
 }
 
-export function ParentPickerPopup({ doc, currentDocumentId, onMoved, anchorRect, onClose, above, hidePreview, documents: documentsProp, noParentLabel: noParentLabelProp }: Props) {
+export function ParentPickerPopup({ doc, currentDocumentId, onMoved, anchorRect, onClose, above, documents: documentsProp, noParentLabel: noParentLabelProp }: Props) {
   const { t } = useTranslation();
   const isRefMode = !doc;
   // Hook called unconditionally (rules-of-hooks); the prop merely overrides it.
@@ -130,7 +128,6 @@ export function ParentPickerPopup({ doc, currentDocumentId, onMoved, anchorRect,
       anchorRect={anchorRect}
       onClose={onClose}
       above={above}
-      hidePreview={hidePreview}
     />
   );
 }

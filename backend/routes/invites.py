@@ -15,6 +15,7 @@
 # claim burns it (fail-closed — the safe direction for a single-use credential).
 """
 
+import asyncio
 import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -139,9 +140,8 @@ async def _create_registered_user(db: AsyncSurreal, invite: dict, body: Register
     await create_record("users", uid, {
         "name": body.name,
         "email": body.email,
-        "password_hash": hash_secret(body.password),
+        "password_hash": await asyncio.to_thread(hash_secret, body.password),
         "role": "user",
-        "user_facts": "",
         # see SYSTEM: capability-tiers — copied from the invite (a mint without
         # one carries 'ai', the historical default).
         "tier": invite.get("tier") or "ai",

@@ -379,7 +379,7 @@ async def _inline_transclusions(content: str, project_id: str) -> str:
             rec = await fetch_one("documents", tid)
         return await _doc_embed_text(rec, project_id, tid)
 
-    # Resolve sequentially — these share the global Surreal connection (no gather).
+    # Each distinct target is resolved once.
     replacements: dict[str, str | None] = {}
     for m in EMBED_RE.finditer(content):
         target = m.group(2)

@@ -14,7 +14,7 @@
  * double-click start. No rounded corners (project convention).
  */
 
-import { memo, useRef } from 'react';
+import { memo } from 'react';
 import { Table, Trash2, Pencil, FileInput, Download } from 'lucide-react';
 import { useTranslation } from '../../i18n';
 import type { DocumentTableEntry } from '../editor/live-preview/table-document-ops';
@@ -36,8 +36,6 @@ interface TableBadgeProps {
   onRenameChange: (v: string) => void;
   onRenameCommit: (entry: DocumentTableEntry) => void;
   onRenameCancel: () => void;
-  onHover?: (entry: DocumentTableEntry, el: HTMLElement) => void;
-  onHoverLeave?: (e?: React.MouseEvent) => void;
 }
 
 export const TableBadge = memo(function TableBadge({
@@ -45,11 +43,9 @@ export const TableBadge = memo(function TableBadge({
   renamingId, renameValue,
   onSelect, onDelete, onInsert, onDownload,
   onStartRename, onRenameChange, onRenameCommit, onRenameCancel,
-  onHover, onHoverLeave,
 }: TableBadgeProps) {
   const { t } = useTranslation();
   const deleteAction = useArmedAction();
-  const cardRef = useRef<HTMLDivElement>(null);
 
   // Download CSV is read-only export — available to viewers too (not gated by canEdit).
   const downloadBtn = (
@@ -113,28 +109,24 @@ export const TableBadge = memo(function TableBadge({
       activeColor="blue"
       clickable
       onClick={() => onSelect(entry)}
-      onMouseEnter={() => { if (cardRef.current && onHover) onHover(entry, cardRef.current); }}
-      onMouseLeave={(e) => { if (onHoverLeave) onHoverLeave(e); }}
     >
-      <div ref={cardRef}>
-        <ListRow
-          body={entry.label || t('tableBadgeUntitled')}
-          bodyOverride={renamingId === entry.table_id ? (
-            <InlineRenameInput
-              className="ref-rename-input"
-              value={renameValue}
-              onChange={onRenameChange}
-              onCommit={() => onRenameCommit(entry)}
-              onCancel={onRenameCancel}
-            />
-          ) : undefined}
-          meta={`${entry.unreadable ? t('tableBadgeUnreadable') : `${entry.rows} × ${entry.cols}`}${entry.unlinked ? ` · ${t('tableBadgeUnlinked')}` : ''}`}
-          metaEmphasized={isActive}
-          metaIcon={<Table size={13} className="text-text-dim" />}
-          actions={<RowActions active={isActive} activeBackdrop="blue" menu={menu} />}
-          onBodyDoubleClick={canEdit ? (e) => { e.stopPropagation(); onStartRename(entry); } : undefined}
-        />
-      </div>
+      <ListRow
+        body={entry.label || t('tableBadgeUntitled')}
+        bodyOverride={renamingId === entry.table_id ? (
+          <InlineRenameInput
+            className="ref-rename-input"
+            value={renameValue}
+            onChange={onRenameChange}
+            onCommit={() => onRenameCommit(entry)}
+            onCancel={onRenameCancel}
+          />
+        ) : undefined}
+        meta={`${entry.unreadable ? t('tableBadgeUnreadable') : `${entry.rows} × ${entry.cols}`}${entry.unlinked ? ` · ${t('tableBadgeUnlinked')}` : ''}`}
+        metaEmphasized={isActive}
+        metaIcon={<Table size={13} className="text-text-dim" />}
+        actions={<RowActions active={isActive} activeBackdrop="blue" menu={menu} />}
+        onBodyDoubleClick={canEdit ? (e) => { e.stopPropagation(); onStartRename(entry); } : undefined}
+      />
     </ListPill>
   );
 });

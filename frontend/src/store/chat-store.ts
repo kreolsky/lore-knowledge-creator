@@ -10,6 +10,7 @@ import type { AttachSurface } from '../chat/attach-image';
 import { create } from 'zustand';
 import { trackActions } from '../telemetry/last-activity';
 import type { ChatState } from './chat-store/types';
+import { INITIAL_CHAT_STATE } from './chat-store/initial-state';
 import { createSessionsSlice } from './chat-store/sessions-slice';
 import { createMessagesSlice } from './chat-store/messages-slice';
 import { createBranchesSlice } from './chat-store/branches-slice';
@@ -24,81 +25,7 @@ import { publishTimelineReset } from './chat-store/conversation-feed';
 export { selectBranchPath } from './chat-store/tree';
 
 export const useChatStore = create<ChatState>((set, get) => ({
-  // — initial state —
-  sessions: [],
-  activeSessionId: null,
-  documentId: null,
-
-  messages: [],
-  messagesLoading: false,
-  messagesError: false,
-  chatScopeLoading: false,
-  // The ACTIVE session's switcher projection (branches-slice); cleared on
-  // every session switch and reset.
-  forks: [],
-  pendingScroll: null,
-
-  streaming: null,
-  // The dsh assembler's published timeline (SYSTEM: dsh-conversation) — see
-  // ChatState.conversation. Empty until a session's window is fed.
-  conversation: [],
-  turnRows: {},
-  sessionRows: {},
-  turnStartSeq: null,
-  todos: null,
-  // The subagent catalog fold ([] — the chat ran no child yet) and the child
-  // run view (null — the parent chat is shown); see ChatState.
-  subagentCatalog: [],
-  childView: null,
-
-  models: [],
-  visionModels: [],
-  toolModels: [],
-  structuredOutputModels: [],
-  // Per-model real context window (gateway context_length); populated by loadModels.
-  // {} until /models resolves (effectiveCap falls back).
-  contextWindows: {},
-  // The instance's context-length nudge dial (GET /chat/models `context_nudge`);
-  // null until /models resolves → no banner.
-  contextNudge: null,
-  // Per-model reasoning capability (plan reasoning-effort-selector); {} until
-  // /models resolves → no effort dropdown.
-  reasoning: {},
-  modelsLoaded: false,
-  defaultModel: '',
-  // maxAttachmentMb lives in app-store now (single-source, L1).
-  // WHY default false: pessimistic until loadModels confirms the agent service is up
-  // — keeps the Agent option disabled until a positive signal arrives.
-  agentAvailable: false,
-  agentUnavailableReason: null,
-
-  pendingInputFocus: false,
-  modelPickerOpen: false,
-  memoryPersonaIds: new Set(),
-  memoryPersonasProject: null,
-  pendingImages: [],
-  pendingImageMeta: {},
-  pressingImages: 0,
-  pendingFiles: [],
-  // SYSTEM: chat-draft — composer text held in-store (survives tab-switch unmount).
-  draft: '',
-
-  // The active chat's dsh inbox + status (inbox-slice).
-  inboxQueue: [],
-  dshRunning: false,
-  // Per-session working set (the chat list's running mark) — inbox-slice.ts.
-  runningSessions: new Set<string>(),
-  liveSend: null,
-
-  // Ghost overrides: defaults match createSession's no-opts path.
-  // There is no ghost mode: every AI chat is an agent chat.
-  ghostAgentAuto: false,
-  ghostUnindexed: false,
-  ghostSystemPromptId: null,
-  ghostModel: '',
-  ghostReasoningEffort: null,
-
-  // — slices —
+  ...INITIAL_CHAT_STATE,
   ...createSessionsSlice(set, get),
   ...createMessagesSlice(set, get),
   ...createBranchesSlice(set, get),
@@ -126,8 +53,7 @@ registerLogoutHandler(() => useChatStore.getState().reset());
 // PREVIOUS chat's timeline inside the new chat — stale content posing as
 // current. ONE watcher covers every session-change site — ghost exits,
 // delete, materialization, setActiveSession, the resolver branches — and
-// every future one; per-site wiring is what rotted (clearFeed had zero
-// production callers). Clears the STORE half only (publishTimelineReset):
+// every future one; per-site wiring is what rotted. Clears the STORE half only (publishTimelineReset):
 // the module engine is left alone — exiting mid-stream must not drop the old
 // chat's engine, whose still-arriving frames keep appending to it; the
 // engine switches lazily at the next ensureEngine, exactly as before.
@@ -152,5 +78,7 @@ useChatStore.subscribe((state, prevState) => {
 export const chatAttachSurface: AttachSurface = {
   getPending: () => useChatStore.getState().pendingImages,
   add: (dataUrl, meta) => useChatStore.getState().addPendingImage(dataUrl, meta),
-  pressing: delta => useChatStore.setState(s => ({ pressingImages: s.pressingImages + delta })),
+  // WHY the floor: a sign-out resets the counter while a press is still in flight; its
+  // late -1 must not hold the next user's count below zero.
+  pressing: delta => useChatStore.setState(s => ({ pressingImages: Math.max(0, s.pressingImages + delta) })),
 };

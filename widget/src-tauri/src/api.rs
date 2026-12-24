@@ -24,6 +24,13 @@ pub struct StatusResponse {
     pub content: Option<String>,
 }
 
+/// Why an upload failed, and whether repeating it can help.
+#[derive(Debug)]
+pub enum UploadError {
+    Retry(String),
+    Final(String),
+}
+
 impl WidgetApi {
     pub fn new(base_url: &str, token: &str) -> Self {
         Self {
@@ -36,12 +43,12 @@ impl WidgetApi {
         }
     }
 
-    pub async fn upload_audio(&self, audio_bytes: Vec<u8>, filename: &str) -> Result<UploadResponse, String> {
+    pub async fn upload_audio(&self, audio_bytes: Vec<u8>, filename: &str) -> Result<UploadResponse, UploadError> {
         let mime = if filename.ends_with(".ogg") { "audio/ogg" } else { "audio/m4a" };
         let part = multipart::Part::bytes(audio_bytes)
             .file_name(filename.to_string())
             .mime_str(mime)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| UploadError::Final(e.to_string()))?;
 
         let form = multipart::Form::new().part("file", part);
 
@@ -52,17 +59,24 @@ impl WidgetApi {
             .multipart(form)
             .send()
             .await
-            .map_err(|e| format!("Upload failed: {e}"))?;
+            .map_err(|e| {
+                let message = format!("Upload failed: {e}");
+                // A builder error is a malformed server address in the key.
+                if e.is_builder() { UploadError::Final(message) } else { UploadError::Retry(message) }
+            })?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
-            return Err(format!("Upload error {status}: {body}"));
+            let message = format!("Upload error {status}: {body}");
+            let refused = status.is_client_error() && !matches!(status.as_u16(), 408 | 429);
+            return Err(if refused { UploadError::Final(message) } else { UploadError::Retry(message) });
         }
 
         resp.json::<UploadResponse>()
             .await
-            .map_err(|e| format!("Parse error: {e}"))
+            // WHY: retried, because a Wi-Fi login page also answers 200 to everything.
+            .map_err(|e| UploadError::Retry(format!("Unexpected answer from the server: {e}")))
     }
 
     pub async fn poll_status(&self, reference_id: &str) -> Result<StatusResponse, String> {

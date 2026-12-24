@@ -558,6 +558,28 @@ describe('discardIfEmpty (explicit back/Esc)', () => {
     expect(useNoteChatStore.getState().discardIfEmpty('old1')).toBe(false);
   });
 
+  // TEST-WHY: data-loss — a late delete reply zeroed the next note's count, and leaving that note then deleted it.
+  it('does NOT delete the next note after a delete reply from the previous one lands during its load', async () => {
+    const row = (id: string) => ({ session_id: id, project_id: 'p1', document_id: 'd1', is_note: true, message_count: 1 }) as never;
+    useNoteChatStore.setState({
+      sessions: [row('a'), row('b')],
+      activeSessionId: 'a',
+      messages: [{ message_id: 'm-a', session_id: 'a', content: 'x' }] as never,
+    });
+    let finishDelete!: (v: unknown) => void;
+    (apiClient.delete as ReturnType<typeof vi.fn>).mockReturnValueOnce(new Promise(r => { finishDelete = r; }));
+    (apiClient.get as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('offline'));
+
+    const pending = useNoteChatStore.getState().deleteMessage('m-a');
+    useNoteChatStore.getState().setActiveSession('b');
+    finishDelete({ success: true });
+    await pending;
+    await vi.waitFor(() => expect(useNoteChatStore.getState().messagesLoading).toBe(false));
+
+    expect(useNoteChatStore.getState().discardIfEmpty('b')).toBe(false);
+    expect(useNoteChatStore.getState().sessions.map(s => s.message_count)).toEqual([1, 1]);
+  });
+
   it('deletes an existing note the server reports empty once loaded', () => {
     useNoteChatStore.setState({ sessions: [row(0) as never], activeSessionId: 'old1', messages: [], messagesLoading: false });
     expect(useNoteChatStore.getState().discardIfEmpty('old1')).toBe(true);

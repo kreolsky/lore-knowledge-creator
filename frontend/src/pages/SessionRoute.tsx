@@ -42,8 +42,8 @@
  * probe starts at the first commit. Every page below it (Dashboard, EditorRoutes —
  * which statically owns ProjectPage + DocumentPage and their editor graph — Admin,
  * Cabinet, PublicSharePage) stays lazy so the landing bundle never gains the editor
- * and the light authed surfaces (/projects list, /cabinet, /admin) never download
- * it either. A cold editor load must not suspend on the way: when the probe proves
+ * and /cabinet and /admin never download it either; the /projects list fetches it in
+ * the background once the list is loaded, because opening a project is what comes next. A cold editor load must not suspend on the way: when the probe proves
  * a session on an editor-shell URL, the module is loaded BEFORE the authed phase is
  * set and the phase carries it, so the spinner already on screen is the only frame
  * and the page's own fetches start as soon as the chunk arrives.
@@ -58,16 +58,18 @@ import { Layout } from '../components/Layout';
 import { Button, RouteLoading as RouteFrame } from '../components/ui';
 import { useTranslation } from '../i18n';
 import { isEditorShell } from '../utils/routing';
+import { editorForRoute } from '../utils/editor-chunk';
 
 const Dashboard = lazy(() => import('./Dashboard').then(m => ({ default: m.Dashboard })));
 const AdminPage = lazy(() => import('./AdminPage').then(m => ({ default: m.AdminPage })));
 const CabinetPage = lazy(() => import('./CabinetPage').then(m => ({ default: m.CabinetPage })));
 // The editor routes (/projects/:id, /docs/:id, legacy nested) are one statically
 // linked chunk with the whole editor graph — see EditorRoutes' ARCH. Lazy HERE
-// only so /projects, /cabinet and /admin never download it. This path serves a
+// only so /cabinet and /admin never download it, and /projects only in the background,
+// after its list (prefetchEditor). This path serves a
 // session that did not start on an editor URL; a cold editor load goes through
 // loadEditorForColdOpen and renders it only after that load failed.
-const EditorRoutes = lazy(() => import('./EditorRoutes').then(m => ({ default: m.EditorRoutes })));
+const EditorRoutes = lazy(editorForRoute);
 // Lazy: PublicSharePage pulls PublicEditor + CM6 render path; only the anonymous
 // branch needs it.
 const PublicSharePage = lazy(() => import('./PublicSharePage').then(m => ({ default: m.PublicSharePage })));
@@ -111,8 +113,8 @@ type Phase =
   | { kind: 'error' };
 
 /** The editor module for a session proven on an editor-shell URL, loaded before the
- *  authed phase commits; null elsewhere, so /projects, /cabinet and /admin never
- *  download the editor graph. Runs only after the probe's verdict: an anonymous
+ *  authed phase commits; null elsewhere, so /projects, /cabinet and /admin do not
+ *  wait for the editor graph. Runs only after the probe's verdict: an anonymous
  *  visitor is not charged for it.
  *  A failed chunk also yields null: the route then falls back to the lazy path,
  *  whose own rejection reaches the ErrorBoundary. The session verdict stays what
@@ -224,7 +226,10 @@ export function SessionRoute() {
                 DocumentPage statically linked), mounted behind ONE route element
                 so /projects/:id ↔ /docs/:id crossings are inner route changes
                 with no chunk boundary to suspend on. */}
-            <Route path="*" element={<Suspense fallback={<RouteLoading />}><Editor /></Suspense>} />
+            {/* WHY the key: the router navigates inside a transition, and React keeps the
+                old page on screen while an already shown boundary suspends. Without it the
+                project list stays, unresponsive, until the editor chunk arrives. */}
+            <Route path="*" element={<Suspense key="editor" fallback={<RouteLoading />}><Editor /></Suspense>} />
           </Routes>
         </Layout>
       </AuthGuard>

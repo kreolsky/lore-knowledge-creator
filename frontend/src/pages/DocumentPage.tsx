@@ -5,6 +5,7 @@ import { Editor } from '../components/Editor';
 import { SplitEditorLayout } from '../components/editor/SplitEditorLayout';
 import { TableFocusView } from '../components/editor/TableFocusView';
 import { PageLockScreen } from '../components/PageLockScreen';
+import { RouteLoading } from '../components/ui';
 import { selectOpenPageLockedBy, LOCK_PENDING } from '../utils/page-lock';
 import { isInSubtreeOf } from '../utils/document-hierarchy';
 import { useAppStore } from '../store/app-store';
@@ -26,6 +27,10 @@ import type { ChatSession, Document, Project, Reference } from '../types';
 
 // The path this page load entered on; cleared once its open is reported.
 let urlEntryPath: string | null = window.location.pathname;
+
+/** WHY: until the URL's document is committed the open is still in flight; the Editor would
+ *  show its "select a document" empty state for the whole load. */
+const DOCUMENT_LOADING = <RouteLoading className="flex-1 bg-bg" testId="document-loading" />;
 
 export function DocumentPage() {
   const { projectId, documentId } = useDocumentRoute();
@@ -224,19 +229,18 @@ export function DocumentPage() {
 
   const currentProject = useAppStore(s => s.currentProject);
   const currentDocument = useAppStore(s => s.currentDocument);
+  const currentProjectId = currentProject?.project_id;
+  const currentDocumentId = currentDocument?.document_id;
 
   useEvent('ws:extraction_error', useCallback(({ note_id: noteId, document_id: documentId }) => {
-    if (!currentProject || !currentDocument) return;
-    if (documentId !== currentDocument.document_id) return;
-    useNoteChatStore.getState().loadSessions(
-      currentProject.project_id,
-      currentDocument.document_id,
-    ).then(() => {
-      useNoteStore.getState().setActiveNoteThreadId(noteId, currentDocument.document_id);
+    if (!currentProjectId || !currentDocumentId) return;
+    if (documentId !== currentDocumentId) return;
+    useNoteChatStore.getState().loadSessions(currentProjectId, currentDocumentId).then(() => {
+      useNoteStore.getState().setActiveNoteThreadId(noteId, currentDocumentId);
       useNoteChatStore.getState().setActiveSession(noteId);
       useNoteChatStore.getState().setPendingInputFocus(true);
     });
-  }, [currentProject?.project_id, currentDocument?.document_id]));
+  }, [currentProjectId, currentDocumentId]));
 
   const lockedBy = useAppStore(selectOpenPageLockedBy);
   const openDocId = currentDocument?.document_id ?? documentId;
@@ -269,12 +273,11 @@ export function DocumentPage() {
 
   const currentReference = useAppStore(s => s.currentReference);
   const currentTable = useAppStore(s => s.currentTable);
-  const previewDocument = useAppStore(s => s.previewDocument);
   const snapshotPreview = useAppStore(s => s.snapshotPreview);
   const refOpenMode = readRefOpenMode(useDocState(currentDocument?.document_id ?? null), useUIStore(s => s.compactLayout));
 
   // WHY: split layout is shown only with a document AND a selected reference or
-  // focused table, and never during snapshot/document-preview (those own the full center
+  // focused table, and never during a snapshot preview (it owns the full center
   // via the single editor). Why: split-view spec — the right column appears only when a
   // reference OR a table is the focused secondary entity.
   // ARCH: a table focus keeps the document `<Editor>` mounted underneath (it owns the
@@ -283,10 +286,10 @@ export function DocumentPage() {
   // handle stays published with zero collab rejoin on open/back.
   const splitActive = refOpenMode === 'split' && !!currentDocument
     && (!!currentReference || !!currentTable)
-    && !previewDocument && !snapshotPreview;
+    && !snapshotPreview;
   const tableInSplit = splitActive && !!currentTable;
   const tableFocusCentered = !!currentTable && !!currentDocument
-    && !previewDocument && !snapshotPreview && !splitActive;
+    && !snapshotPreview && !splitActive;
 
   // INVARIANT(security): a PIN-gated page (own or ancestor lock) renders the LOCKING page's PIN screen and NO <Editor>.
   // Why: the editor mounting for a locked page is the page shown without the PIN.
@@ -308,11 +311,11 @@ export function DocumentPage() {
   // so the center is pinned to the document — otherwise Editor would swap it for the
   // reference. Tables are untouched: a focused table still centers as in 'center' mode.
   const panelPinsDocument = refOpenMode === 'panel' && !!currentDocument && !!currentReference
-    && !previewDocument && !snapshotPreview;
+    && !snapshotPreview;
 
   return (
     <div className="relative flex-1 flex overflow-hidden min-h-0 bg-bg">
-      {panelPinsDocument ? <Editor entity={currentDocument} role="primary" /> : <Editor />}
+      {panelPinsDocument ? <Editor entity={currentDocument} role="primary" /> : documentId && !currentDocument && !currentReference ? DOCUMENT_LOADING : <Editor />}
       {tableFocusCentered && (
         <div className="absolute inset-0 z-20 flex flex-col overflow-hidden bg-bg">
           <TableFocusView key={currentTable.table_id} table={currentTable} />

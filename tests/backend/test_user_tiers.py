@@ -32,7 +32,6 @@ async def _make_user(test_db, uid: str, tier: str, role: str = "user") -> str:
         "password_hash": hash_secret("tierpass"),
         "role": role,
         "tier": tier,
-        "user_facts": "",
     })
     return make_token(uid, uid, role, f"{uid}@test.com")
 

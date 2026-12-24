@@ -393,7 +393,7 @@ test('a pack tool in its short form is described short AND runs', async () => {
   const [first] = h.adapter.requests
   assert.ok(first, 'one request ran')
   const described = (first.tools ?? []).find((t: any) => (t.function?.name ?? t.name) === 'pack_tool') as any
-  assert.match(String(described?.function?.description ?? described?.description), /Load skill `pack-skill` first/,
+  assert.match(String(described?.function?.description ?? described?.description), /Skill `pack-skill` describes its arguments\. If that skill's text is already in this conversation, call this tool directly/,
     'the model sees the short form')
   assert.equal(await toolResultText('s-short', 'pack_tool'), 'pack ran',
     'the call of the rewritten definition reaches the tool, not `unknown tool`')

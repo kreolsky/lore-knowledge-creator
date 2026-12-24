@@ -61,9 +61,9 @@ class TestCrdtConvergence:
         pid, doc_id, admin_token, user_token, *_ = collab_project
 
         with sync_app.websocket_connect(
-            project_collab_url(pid), cookies={"lore_session": admin_token}
+            project_collab_url(pid, admin_token), cookies={"lore_session": admin_token}
         ) as a, sync_app.websocket_connect(
-            project_collab_url(pid), cookies={"lore_session": user_token}
+            project_collab_url(pid, user_token), cookies={"lore_session": user_token}
         ) as b:
             _join(a, doc_id)
             _recv(a, want_type="init")

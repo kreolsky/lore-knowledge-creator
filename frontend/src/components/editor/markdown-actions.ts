@@ -475,7 +475,6 @@ function createNote(view: EditorView): boolean {
     anchor: { ...relAnchor, quote: selectedText },
   }).then(session => {
     useNoteStore.getState().setActiveNoteThreadId(session.session_id, currentDocument.document_id);
-    useNoteStore.getState().setConnectedNoteId(session.session_id);
     useNoteChatStore.getState().setPendingInputFocus(true);
   }).catch(() => {
     useAppStore.getState().showToast(t('failedToCreateNote'), 'error');
@@ -716,7 +715,7 @@ const LAST_COLOR_KEY = 'lore:highlight-color';
 const DEFAULT_COLOR = '#ec883c';
 
 /* Highlight palette — single source for the toolbar swatches, the persisted
- * markup and DEFAULT_COLOR. WHY plain hex and not var(--color-highlight-N): the
+ * markup and DEFAULT_COLOR. WHY plain hex and not a CSS var(): the
  * color string is written INTO the document as `` `#ec883c text` `` inline code
  * and parsed back by the hex regexes in applyColorHighlight and in
  * live-preview/build-structural.ts — a var() string would change the document

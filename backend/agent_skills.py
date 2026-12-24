@@ -4,8 +4,10 @@ A skill is a document in the skills_folder subtree carrying YAML frontmatter
 (name / description / tools). The frontmatter parse + validation are the dsh
 harness's vocabulary: the PLUGIN parses the raw documents with the pinned
 library's grammar (harness-driver/plugin/src/skills.ts — the name grammar is
-its imported isSkillName). Python keeps the
-LOOKUP: which documents participate and their folder shape.
+its imported isSkillName). For the chat Python keeps the
+LOOKUP: which documents participate and their folder shape. The MCP gateway has
+no plugin on its path and parses the same documents itself
+(mcp_gateway/skills.py).
 
 Two document layers ride the turn payload RAW (the `skills` wire; the
 instance layers come from agent_config_load):
@@ -70,8 +72,30 @@ MAIN_EDIT_SKILL = "main-edit"
 #: override is written (routes/admin_skills).
 EMBED_SCHEMES_TOKEN = "{embed_schemes}"
 
-# WHY: ONE regex over the first `---` block, not a frontmatter parser. Python
-# parses no skill documents (the plugin owns the grammar for user-authored
+#: A passage of a skill body that is true only in the in-app chat (the open chat,
+#: attachments, personas, approval) stands between these two lines. The chat gets
+#: the passage without the lines; MCP gets neither. Both projections run on all
+#: three layers: the admin's override editor starts from the shipped text, so the
+#: lines get copied into instance rows.
+_CHAT_ONLY_BLOCK_RE = re.compile(
+    r"^<!-- chat-only -->[ \t]*\r?\n.*?^<!-- /chat-only -->[ \t]*(?:\r?\n|\Z)",
+    re.DOTALL | re.MULTILINE,
+)
+_CHAT_ONLY_LINE_RE = re.compile(r"^<!-- /?chat-only -->[ \t]*(?:\r?\n|\Z)", re.MULTILINE)
+
+
+def drop_chat_only_lines(text: str) -> str:
+    """`text` with the marker lines gone and the passages kept."""
+    return _CHAT_ONLY_LINE_RE.sub("", text)
+
+
+def drop_chat_only_blocks(text: str) -> str:
+    """`text` without its chat-only passages (and without an unpaired marker line)."""
+    return drop_chat_only_lines(_CHAT_ONLY_BLOCK_RE.sub("", text))
+
+
+# WHY: ONE regex over the first `---` block, not a frontmatter parser. This
+# module parses no skill documents (the plugin owns the grammar for user-authored
 # heads — see this module's header); this reads only the format save_skill
 # itself writes (`name: <value>` on its own line), so it is the writer
 # re-reading its own output, never a second parser that could disagree with
@@ -127,6 +151,15 @@ def project_embed_schemes(docs: list[dict]) -> list[dict]:
         doc if EMBED_SCHEMES_TOKEN not in (doc.get("content") or "")
         else {**doc, "content": doc["content"].replace(EMBED_SCHEMES_TOKEN, render_embed_schemes())}
         for doc in docs or []
+    ]
+
+
+def chat_skill_docs(docs: list[dict]) -> list[dict]:
+    """One layer as the in-app chat receives it: embed forms projected, chat-only
+    marker lines removed."""
+    return [
+        {**doc, "content": drop_chat_only_lines(doc.get("content") or "")}
+        for doc in project_embed_schemes(docs)
     ]
 
 

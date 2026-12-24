@@ -132,28 +132,38 @@ class FlushPipeline:
             # embeddings/search) and cell-link edits never rebuilt mention
             # edges (plan table-cell-mention-edges).
             current_tables = capture_tables_json(self.session.ydoc)
+            # INVARIANT(data-loss): clear the flag HERE, with no await since the reads.
+            # Why: an edit landing during the write sets it again for the next save;
+            # clearing after the write erases that mark, and the saved text stays old.
+            self.session._dirty = False
             if (
                 current_content.rstrip() == self._last_flushed_content.rstrip()
                 and current_tables == self._last_flushed_tables_json
             ):
-                self.session._dirty = False
                 return
             # WHY: bind db before the try — get_db() itself raises when the DB is
             # down (the primary degraded path), and the except handler passes db to
             # _handle_flush_failure. Without this, that handler hit UnboundLocalError
             # and the whole degraded/recovery signalling crashed instead of running.
             db = None
+            saved = False
             try:
-                db = await get_db()
                 # ARCH: the GFM read-model form — the ONE string both the row
                 # write and the mention rebuild parse. Anchor-form extraction
                 # is invisible to table-cell links.
+                # WHY before the first await: same moment as the baseline read above.
                 persisted_content = expand_tables(self.session.ydoc)
+                db = await get_db()
                 await self._flush_content_to_db(db, current_content, persisted_content)
                 await self._rebuild_mentions_if_needed(db, persisted_content)
-                recovery_msg = await self._handle_flush_success(current_content)
+                recovery_msg = await self._handle_flush_success(current_content, current_tables)
+                saved = True
             except Exception:
                 degraded_msg = await self._handle_flush_failure(db)
+            finally:
+                # WHY finally: a cancelled save skips `except` and still owes a retry.
+                if not saved:
+                    self.session._dirty = True
 
         if recovery_msg:
             await self.session.broadcast(recovery_msg)
@@ -293,21 +303,20 @@ class FlushPipeline:
         self._last_edge_pairs = new_pairs
         self._last_external_urls = new_urls
 
-    async def _handle_flush_success(self, content: str) -> dict | None:
+    async def _handle_flush_success(self, content: str, tables_json: str) -> dict | None:
         """Reset counters, emit content_flushed. Returns recovery broadcast if was degraded."""
         global _flush_pipeline_failures
         self._last_flushed_content = content
         # Advance the snapshot pacing gate only here (on success) — see
         # _snapshot_pace_ok: failed flushes must keep retrying on the 1s tick.
         self._last_flush_ok_monotonic = time.monotonic()
-        # WHY: cache the tables state captured on THIS flush alongside the
-        # baseline text.
+        # WHY: cache the tables the caller read together with `content`, never a
+        # fresh capture: by now an edit may have landed during the write.
         # Why: the content-loss backup pairs _last_flushed_content with
         # _last_flushed_tables_json, so a destructive edit snapshots the BASELINE
-        # table state rather than the post-edit one. Captured from the same Y.Doc state as
+        # table state rather than the post-edit one. Read from the same Y.Doc state as
         # `content` to keep anchors ↔ table ids paired.
-        self._last_flushed_tables_json = capture_tables_json(self.session.ydoc)
-        self.session._dirty = False
+        self._last_flushed_tables_json = tables_json
         recovery_msg = None
         if self._degraded:
             recovery_msg = {"type": "save_recovered", "entity_id": self.session.entity_id}
@@ -369,6 +378,7 @@ class FlushPipeline:
             await record_telemetry_events([{
                 "category": "collab",
                 "kind": "flush_failure",
+                "user_id": "",
                 "project_id": self.session.project_id or None,
                 "entity_id": self.session.entity_id,
                 "detail": {"consecutive_failures": self._consecutive_flush_failures},

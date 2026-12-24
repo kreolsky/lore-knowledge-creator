@@ -23,6 +23,7 @@ import settings
 from agent_config_seed import is_help_doc_id
 from artifacts import is_artifact_row
 from markdown_chunker import Chunk, _breadcrumb_text, _chunk_hash, chunk_markdown
+from vector_purge import PURGE_BATCH, schedule_document_purge
 
 from config import EMBEDDING_CONCURRENCY
 from db import get_db, run_in_transaction
@@ -341,14 +342,24 @@ async def _mark_embed_ok(db, entity_id: str, last_error: str | None = None) -> N
         )
 
 
-async def _drop_all_chunks(db, entity_id: str) -> None:
-    """Content became empty: nothing to embed — clear stale chunks, mark ok."""
-    await db.query("DELETE doc_chunks WHERE document_id = $id", {"id": entity_id})
+async def _drop_all_chunks(db, entity_id: str, version: int) -> None:
+    """Content became empty: nothing to embed — make every chunk surplus, mark ok."""
+    # WHY the check: this branch runs on every flush of a document that never had
+    # any text; without it each flush would bump the version and post a job.
+    if await _read_existing_chunks(db, entity_id, version):
+        bumped = await db.query(
+            "UPDATE type::record('documents', $id) SET content_version = $next "
+            "WHERE (content_version ?? 0) = $ver RETURN VALUE content_version",
+            {"id": entity_id, "ver": version, "next": version + 2},
+        )
+        if not bumped:
+            return  # another embed writer got here first — its outcome stands.
+        await schedule_document_purge([entity_id])
     await _mark_embed_ok(db, entity_id)
 
 
-async def _read_existing_chunks(db, entity_id: str) -> list[dict]:
-    """Existing chunks: hash + position + model provenance, for reuse detection.
+async def _read_existing_chunks(db, entity_id: str, version: int) -> list[dict]:
+    """Current chunks of the document at parent version `version`: hash + position + model provenance, for reuse detection.
     `embedding` is intentionally NOT selected — a reused chunk is UPDATEd in
     place and KEEPS its stored vector, so the vector never crosses the wire
     (pulling every vector would be wasteful and, at corpus scale,
@@ -356,11 +367,15 @@ async def _read_existing_chunks(db, entity_id: str) -> list[dict]:
     content_version CAS still guards a concurrent embed writer. `model` feeds
     the `_unchanged` no-op gate: a row of unknown provenance is never
     "unchanged", so a pure-reuse re-embed still stamps it.
+
+    WHY surplus rows are left out (vector_purge.is_superseded, inverted): the purge
+    can delete one between this read and the write; the UPDATE would then touch
+    nothing and that text would silently leave search.
     """
     rows = await db.query(
         "SELECT meta::id(id) AS id, content_hash, ord, offset_start, offset_end, model "
-        "FROM doc_chunks WHERE document_id = $id",
-        {"id": entity_id},
+        "FROM doc_chunks WHERE document_id = $id AND content_version >= $ver - 1",
+        {"id": entity_id, "ver": version},
     )
     return rows or []
 
@@ -397,17 +412,20 @@ async def _reembed(entity_type: str, entity_id: str, project_id: str) -> None:
         input_max_chars=await settings.get("EMBEDDING_INPUT_MAX_CHARS"),
     )
     if not chunks:
-        await _drop_all_chunks(db, entity_id)
+        await _drop_all_chunks(db, entity_id, version)
         return
 
     kind = _chunk_kind(parent)
-    store, failed_idx, model = await _reembed_store_plan(
-        entity_type, entity_id, db, title, chunks,
+    store, failed_idx, model, replaced = await _reembed_store_plan(
+        entity_type, entity_id, db, title, chunks, version,
     )
     if store is None:
         return  # no-op flush — already marked ok inside the plan
+    # Above one batch the replaced chunks stay behind as surplus for the paced purge.
+    paced = len(replaced) > PURGE_BATCH
     stmts, params = _build_reembed_txn(
         entity_id, project_id, version, store, kind=kind, model=model,
+        delete_ids=[] if paced else replaced,
     )
     try:
         await run_in_transaction(db, stmts, params)
@@ -416,17 +434,20 @@ async def _reembed(entity_type: str, entity_id: str, project_id: str) -> None:
             return  # CAS skip — a newer flush already re-embedded this doc.
         raise
 
+    if paced:
+        await schedule_document_purge([entity_id])
     await _finalize_reembed(
-        db, entity_type, entity_id, version, store=store, failed_idx=failed_idx,
+        db, entity_type, entity_id, store=store, failed_idx=failed_idx,
     )
 
 
 async def _reembed_store_plan(
-    entity_type: str, entity_id: str, db, title: str, chunks: list[Chunk],
+    entity_type: str, entity_id: str, db, title: str, chunks: list[Chunk], version: int,
 ) -> tuple[list[tuple[Chunk, str, list[float] | None, str | None]] | None,
-           list[int], str]:
-    """Plan what this re-embed writes: `(store, failed_idx, model)`, or
-    `(None, …, …)` when the flush changed nothing (no-op skip — status already
+           list[int], str, list[str]]:
+    """Plan what this re-embed writes: `(store, failed_idx, model, replaced)` —
+    `replaced` = ids of the current chunks the new text does not reuse — or
+    `(None, …, …, …)` when the flush changed nothing (no-op skip — status already
     marked 'ok' here).
 
     Hashes under the CURRENT model (D7: the hash mixes the model name, so a
@@ -437,7 +458,7 @@ async def _reembed_store_plan(
     """
     chunk_hashes, model = await _chunk_hashes(title, chunks)
 
-    existing = await _read_existing_chunks(db, entity_id)
+    existing = await _read_existing_chunks(db, entity_id, version)
     reuse, to_embed_idx = _plan_reuse(chunk_hashes, existing)
 
     # No-op short-circuit: a content_flushed that did not alter the document. Nothing to
@@ -446,12 +467,14 @@ async def _reembed_store_plan(
     if not to_embed_idx and _unchanged(chunks, chunk_hashes, existing, model):
         await _mark_embed_ok(db, entity_id)
         logger.info("Re-embed %s %s: no change (%d chunks reused)", entity_type, entity_id, len(chunks))
-        return None, [], model
+        return None, [], model, []
 
     store, failed_idx = await _embed_and_plan_store(
         entity_type, entity_id, title, chunks, chunk_hashes, reuse, to_embed_idx,
     )
-    return store, failed_idx, model
+    kept = set(reuse.values())
+    replaced = [r["id"] for r in existing if r["id"] not in kept]
+    return store, failed_idx, model, replaced
 
 
 async def reembed_now(entity_id: str, project_id: str) -> None:
@@ -538,7 +561,7 @@ def _chunk_write_stmts(
                 f"ord = $ord{i}, heading = $heading{i}, content = $content{i}, "
                 f"offset_start = $os{i}, offset_end = $oe{i}, "
                 f"content_hash = $hash{i}, kind = $kind, model = $model, "
-                f"content_version = $ver"
+                f"content_version = $ver + 1"
             )
         else:
             # New/changed: CREATE with the fresh embedding.
@@ -549,7 +572,7 @@ def _chunk_write_stmts(
                 f"heading = $heading{i}, content = $content{i}, "
                 f"offset_start = $os{i}, offset_end = $oe{i}, "
                 f"content_hash = $hash{i}, kind = $kind, model = $model, "
-                f"content_version = $ver, embedding = $emb{i}"
+                f"content_version = $ver + 1, embedding = $emb{i}"
             )
     return stmts
 
@@ -557,12 +580,12 @@ def _chunk_write_stmts(
 def _build_reembed_txn(
     entity_id: str, project_id: str, version: int,
     store: list[tuple[Chunk, str, list[float] | None, str | None]],
-    *, kind: str, model: str,
+    *, kind: str, model: str, delete_ids: list[str],
 ) -> tuple[list[str], dict]:
-    """Atomic CAS + DELETE orphans + UPDATE reused + CREATE new. The content_version
+    """Atomic CAS + version bump + DELETE `delete_ids` + UPDATE reused + CREATE new. The content_version
     CAS is read INSIDE the transaction so a second embed writer of the same document
     can't slip its version bump between the reuse read above and the write — no flush
-    bumps content_version (only the chunk arms and _finalize_reembed write it); the
+    bumps content_version (only this transaction and _drop_all_chunks write it); the
     two writers are the inline fact embed and the debounced job. SurrealQL
     LET/IF/THROW does the CAS server-side; a THROW rolls back the whole transaction
     (the third statement class — UPDATE — is what D7 anticipated: the transaction
@@ -571,32 +594,37 @@ def _build_reembed_txn(
     `kind`/`model` ride the params into every chunk write (see
     _chunk_write_stmts) — one label + one provenance stamp per re-embed.
     """
-    keep_ids = [rid for *_, rid in store if rid is not None]
     stmts = [
         "LET $cur = (SELECT VALUE content_version FROM type::record('documents', $id))[0]",
         # INVARIANT(corruption): content_version must still match at write time, else another
-        # embed writer already re-embedded newer content — skip rather than write stale chunks.  Why: two embed writers of one document overlap (the inline fact embed plus the debounced job) and the second can slip between the reuse-read above and this write; the server-side LET/IF/THROW CAS rejects it so stored chunks never regress to an older version. No flush bumps content_version — only the chunk arms and _finalize_reembed write it.
+        # embed writer already re-embedded newer content — skip rather than write stale chunks.  Why: two embed writers of one document overlap (the inline fact embed plus the debounced job) and the second can slip between the reuse-read above and this write; the server-side LET/IF/THROW CAS rejects it so stored chunks never regress to an older version. No flush bumps content_version — only this transaction and _drop_all_chunks write it.
         "IF $cur != NONE AND $cur != $ver { THROW 'version_changed' }",
+        # INVARIANT(corruption): the parent moves to V + 2 in the transaction that stamps
+        # its chunks V + 1. Why: a crash between the two would leave the replaced chunks
+        # one version too new to count as surplus (vector_purge.is_superseded), so old
+        # and new text would both stay in search for good.
+        "UPDATE type::record('documents', $id) SET content_version = $ver + 2 RETURN NONE",
     ]
     params: dict = {
         "id": entity_id, "pid": project_id, "ver": version,
         "kind": kind, "model": model,
     }
-    if keep_ids:
-        params["keep_ids"] = keep_ids
-        stmts.append("DELETE doc_chunks WHERE document_id = $id AND meta::id(id) NOT IN $keep_ids")
-    else:
-        stmts.append("DELETE doc_chunks WHERE document_id = $id")
+    if delete_ids:
+        # WHY by id and never "every chunk not kept": a document still being purged
+        # owns thousands of surplus rows, and one DELETE of them stalls every search.
+        params["delete_ids"] = delete_ids
+        stmts.append("DELETE $delete_ids.map(|$x| type::record('doc_chunks', $x)) "
+                     "WHERE document_id = $id RETURN NONE")
     stmts.extend(_chunk_write_stmts(store, params))
     return stmts, params
 
 
 async def _finalize_reembed(
-    db, entity_type: str, entity_id: str, version: int, *,
+    db, entity_type: str, entity_id: str, *,
     store: list[tuple[Chunk, str, list[float] | None, str | None]],
     failed_idx: list[int],
 ) -> None:
-    """Version bump, then the embedding_status outcome and log line.
+    """The embedding_status outcome and log line.
 
     # WHY: embedding_status reflects last reembed attempt outcome, independent
     # of CAS rejection.  Why: reused chunks always survive a partial embed, so the
@@ -604,10 +632,6 @@ async def _finalize_reembed(
     # partial-success policy instead marks 'ok' (stops re-enqueueing) and records
     # the dropped new-chunk count. Never silently degrade the index.
     """
-    await db.query(
-        "UPDATE type::record('documents', $id) SET content_version = $cv",
-        {"id": entity_id, "cv": version + 1},
-    )
     reused_n = len([rid for *_, rid in store if rid is not None])
     new_n = len(store) - reused_n
     if failed_idx:

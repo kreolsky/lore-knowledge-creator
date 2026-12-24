@@ -109,6 +109,13 @@ services:
     # app user, so each password always equals its generated file.
     command: start --import-file /secrets/init.surql --bind 0.0.0.0:8000 surrealkv:///data/lore.db
     user: root
+    environment:
+      # WHY 500ms: equal to QUERY_WARN_MS (backend/query_stats.py), so a server-side
+      # slow line can be matched by time with the backend's `Slow DB query` line. It
+      # times statement execution, not the commit. The unit is required: a bare
+      # number stops the server from starting. The parameter allow-list stays unset
+      # because parameter values hold document text.
+      SURREAL_SLOW_QUERY_LOG_THRESHOLD: "500ms"
     # WHY the label: init.surql is imported only when surreal STARTS, and an `up`
     # that changes only secrets-init does not recreate this container — a new
     # statement in init.surql (a user the backend signs in as) would never run

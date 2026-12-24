@@ -47,7 +47,7 @@ beforeEach(() => {
   mountView(host);
   useAppStore.setState({ currentDocument: { document_id: 'd1' } as never, currentReference: null });
   useUIStore.getState().setRightPanelTab('d1', 'notes');
-  useNoteStore.setState({ activeNoteThreadId: 'n1', connectedNoteId: 'n1' });
+  useNoteStore.setState({ activeNoteThreadId: 'n1' });
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);

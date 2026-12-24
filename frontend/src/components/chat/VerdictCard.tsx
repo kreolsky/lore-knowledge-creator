@@ -22,6 +22,7 @@ import { ToolPlate } from './ToolPlate';
 import type { PendingVerdict } from '../../types';
 import type { VerdictOutcome } from '../../store/chat-store/types';
 import { useChatStore } from '../../store/chat-store';
+import { useAppStore } from '../../store/app-store';
 import { useTranslation } from '../../i18n';
 
 /** One diff half. Clamped (max-h + scroll) so a huge string cannot blow up
@@ -53,10 +54,35 @@ function objectItems(value: unknown): Record<string, unknown>[] {
   return value.filter((e): e is Record<string, unknown> => typeof e === 'object' && e !== null);
 }
 
+/** connect_page_data: which page, which addresses with which key, and who will see it. */
+function ConnectPageDataArgs({ args }: { args: Record<string, unknown> }) {
+  const { t } = useTranslation();
+  const documentId = strArg(args, 'document_id');
+  const title = useAppStore(s => s.documents.find(d => d.document_id === documentId)?.title);
+  const sources = objectItems(args.sources);
+  return (
+    <div className="space-y-2">
+      <div className="text-ui-sm text-text">
+        {t('verdictPageDataPage')}: {title || <span className="font-mono break-all">{documentId}</span>}
+      </div>
+      {sources.length > 0 ? sources.map((source, i) => (
+        <div key={i} className="text-ui-sm text-text-dim">
+          <div className="font-mono break-all text-text">{strArg(source, 'address')}</div>
+          {t('verdictPageDataKey')}: <span className="font-mono break-all">{strArg(source, 'secret')}</span>
+        </div>
+      )) : <pre className={RAW_PRE_CLASS}>{JSON.stringify(args.sources, null, 2)}</pre>}
+      <div className="flex items-start gap-1.5 text-ui-sm text-text">
+        <AlertTriangle size={13} className="mt-px shrink-0" />
+        <span>{t('verdictPageDataAudience')}</span>
+      </div>
+    </div>
+  );
+}
+
 /** The held call's proposed change, mapped per tool: the two pointwise edit
  * tools show removed/added pairs (edit_table_cell labelled by its cell), the
  * two memory-capture tools show their prose (facts to save, the anchor
- * target), any other tool shows pretty-printed JSON, unparsable args show
+ * target), connect_page_data shows what it opens and to whom, any other tool shows pretty-printed JSON, unparsable args show
  * the raw string. Preview only — the verdict buttons stay the decision. */
 function VerdictArgs({ toolName, argsRaw }: { toolName: string; argsRaw: string }) {
   const { t } = useTranslation();
@@ -150,6 +176,7 @@ function VerdictArgs({ toolName, argsRaw }: { toolName: string; argsRaw: string 
       </div>
     );
   }
+  if (toolName === 'connect_page_data') return <ConnectPageDataArgs args={parsed} />;
   return <pre className={RAW_PRE_CLASS}>{JSON.stringify(parsed, null, 2)}</pre>;
 }
 

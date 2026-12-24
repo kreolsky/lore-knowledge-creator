@@ -18,12 +18,14 @@
 import * as Y from 'yjs';
 import { mergeUpdates } from 'yjs';
 import { encodeAwarenessUpdate } from 'y-protocols/awareness';
+import { createEditConfirmation } from './edit-confirmation';
+import { createFlushWaiters } from './flush-waiters';
 import { YjsAwarenessAdapter, removeAwarenessStatesForUser, type AwarenessAdapter, type LocalPresenceUser } from './yjs-binding';
 import type { WsStatus } from './ws-status';
 import { ReconnectController, MAX_RECONNECT_ATTEMPTS } from './reconnect-controller';
-import { isAuthCloseCode, isClientOutdatedCloseCode } from './ws-close-codes';
+import { isAuthCloseCode, isClientOutdatedCloseCode, isSessionUserChangedCloseCode } from './ws-close-codes';
 import { logCollabEvent, watchDeadDoc } from './collab-log';
-import { recordRtt, recordAckLatency, recordSyncLatency, recordRecovered } from '../telemetry/perf';
+import { recordRtt, recordSyncLatency, recordRecovered } from '../telemetry/perf';
 import { markCollabSocketOpen } from '../telemetry/page-perf';
 import {
   MSG_AWARENESS,
@@ -70,8 +72,11 @@ export interface EntityYjsState {
   local: LocalDocHandle | null;
   /** True once the mirror has been applied — the join waits for it (see _joinAndSync). */
   localLoaded: boolean;
-  /** Set when the doc changed while not synced — the sync pushes those edits up once. */
+  /** Set when the doc changed while not synced — the sync pushes those edits up; cleared by
+   *  the server's answer to that push (see _syncEntity). */
   hasUnsyncedLocalEdits: boolean;
+  /** A push of the unsynced edits is on the CURRENT socket, its answer still outstanding. */
+  pushAwaitingAck: boolean;
   /** An edit-unsent row went out since the last sync — one row per episode, not per keystroke. */
   unsentReported: boolean;
   synced: boolean;
@@ -108,9 +113,9 @@ const CLOSE_CLIENT_LIVENESS = 4009;
  * server closes any other value (or a missing one) with 4010 "client outdated" BEFORE
  * sync (see backend/routes/collab_project_ws.py) so a tab from before a deploy cannot
  * keep writing the old Y.Doc shape. MUST equal the backend `COLLAB_PROTOCOL`; bump both
- * together whenever the shared Y.Doc shape changes.
+ * together whenever the shared Y.Doc shape or the socket's query contract changes.
  */
-export const COLLAB_PROTOCOL = 4;
+export const COLLAB_PROTOCOL = 5;
 
 // WHY: a page still running this long after its own beforeunload did not unload — the
 // navigation was cancelled, or the target was a download / external app. Short enough that
@@ -118,17 +123,23 @@ export const COLLAB_PROTOCOL = 4;
 // unload, which kills the timer along with the page.
 const UNLOAD_SURVIVAL_MS = 1000;
 
-type FlushWaiter = {
-  resolve: () => void;
-  reject: (err: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
-  sentTs: number;
-};
+/** A sync message of one entity, framed for the multiplexed socket. */
+function syncFrame(entityId: string, syncType: number, payload: Uint8Array): Uint8Array<ArrayBuffer> {
+  const message = new Uint8Array(2 + payload.length);
+  message[0] = MSG_SYNC;
+  message[1] = syncType;
+  message.set(payload, 2);
+  return wrapBinary(entityId, MSG_SYNC, message);
+}
 
-// INVARIANT: flushAndWait supports MULTIPLE concurrent waiters per entity. Why: previously
-// flushWaiters was Map<entityId, FlushWaiter> — a second concurrent caller overwrote the
-// first, whose promise was never resolved (its 2s timer eventually rejected) → hung promise
-// + leaked timer. A list resolves/rejects all waiters on the single ack / on ws-close.
+/** The server took none of this edit: it stays unsent, and the next sync offers it again. */
+function keepRefusedEdit(entityId: string, entity: EntityYjsState): void {
+  // The answer to the flush behind the refused push must not clear the flag.
+  entity.pushAwaitingAck = false;
+  entity.hasUnsyncedLocalEdits = true;
+  logCollabEvent('yjs', 'edit-refused', entityId);
+  broadcastToBundles(entity.callbackBundles, cb => cb.onEditRefused());
+}
 
 export class YjsProjectProvider {
   private ws: WebSocket | null = null;
@@ -140,8 +151,9 @@ export class YjsProjectProvider {
   private ackDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
 
   private entities = new Map<string, EntityYjsState>();
-  private flushWaiters = new Map<string, FlushWaiter[]>();
+  private flushWaiters = createFlushWaiters();
   private pendingUpdates = new Map<string, Uint8Array[]>();
+  private edits = createEditConfirmation(() => this._sendHeartbeat());
   private flushRafId: number | null = null;
   private _observerDisposables: Array<() => void> = [];
 
@@ -160,10 +172,10 @@ export class YjsProjectProvider {
   // WHY: a separate flag rather than the controller's markIntentional(), which is sticky for
   // the provider's lifetime and cannot be revoked. See the guard in _onSocketClosed.
   private _unloading = false;
-  // Set by the 4010 close: this build's protocol was refused — no code path (foreground
-  // revive, retry button, a leftover scheduled reconnect) may dial again. Only a reload
-  // with the new build clears it, so the latch is intentionally permanent.
-  private _outdated = false;
+  // Set by the 4010 and 4011 closes: this build's protocol, or the user this tab was opened
+  // by, was refused — no code path (foreground revive, retry button, a leftover scheduled
+  // reconnect) may dial again. Only a reload clears it, so the latch is intentionally permanent.
+  private _refused = false;
   private _unloadSurvivalTimer: ReturnType<typeof setTimeout> | null = null;
   private _syncStartTs = new Map<string, number>();
 
@@ -194,7 +206,7 @@ export class YjsProjectProvider {
   }
 
   connect() {
-    if (this._outdated) return; // 4010 latch — see the field comment
+    if (this._refused) return; // 4010/4011 latch — see the field comment
     if (this.ws && this.ws.readyState <= WebSocket.OPEN) return;
     this._setStatus(this._status === 'connected' ? 'reconnecting' : 'connecting');
     logCollabEvent('yjs', 'connect', undefined, {
@@ -204,7 +216,7 @@ export class YjsProjectProvider {
 
     this._firstConnectTs ??= performance.now();
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    this.ws = new WebSocket(`${proto}//${location.host}/ws/collab/project/${this.projectId}?proto=${COLLAB_PROTOCOL}`);
+    this.ws = new WebSocket(`${proto}//${location.host}/ws/collab/project/${this.projectId}?proto=${COLLAB_PROTOCOL}&uid=${encodeURIComponent(this.userId)}`);
     this.ws.binaryType = 'arraybuffer';
 
     this.ws.onopen = () => {
@@ -261,6 +273,7 @@ export class YjsProjectProvider {
   private _onSocketClosed(code: number, reason: string, wasClean: boolean) {
     this._clearHeartbeat();
     this._flushPendingUpdates();
+    this._keepUnconfirmed(this.edits.takeAll());
     this._lastCloseTs = Date.now();
     this._closeWasHidden = typeof document !== 'undefined' && document.hidden;
     // WHY: this `code` is the key previously-discarded data point. 4008 = server
@@ -291,9 +304,7 @@ export class YjsProjectProvider {
       // runs over an empty map and leaves the text readable (found by the live drive).
       for (const entity of this.entities.values()) entity.local = null;
       void clearProjectLocalDocs(this.projectId);
-      for (const entity of this.entities.values()) {
-        this._broadcast(entity, cb => cb.onStatusChange('offline'));
-      }
+      this._broadcastStatus('offline');
       return;
     }
 
@@ -303,16 +314,20 @@ export class YjsProjectProvider {
     // merely stale until reload). The surface shows the persistent reload notice; an
     // old tab that cannot know 4010 stays on its existing disconnected path.
     if (isClientOutdatedCloseCode(code)) {
-      this._outdated = true;
-      this._rejectAllFlushWaiters();
-      this._setStatus('outdated');
-      for (const entity of this.entities.values()) {
-        this._broadcast(entity, cb => cb.onStatusChange('outdated'));
-      }
+      this._refuse('outdated');
+      this._broadcastStatus('outdated');
       return;
     }
 
-    this._rejectAllFlushWaiters();
+    // Someone else signed in in this browser. No reconnect — it would sync this user's text
+    // under the other user's name — and no mirror wipe here: the new session's AuthGuard purges it.
+    if (isSessionUserChangedCloseCode(code)) {
+      this._refuse('user_changed');
+      this._broadcastStatus('user_changed');
+      return;
+    }
+
+    this.flushWaiters.rejectAll();
     for (const entity of this.entities.values()) {
       // On reconnect, every entity is re-joined from this map with ITS OWN stored type
       // (the join message is entity-scoped, not consumer-scoped; dispatch iterates all
@@ -326,16 +341,27 @@ export class YjsProjectProvider {
     if (result === 'gave_up') {
       logCollabEvent('yjs', 'gave-up', undefined, { attempt: this.reconnectController.attempts });
       this._pendingRecovery = false;
-      this._rejectAllFlushWaiters();
+      this.flushWaiters.rejectAll();
       this._setStatus('offline');
-      for (const entity of this.entities.values()) {
-        this._broadcast(entity, cb => cb.onStatusChange('offline'));
-      }
+      this._broadcastStatus('offline');
     } else {
       logCollabEvent('yjs', 'reconnect-scheduled', undefined, {
         attempt: this.reconnectController.attempts,
         delay: this.reconnectController.lastScheduledDelay,
       });
+    }
+  }
+
+  /** A close no reconnect can fix: latch the provider shut until the page is reloaded. */
+  private _refuse(status: WsStatus) {
+    this._refused = true;
+    this.flushWaiters.rejectAll();
+    this._setStatus(status);
+  }
+
+  private _broadcastStatus(status: WsStatus) {
+    for (const entity of this.entities.values()) {
+      this._broadcast(entity, cb => cb.onStatusChange(status));
     }
   }
 
@@ -354,14 +380,16 @@ export class YjsProjectProvider {
     }
     window.removeEventListener('pageshow', this._onForeground);
     document.removeEventListener('visibilitychange', this._onForeground);
+    for (const entityId of this.entities.keys()) this._settleOnLeave(entityId);
     logCollabEvent('yjs', 'disconnect', undefined, {
       entities: this.entities.size,
       unsynced: [...this.entities.values()].filter(e => e.hasUnsyncedLocalEdits).length,
       path: window.location.pathname,
     });
     for (const [entityId, entity] of this.entities) {
-      this.send({ type: 'flush', entity_id: entityId });
+      this._sendFlush(entityId);
       entity.disposeAwareness();
+      this.send({ type: 'leave', entity_id: entityId });
       if (!this._dropMirrorIfFullySynced(entityId, entity)) void entity.local?.detach();
       entity.disposeNoteReanchor();
       destroyDocumentUndo(entity.ydoc);
@@ -378,11 +406,9 @@ export class YjsProjectProvider {
     }
     this._observerDisposables.forEach(d => d());
     this._observerDisposables = [];
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
-    }
-    this._rejectAllFlushWaiters();
+    this.ws?.close();
+    this.ws = null;
+    this.flushWaiters.rejectAll();
     this.entities.clear();
   }
 
@@ -418,12 +444,12 @@ export class YjsProjectProvider {
       const current = this.entities.get(entityId);
       if (local !== null && local.isOwnOrigin(origin)) {
         // Replayed out of the mirror: state the server has never seen, and it never
-        // enters the update stream. _syncEntity pushes it and clears the flag.
+        // enters the update stream. _syncEntity pushes it.
         if (current) current.hasUnsyncedLocalEdits = true;
         return;
       }
-      // INVARIANT: an edit is remembered as unsynced exactly when the server could NOT
-      // have received it — the frame never went out, or the entity is not joined yet.
+      // INVARIANT(data-loss): an edit the server could NOT have received (the frame never went out, the
+      // entity is not joined yet) is unsynced at once; an unconfirmed one, on close (edit-confirmation.ts).
       // Why: keying this on `synced` instead marks the ordinary join window — join sent,
       // step2 not back yet — where updates DO reach the server, and that pushes the whole
       // document up on a plain open, relaying it to every peer and enqueueing a handoff
@@ -477,6 +503,7 @@ export class YjsProjectProvider {
       local,
       localLoaded: local === null,
       hasUnsyncedLocalEdits: false,
+      pushAwaitingAck: false,
       unsentReported: false,
       synced: false,
       refCount: 1,
@@ -583,6 +610,7 @@ export class YjsProjectProvider {
     this.send({ type: 'leave', entity_id: entityId });
     entity.disposeAwareness();
     entity.disposeObserver();
+    this._settleOnLeave(entityId);
     const { synced, hasUnsyncedLocalEdits } = entity;
     // A leave with everything synced retires the mirror; otherwise it is kept, because the
     // unsynced state is exactly what it exists to carry. Either way detach BEFORE destroying
@@ -607,27 +635,10 @@ export class YjsProjectProvider {
   }
 
   flushAndWait(entityId: string, timeoutMs = 2000): Promise<void> {
-    return new Promise((resolve, reject) => {
-      if (this.ws?.readyState !== WebSocket.OPEN) {
-        reject(new Error('ws-not-open'));
-        return;
-      }
-      const timer = setTimeout(() => {
-        // Remove only THIS waiter from the list (others may still be pending).
-        const list = this.flushWaiters.get(entityId);
-        if (list) {
-          const i = list.indexOf(waiter);
-          if (i >= 0) list.splice(i, 1);
-          if (list.length === 0) this.flushWaiters.delete(entityId);
-        }
-        reject(new Error('flush-ack-timeout'));
-      }, timeoutMs);
-      const waiter: FlushWaiter = { resolve, reject, timer, sentTs: Date.now() };
-      const list = this.flushWaiters.get(entityId);
-      if (list) list.push(waiter);
-      else this.flushWaiters.set(entityId, [waiter]);
-      this.send({ type: 'flush', entity_id: entityId });
-    });
+    if (this.ws?.readyState !== WebSocket.OPEN) return Promise.reject(new Error('ws-not-open'));
+    const acked = this.flushWaiters.wait(entityId, timeoutMs);
+    this._sendFlush(entityId);
+    return acked;
   }
 
   private _sendJoin(entityType: EntityType, entityId: string) {
@@ -656,12 +667,7 @@ export class YjsProjectProvider {
     if (!entity) return;
     this._syncStartTs.set(entityId, Date.now());
     const stateVector = Y.encodeStateVector(entity.ydoc);
-    const syncMsg = new Uint8Array(2 + stateVector.length);
-    syncMsg[0] = MSG_SYNC;
-    syncMsg[1] = SYNC_STEP1;
-    syncMsg.set(stateVector, 2);
-    const wrapped = wrapBinary(entityId, MSG_SYNC, syncMsg);
-    this._sendBinary(wrapped);
+    this._sendBinary(syncFrame(entityId, SYNC_STEP1, stateVector));
 
     // INVARIANT: edits made while unsynced push the doc's full state up right after step1,
     // and ONLY then. Why: this server never sends a step1 of its own, so step1/step2 alone
@@ -670,26 +676,48 @@ export class YjsProjectProvider {
     // every sync instead would make a plain network blip mark the doc dirty, relay the whole
     // document to every peer, and count as this user's first push — enqueueing a handoff
     // backup checkpoint for an edit nobody made.
+    // INVARIANT(data-loss): the edits stay unsynced until the server answers the flush sent
+    // right behind the push. Why: a socket can take the push and die before the server reads
+    // it, so clearing the flag on send left the text out of the next reconnect.
+    entity.pushAwaitingAck = false;
     if (entity.hasUnsyncedLocalEdits) {
       const localState = Y.encodeStateAsUpdate(entity.ydoc);
-      const step2 = new Uint8Array(2 + localState.length);
-      step2[0] = MSG_SYNC;
-      step2[1] = SYNC_STEP2;
-      step2.set(localState, 2);
-      if (this._sendBinary(wrapBinary(entityId, MSG_SYNC, step2))) {
-        entity.hasUnsyncedLocalEdits = false;
+      if (this._sendBinary(syncFrame(entityId, SYNC_STEP2, localState))) {
+        entity.pushAwaitingAck = true;
+        this._sendFlush(entityId);
       }
     }
   }
 
   /** Returns whether the frame actually went out (see _sendBinary). */
   private _sendUpdate(entityId: string, update: Uint8Array): boolean {
-    const syncMsg = new Uint8Array(2 + update.length);
-    syncMsg[0] = MSG_SYNC;
-    syncMsg[1] = SYNC_UPDATE;
-    syncMsg.set(update, 2);
-    const wrapped = wrapBinary(entityId, MSG_SYNC, syncMsg);
-    return this._sendBinary(wrapped);
+    if (!this._sendBinary(syncFrame(entityId, SYNC_UPDATE, update))) return false;
+    this.edits.sent(entityId);
+    return true;
+  }
+
+  private _sendFlush(entityId: string) {
+    this.send({ type: 'flush', entity_id: entityId, seq: this.edits.lastSeq() });
+  }
+
+  /** Carries a client timestamp so the server's heartbeat_ack lets us measure RTT. */
+  private _sendHeartbeat() {
+    this.send({ type: 'heartbeat', t: Date.now(), seq: this.edits.lastSeq() });
+  }
+
+  /** The document closes. An unconfirmed edit keeps the local copy; the next open sends it. */
+  private _settleOnLeave(entityId: string) {
+    if (this.edits.leave(entityId)) this._keepUnconfirmed([entityId]);
+  }
+
+  /** The socket or the entity is going away: edits without a confirmation become unsynced ones. */
+  private _keepUnconfirmed(entityIds: string[]) {
+    for (const entityId of entityIds) {
+      const entity = this.entities.get(entityId);
+      if (!entity) continue;
+      entity.hasUnsyncedLocalEdits = true;
+      logCollabEvent('yjs', 'edit-unconfirmed', entityId);
+    }
   }
 
   /** Returns whether the frame actually went out — a closed socket drops it silently. */
@@ -717,33 +745,18 @@ export class YjsProjectProvider {
   }
 
   private _flushPendingUpdates(): void {
-    for (const [entityId, updates] of this.pendingUpdates) {
-      const entity = this.entities.get(entityId);
-      if (!entity || updates.length === 0) continue;
-
-      const merged = updates.length === 1 ? updates[0] : mergeUpdates(updates);
-      Y.applyUpdate(entity.ydoc, merged, 'remote');
-      this._applyPendingFlip(entity, entityId);
-    }
-    this.pendingUpdates.clear();
+    for (const entityId of [...this.pendingUpdates.keys()]) this._flushEntityPending(entityId);
   }
 
   private _flushEntityPending(entityId: string): void {
     const updates = this.pendingUpdates.get(entityId);
-    if (!updates || updates.length === 0) {
-      this.pendingUpdates.delete(entityId);
-      return;
-    }
+    this.pendingUpdates.delete(entityId);
     const entity = this.entities.get(entityId);
-    if (!entity) {
-      this.pendingUpdates.delete(entityId);
-      return;
-    }
+    if (!entity || !updates?.length) return;
 
     const merged = updates.length === 1 ? updates[0] : mergeUpdates(updates);
     Y.applyUpdate(entity.ydoc, merged, 'remote');
     this._applyPendingFlip(entity, entityId);
-    this.pendingUpdates.delete(entityId);
   }
 
   private _handleBinary(data: ArrayBuffer) {
@@ -773,12 +786,7 @@ export class YjsProjectProvider {
       } else if (syncType === SYNC_STEP1) {
         const remoteState = syncPayload;
         const diff = Y.encodeStateAsUpdate(entity.ydoc, remoteState.length > 0 ? remoteState : undefined);
-        const response = new Uint8Array(2 + diff.length);
-        response[0] = MSG_SYNC;
-        response[1] = SYNC_STEP2;
-        response.set(diff, 2);
-        const wrapped = wrapBinary(entityId, MSG_SYNC, response);
-        this._sendBinary(wrapped);
+        this._sendBinary(syncFrame(entityId, SYNC_STEP2, diff));
       }
     } else if (msgType === MSG_AWARENESS && entity.awareness) {
       entity.awareness.receiveRemote(payload);
@@ -815,24 +823,24 @@ export class YjsProjectProvider {
       case 'heartbeat_ack': {
         // The ack is also the liveness proof — it disarms the deadline (_armAckDeadline).
         this._clearAckDeadline();
+        this.edits.confirm(msg.seq);
         // RTT = now − the client `t` we sent with the heartbeat (windowed aggregate).
         if (typeof msg.t === 'number') recordRtt(Date.now() - msg.t);
         break;
       }
 
+      case 'edit_refused':
+        if (entityId) this.edits.refused(entityId);
+        if (entityId && entity) keepRefusedEdit(entityId, entity);
+        break;
+
       case 'flush_ack': {
-        if (isString(msg.entity_id)) {
-          const list = this.flushWaiters.get(msg.entity_id);
-          if (list) {
-            for (const w of list) {
-              clearTimeout(w.timer);
-              // Edit→ack latency (the "does typing feel smooth" signal).
-              recordAckLatency(msg.entity_id, Date.now() - w.sentTs);
-              w.resolve();
-            }
-            this.flushWaiters.delete(msg.entity_id);
-          }
+        this.edits.confirm(msg.seq);
+        if (entity?.pushAwaitingAck) {
+          entity.pushAwaitingAck = false;
+          entity.hasUnsyncedLocalEdits = false;
         }
+        if (isString(msg.entity_id)) this.flushWaiters.acked(msg.entity_id);
         break;
       }
     }
@@ -843,14 +851,14 @@ export class YjsProjectProvider {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
+    this.edits.cancelProbe();
     this._clearAckDeadline();
   }
 
   private _startHeartbeat() {
     this._clearHeartbeat();
     this.heartbeatTimer = setInterval(() => {
-      // Carry a client timestamp so the server's heartbeat_ack lets us measure RTT.
-      this.send({ type: 'heartbeat', t: Date.now() });
+      this._sendHeartbeat();
       this._armAckDeadline();
     }, HEARTBEAT_INTERVAL_MS);
   }
@@ -898,20 +906,8 @@ export class YjsProjectProvider {
     this._status = s;
   }
 
-  private _rejectAllFlushWaiters() {
-    for (const [, list] of this.flushWaiters) {
-      for (const w of list) {
-        clearTimeout(w.timer);
-        w.reject(new Error('ws-closed'));
-      }
-    }
-    this.flushWaiters.clear();
-  }
-
   private _beforeUnload() {
-    for (const [entityId] of this.entities) {
-      this.send({ type: 'flush', entity_id: entityId });
-    }
+    for (const [entityId] of this.entities) this._sendFlush(entityId);
     // WHY: mark the disconnect intentional on page unload so the socket
     // close does NOT drive the reconnect path (which fires a persistent
     // "reconnecting" toast that flashes during teardown — the F5 bug).  Why: on unload the socket closes; without marking it intentional the provider treats the close as a drop and runs the reconnect path → a 'reconnecting' toast flashing during teardown.

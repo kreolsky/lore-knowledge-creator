@@ -13,7 +13,7 @@
 # INVARIANT (two auth gates):
 #   1. ASGI 401 gate (cheap, no DB) — rejects a missing/malformed Authorization
 #      header BEFORE the session manager runs. Runs for every /mcp request.
-#   2. per-call gate (DB-backed) — inside call_tool AND list_tools, read the
+#   2. per-call gate (DB-backed) — inside EVERY method that answers, read the
 #      header via the handler context's `ctx.request` and run
 #      authenticate_agent_token (hash lookup, expiry, rate limit, live
 #      project-membership re-check). No result is cached across calls.
@@ -25,6 +25,10 @@
 # session manager's run() context is entered via mcp_lifespan() from the host
 # app's lifespan (main.py). It closes BEFORE the rest of shutdown (LIFO) so the
 # gateway's task group tears down first.
+
+# The skills extension's methods (skills/list, skills/get and the resources/*
+# reads) and the gate-2 helper they share with tools/list live in
+# skill_handlers.py.
 """
 from __future__ import annotations
 
@@ -42,7 +46,6 @@ from mcp import types
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
-from mcp.shared.exceptions import MCPError
 from rate_limit import (
     check_mcp_mutating_rate_limit,
     check_mcp_transport_ip_rate_limit,
@@ -56,12 +59,39 @@ from mcp_gateway.schemas import (
     build_tool_list,
     preview_extractor_visible,
 )
+from mcp_gateway.skill_handlers import (
+    SkillsGetParams,
+    SkillsListParams,
+    authenticate,
+    bearer_token,
+    get_skill,
+    list_resources,
+    list_skills,
+    read_resource,
+)
+from mcp_gateway.skills import SKILLS_EXTENSION
 
 logger = logging.getLogger(__name__)
 
 _server: Server | None = None
 _manager: StreamableHTTPSessionManager | None = None
 _input_validators: dict[str, Any] = {}
+
+
+# Surfaces in the InitializeResult / server/discover, so a harness learns what
+# Lore is for and the bootstrap path before it lists tools.
+# WHY the key words lead and the text stays under 1,500 characters: clients that
+# defer tools show the model only a prefix of this text and match requests on it.
+_SERVER_INSTRUCTIONS = """\
+Lore is the team's project base: linked documents, references (files, audio \
+transcripts, web pages), tables and tasks. Use it to find what the project says \
+about something, to change or add its documents and tables, and to take, file or \
+report a task.
+
+Call the `init` tool ONCE before any other Lore tool. It returns what this key may \
+do, its work area, the tool protocol, the editing and error contract and the \
+project's rules. Then load the skill that matches the work before you start it; \
+where your client does not support skills, use the `get_skill` tool."""
 
 
 def build_server() -> Server:
@@ -73,18 +103,19 @@ def build_server() -> Server:
     """
     global _server, _manager
     if _server is None:
-        # `instructions` surfaces in the InitializeResult, so a harness learns
-        # the bootstrap path before it even lists tools: call `init` first.
         server = Server(
             "lore-gateway",
-            instructions=(
-                "Call the `init` tool ONCE before anything else. It returns the "
-                "full operating package: tool protocol, editing/error contract, "
-                "the project's rules, config indexes, and your work area."
-            ),
+            instructions=_SERVER_INSTRUCTIONS,
             on_list_tools=_list_tools,
             on_call_tool=_on_call_tool,
+            on_list_resources=list_resources,
+            on_read_resource=read_resource,
         )
+        # The Skills extension: declared, plus its two methods. The files go
+        # through resources/read.
+        server.extensions[SKILLS_EXTENSION] = {}
+        server.add_request_handler("skills/list", SkillsListParams, list_skills)
+        server.add_request_handler("skills/get", SkillsGetParams, get_skill)
         _manager = StreamableHTTPSessionManager(
             app=server, json_response=True, stateless=True,
         )
@@ -102,11 +133,7 @@ async def _list_tools(
     # auth must refuse, never fall back to the unscoped list (that wording
     # is the lie the render exists to remove). resolve_api_key ticks the
     # general bucket and stamps last_used_at — a listing IS a use.
-    try:
-        token = _bearer_token(ctx.request)
-        key_ctx = await authenticate_agent_token(token)
-    except HTTPException as exc:
-        raise _jsonrpc_error(exc) from exc
+    key_ctx = await authenticate(ctx)
     scope_root = key_ctx.get("scope_root") or ""
     root_title = ""
     if scope_root:
@@ -117,6 +144,7 @@ async def _list_tools(
     return types.ListToolsResult(tools=build_tool_list(
         scope_root=scope_root, root_title=root_title,
         preview_visible=await preview_extractor_visible(),
+        writable=key_ctx.get("auto_apply") is True,
     ))
 
 
@@ -124,31 +152,6 @@ async def _on_call_tool(
     ctx: ServerRequestContext, params: types.CallToolRequestParams,
 ) -> types.CallToolResult:
     return await _call_tool(ctx.request, params.name, params.arguments or {})
-
-
-def _bearer_token(request) -> str:
-    """Read the Bearer token off the handler context's HTTP request. The ASGI
-    gate (1) already rejected missing/malformed headers, so this is the same
-    defensive mirror _call_tool has always had. A context with no request (a
-    non-HTTP transport) raises the same 401 as a malformed header, so every
-    caller has exactly ONE failure type to handle."""
-    auth = request.headers.get("authorization", "") if request is not None else ""
-    if not auth.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing or invalid Authorization")
-    return auth[len("Bearer "):]
-
-
-def _jsonrpc_error(exc: HTTPException) -> MCPError:
-    """An HTTPException from the listing's auth → a JSON-RPC error the client
-    can read: message = the HTTP detail, data.status_code = the HTTP status.
-    Raised as MCPError because the lowlevel server maps exactly that to a
-    JSON-RPC error response (a bare exception would collapse to code 0 with a
-    str() message and lose the structure)."""
-    return MCPError(
-        code=-32000,
-        message=str(exc.detail),
-        data={"status_code": exc.status_code},
-    )
 
 
 async def _call_tool(request, name: str, arguments: dict) -> types.CallToolResult:
@@ -159,7 +162,7 @@ async def _call_tool(request, name: str, arguments: dict) -> types.CallToolResul
     malformed headers, so this is the DB-backed validity + RBAC check).
     """
     try:
-        token = _bearer_token(request)
+        token = bearer_token(request)
         ctx = await authenticate_agent_token(token)
         # The mint must return an ABSOLUTE url
         # (scheme from X-Forwarded-Proto, host from X-Forwarded-Host || Host). uvicorn
@@ -190,7 +193,8 @@ async def _call_tool(request, name: str, arguments: dict) -> types.CallToolResul
         # are not logged here; unexpected failures go through logger.exception.
         status = result.get("status") if isinstance(result, dict) else "ok"
         logger.info(
-            "mcp.call",
+            # WHY the name is in the message too: the log format prints no `extra`.
+            "mcp.call tool=%s", name,
             extra={
                 "tool": name,
                 "key_id": ctx["key_id"],

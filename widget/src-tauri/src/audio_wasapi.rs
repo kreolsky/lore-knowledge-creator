@@ -1,6 +1,6 @@
 /// Windows audio capture: in-process WASAPI (cpal) → Ogg/Opus in ~/.lore-widget/recordings/.
 ///
-/// Same public surface as the macOS `audio.rs` (new / clone_arc / is_recording / start / stop),
+/// Same public surface as the macOS `audio.rs` (new / clone_arc / start / stop),
 /// selected by `#[path]` in lib.rs.
 ///
 /// The microphone is mixed with a WASAPI loopback of the default output (the other side of a
@@ -11,6 +11,7 @@
 /// send samples over a channel; resampling, mixing and encoding run on that thread, never in a callback.
 
 use crate::ogg_opus::{self, OggOpusWriter};
+use crate::recording::{RecorderEvent, Started};
 use crate::store;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rubato::Resampler;
@@ -53,46 +54,62 @@ impl AudioRecorder {
         self.clone()
     }
 
-    pub fn is_recording(&self) -> bool {
-        self.session.lock().unwrap().is_some()
-    }
-
     /// Start recording the default microphone, mixed with system playback when
     /// `record_system_audio`; returns once the streams are playing.
-    /// `Ok(Some(warning))` = recording the microphone only because system audio failed to open.
-    pub fn start(&self, record_system_audio: bool) -> Result<Option<String>, String> {
-        if self.is_recording() {
+    /// A warning = recording the microphone only because system audio failed to open.
+    /// `on_event` hears about a recording that ends by itself (the microphone was lost).
+    pub fn start(
+        &self,
+        record_system_audio: bool,
+        on_event: impl Fn(RecorderEvent) + Send + 'static,
+    ) -> Result<Started, String> {
+        // WHY: held until the session is stored, so a microphone lost right after the start
+        // still finds a session to end.
+        let mut slot = self.session.lock().unwrap();
+        if slot.is_some() {
             return Err("Already recording".into());
         }
         let path = store::new_recording_path("ogg");
         let (tx, rx) = mpsc::channel::<Msg>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<Option<String>, String>>();
         let (thread_path, thread_tx) = (path.clone(), tx.clone());
-        let handle = std::thread::spawn(move || capture(thread_path, thread_tx, rx, ready_tx, record_system_audio));
+        let recorder = self.clone();
+        let handle = std::thread::spawn(move || {
+            let result = capture(thread_path.clone(), thread_tx, rx, ready_tx, record_system_audio);
+            if let Err(e) = &result {
+                // The session of a stopped recording is already taken, and a newer one is not ours.
+                let mut session = recorder.session.lock().unwrap();
+                if session.as_ref().is_some_and(|s| s.path == thread_path) {
+                    session.take();
+                    drop(session);
+                    on_event(RecorderEvent::Lost { path: thread_path, reason: e.clone() });
+                }
+            }
+            result
+        });
 
         let warning = match ready_rx.recv() {
             Ok(Ok(warning)) => warning,
             Ok(Err(e)) => return Err(e),
             Err(_) => return Err(join_error(handle)),
         };
-        *self.session.lock().unwrap() = Some(Session { tx, handle, path });
-        Ok(warning)
+        *slot = Some(Session { tx, handle, path: path.clone() });
+        Ok(Started { path, warning })
     }
 
-    /// Stop recording and return (audio_bytes, audio_path).
+    /// Stop recording and return the path of the finished file.
     /// File is NOT deleted — cleanup handled by retention policy.
-    pub fn stop(&self) -> Result<(Vec<u8>, PathBuf), String> {
+    pub fn stop(&self) -> Result<PathBuf, String> {
         let session = self.session.lock().unwrap().take().ok_or("Not recording")?;
         session.tx.send(Msg::Stop).ok();
         session.handle.join().map_err(|_| "Audio thread panicked".to_string())??;
 
-        let audio_bytes = std::fs::read(&session.path)
-            .map_err(|e| format!("Failed to read audio file: {e}"))?;
+        let size = std::fs::metadata(&session.path).map_err(|e| format!("Failed to read audio file: {e}"))?.len();
         // The two Ogg header pages alone are ~100 bytes.
-        if audio_bytes.len() < 200 {
+        if size < 200 {
             return Err("Recording too short or empty".into());
         }
-        Ok((audio_bytes, session.path))
+        Ok(session.path)
     }
 }
 
@@ -205,7 +222,7 @@ fn open_mic(tx: mpsc::Sender<Msg>) -> Result<(cpal::Stream, u32), String> {
         supported.clone(),
         move |samples| { tx.send(Msg::Mic(samples)).ok(); },
         move |e| {
-            eprintln!("[lore] Microphone stream error: {e}");
+            log!("Microphone stream error: {e}");
             err_tx.send(Msg::Failed(e)).ok();
         },
         "microphone",
@@ -231,7 +248,7 @@ fn open_loopback(tx: mpsc::Sender<Msg>, gen: u32) -> Result<(cpal::Stream, u32, 
         supported.clone(),
         move |samples| { tx.send(Msg::System { gen, samples }).ok(); },
         move |error| {
-            eprintln!("[lore] System audio stream error: {error}");
+            log!("System audio stream error: {error}");
             err_tx.send(Msg::SystemFailed { gen }).ok();
         },
         "system audio",
@@ -327,7 +344,7 @@ impl SystemAudio {
         self.buf.clear();
         self.gen += 1;
         let (stream, rate, device_name) = open_loopback(self.tx.clone(), self.gen)?;
-        eprintln!("[lore] System audio: capturing {device_name} at {rate} Hz");
+        log!("System audio: capturing {device_name} at {rate} Hz");
         self.live = Some(Loopback { _stream: stream, device_name, resample: To48k::new(rate)? });
         Ok(())
     }
@@ -345,7 +362,7 @@ impl SystemAudio {
         match live.resample.push(samples) {
             Ok(out) => self.buf.extend(out),
             Err(e) => {
-                eprintln!("[lore] System audio resample error: {e}");
+                log!("System audio resample error: {e}");
                 self.live = None;
             }
         }
@@ -380,7 +397,7 @@ impl SystemAudio {
         let was_live = self.live.is_some();
         if let Err(e) = self.reopen() {
             if was_live {
-                eprintln!("[lore] System audio lost, retrying every second: {e}");
+                log!("System audio lost, retrying every second: {e}");
             }
         }
     }

@@ -70,8 +70,8 @@ async def list_checkpoints(
     )
     results = [serialize_record(r, "checkpoint_id") for r in (rows or [])]
 
-    # ARCH: Resolve created_by → user_name in one batched serial query for distinct ids.
-    # Why: avoid N+1 per row; shared Surreal conn rule forbids gather. "System" for autos.
+    # WHY: Resolve created_by → user_name in one batched query for distinct ids —
+    # avoids N+1 per row. "System" for autos.
     user_ids = list({r["created_by"] for r in results if r.get("created_by")})
     user_map = await fetch_many("users", user_ids) if user_ids else {}
 

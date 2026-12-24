@@ -115,12 +115,16 @@ def make_token(user_id: str, name: str, role: str = "user", email: str = "", tok
 # moved off the dead channel — the join ack (init) is consumed by the caller.
 
 
-def project_collab_url(project_id: str) -> str:
-    """URL of the multiplexed project collab WS (the one collab channel), speaking the
-    current collab protocol (an old or missing `proto` is closed 4010)."""
+def project_collab_url(project_id: str, token: str) -> str:
+    """URL of the multiplexed project collab WS (the one collab channel) as the tab of the
+    user `token` was issued to opens it: the current protocol and that user's id."""
     from routes.collab_project_ws import COLLAB_PROTOCOL
 
-    return f"/ws/collab/project/{project_id}?proto={COLLAB_PROTOCOL}"
+    try:
+        uid = jwt.decode(token, options={"verify_signature": False})["user_id"]
+    except jwt.InvalidTokenError:
+        uid = "nobody"
+    return f"/ws/collab/project/{project_id}?proto={COLLAB_PROTOCOL}&uid={uid}"
 
 
 def join_collab_ws(ws, entity_id: str, entity_type: str = "doc") -> None:

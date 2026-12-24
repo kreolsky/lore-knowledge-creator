@@ -1,33 +1,35 @@
-/// macOS audio capture via Swift CLI subprocess (lore-audio-capture).
+/// macOS audio capture via the bundled Swift helper (lore-audio-capture).
 ///
-/// AVAudioRecorder writes M4A (AAC) directly to ~/.lore-widget/recordings/.
-/// Files persist on disk even if the app crashes — they can be retried on next launch.
+/// The helper writes M4A (AAC) directly to ~/.lore-widget/recordings/ and finishes the file when
+/// its stdin closes, so the audio survives a quit or a crash of the app.
 
+use crate::recording::{RecorderEvent, Started};
 use crate::store;
+use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::sync::Arc;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
+
+struct Session {
+    /// Dropping it closes the helper's stdin, which tells it to finish the file and exit.
+    stdin: ChildStdin,
+    exited: mpsc::Receiver<Result<(), String>>,
+    path: PathBuf,
+}
 
 #[derive(Clone)]
 pub struct AudioRecorder {
-    inner: Arc<AudioRecorderInner>,
+    session: Arc<Mutex<Option<Session>>>,
 }
 
-struct AudioRecorderInner {
-    child_pid: Mutex<Option<u32>>,
-    audio_path: Mutex<Option<PathBuf>>,
-    recording: Mutex<bool>,
-}
+/// WHY: finishing a file takes well under a second; the limit only keeps a hung helper from
+/// blocking the app forever.
+const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl AudioRecorder {
     pub fn new() -> Self {
-        Self {
-            inner: Arc::new(AudioRecorderInner {
-                child_pid: Mutex::new(None),
-                audio_path: Mutex::new(None),
-                recording: Mutex::new(false),
-            }),
-        }
+        Self { session: Arc::new(Mutex::new(None)) }
     }
 
     /// Get a cloneable handle for spawn_blocking.
@@ -35,17 +37,8 @@ impl AudioRecorder {
         self.clone()
     }
 
-    pub fn is_recording(&self) -> bool {
-        *self.inner.recording.lock().unwrap()
-    }
-
-    /// Current recording file path (for crash recovery).
-    pub fn current_audio_path(&self) -> Option<PathBuf> {
-        self.inner.audio_path.lock().unwrap().clone()
-    }
-
     /// Path to the bundled or development Swift audio helper.
-    fn helper_path() -> PathBuf {
+    pub fn helper_path() -> PathBuf {
         if let Ok(exe) = std::env::current_exe() {
             // .app bundle: Contents/MacOS/binary → Contents/Resources/lore-audio-capture
             let resources = exe.parent().unwrap().parent().unwrap()
@@ -65,67 +58,116 @@ impl AudioRecorder {
         PathBuf::from("lore-audio-capture")
     }
 
-    /// Start recording microphone audio to ~/.lore-widget/recordings/.
-    /// WHY: system-audio capture is Windows-only; the flag keeps the per-OS surface identical.
-    pub fn start(&self, _record_system_audio: bool) -> Result<Option<String>, String> {
-        if self.is_recording() {
+    /// Start recording the default microphone, mixed with everything the Mac plays when
+    /// `record_system_audio`; returns once audio is flowing (a permission prompt is waited for).
+    pub fn start(
+        &self,
+        record_system_audio: bool,
+        on_event: impl Fn(RecorderEvent) + Send + 'static,
+    ) -> Result<Started, String> {
+        if self.session.lock().unwrap().is_some() {
             return Err("Already recording".into());
         }
-
-        let audio_file = store::new_recording_path("m4a");
-
+        let path = store::new_recording_path("m4a");
         let helper = Self::helper_path();
-        let mut child = std::process::Command::new(&helper)
-            .arg("start")
-            .arg(audio_file.to_str().unwrap())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
+        let mut command = Command::new(&helper);
+        command.arg("record").arg(&path);
+        if record_system_audio {
+            command.arg("--system-audio");
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("Failed to start audio helper at {:?}: {e}", helper))?;
-
+            .map_err(|e| format!("Failed to start audio helper at {helper:?}: {e}"))?;
+        // WHY: `Child::wait` closes a stdin it still owns, which would stop the recording.
+        let stdin = child.stdin.take().ok_or("No stdin")?;
         let stdout = child.stdout.take().ok_or("No stdout")?;
-        let mut reader = std::io::BufReader::new(stdout);
-        let mut pid_line = String::new();
-        std::io::BufRead::read_line(&mut reader, &mut pid_line)
-            .map_err(|e| format!("Failed to read PID: {e}"))?;
 
-        let pid: u32 = pid_line.trim().parse()
-            .map_err(|e| format!("Invalid PID '{pid_line}': {e}"))?;
-
-        *self.inner.child_pid.lock().unwrap() = Some(pid);
-        *self.inner.audio_path.lock().unwrap() = Some(audio_file);
-        *self.inner.recording.lock().unwrap() = true;
-
-        std::thread::spawn(move || { let _ = child.wait(); });
-        Ok(None)
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let recorder = self.clone();
+        std::thread::spawn(move || recorder.follow(child, stdin, stdout, path, ready_tx, on_event));
+        ready_rx.recv().unwrap_or_else(|_| Err("Audio helper exited before recording started".into()))
     }
 
-    /// Stop recording and return (audio_bytes, audio_path).
-    /// File is NOT deleted — cleanup handled by retention policy.
-    pub fn stop(&self) -> Result<(Vec<u8>, PathBuf), String> {
-        if !self.is_recording() {
-            return Err("Not recording".into());
+    /// Reader thread: relay the helper's lines until it exits.
+    fn follow(
+        &self,
+        mut child: Child,
+        stdin: ChildStdin,
+        stdout: ChildStdout,
+        path: PathBuf,
+        ready_tx: mpsc::Sender<Result<Started, String>>,
+        on_event: impl Fn(RecorderEvent),
+    ) {
+        let (exit_tx, exit_rx) = mpsc::channel();
+        let mut starting = Some((stdin, exit_rx));
+        let mut warning = None;
+        let mut error = None;
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if line == "ready" {
+                if let Some((stdin, exited)) = starting.take() {
+                    // WHY: the session is stored here, before `start` returns, so a helper that
+                    // dies right after `ready` still finds a session to end.
+                    *self.session.lock().unwrap() = Some(Session { stdin, exited, path: path.clone() });
+                    ready_tx.send(Ok(Started { path: path.clone(), warning: warning.take() })).ok();
+                }
+            } else if let Some(text) = line.strip_prefix("warning: ") {
+                log!("Audio helper warning: {text}");
+                match starting {
+                    Some(_) => warning = Some(text.to_string()),
+                    None => on_event(RecorderEvent::Warning(text.to_string())),
+                }
+            } else if let Some(text) = line.strip_prefix("error: ") {
+                error = Some(text.to_string());
+            } else {
+                log!("Audio helper said: {line}");
+            }
         }
 
-        let pid = self.inner.child_pid.lock().unwrap().take()
-            .ok_or("No child PID")?;
-        let audio_path = self.inner.audio_path.lock().unwrap().take()
-            .ok_or("No audio path")?;
+        let result = match (child.wait(), error) {
+            (_, Some(e)) => Err(e),
+            (Ok(status), None) if status.success() => Ok(()),
+            (Ok(status), None) => Err(format!("Audio helper ended unexpectedly ({status})")),
+            (Err(e), None) => Err(format!("Audio helper could not be waited for: {e}")),
+        };
+        if starting.is_some() {
+            let message = result.err().unwrap_or_else(|| "Audio helper exited before recording started".into());
+            ready_tx.send(Err(message)).ok();
+            return;
+        }
+        let abandoned = {
+            let mut session = self.session.lock().unwrap();
+            // The session of a stopped recording is already taken, and a newer one is not ours.
+            match session.as_ref().is_some_and(|s| s.path == path) {
+                true => session.take(),
+                false => None,
+            }
+        };
+        match abandoned {
+            Some(_) => on_event(RecorderEvent::Lost {
+                path,
+                reason: result.err().unwrap_or_else(|| "Audio helper stopped by itself".into()),
+            }),
+            None => {
+                exit_tx.send(result).ok();
+            }
+        }
+    }
 
-        *self.inner.recording.lock().unwrap() = false;
+    /// Stop recording and return the path of the finished file.
+    /// File is NOT deleted — cleanup handled by retention policy.
+    pub fn stop(&self) -> Result<PathBuf, String> {
+        let Session { stdin, exited, path } = self.session.lock().unwrap().take().ok_or("Not recording")?;
+        drop(stdin);
+        exited
+            .recv_timeout(STOP_TIMEOUT)
+            .map_err(|_| "Audio helper did not finish the recording".to_string())??;
 
-        unsafe { libc::kill(pid as i32, libc::SIGUSR1); }
-
-        // Wait for helper to finalize the M4A
-        std::thread::sleep(std::time::Duration::from_millis(500));
-
-        let audio_bytes = std::fs::read(&audio_path)
-            .map_err(|e| format!("Failed to read audio file: {e}"))?;
-
-        if audio_bytes.len() < 8 {
+        let size = std::fs::metadata(&path).map_err(|e| format!("Failed to read audio file: {e}"))?.len();
+        if size < 8 {
             return Err("Recording too short or empty".into());
         }
-
-        Ok((audio_bytes, audio_path))
+        Ok(path)
     }
 }

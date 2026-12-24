@@ -8,6 +8,7 @@ import math
 
 import http_clients
 import httpx
+from json_off_loop import read_json
 
 from driver.client import (
     DRIVER_LINE_NAME,
@@ -41,9 +42,30 @@ class DriverTimelineUnavailable(RuntimeError):
     """
 
 
+async def _post_entries(ln: DriverLine, path: str, payload: dict) -> httpx.Response:
+    """POST one replay read to the driver, on the shared pool with its own budget."""
+    client = http_clients.get_http_client("driver", timeout=_SESSION_ENTRIES_TIMEOUT)
+    return await client.post(
+        f"{ln.url}{path}", json=payload, timeout=_SESSION_ENTRIES_TIMEOUT,
+        headers={"Content-Type": "application/json", "X-Driver-Secret": ln.secret})
+
+
+async def _read_replay(resp: httpx.Response, *, light: bool = False) -> dict:
+    """The ReplayedSession in a driver reply; a non-2xx status raises."""
+    resp.raise_for_status()
+    reply = await read_json(resp) or {}
+    return {
+        "turns": list(reply.get("turns") or []),
+        "tail_seq": reply.get("tail_seq"),
+        **({"tool_lists": reply.get("tool_lists") or {}} if light else {}),
+    }
+
+
 async def fetch_session_entries(
     session_id: str, line: DriverLine | None = None,
     *, since_seq: float | None = None,
+    end_seqs: list[int] | None = None, anchor_seqs: list[int] | None = None,
+    light: bool = False,
 ) -> dict:
     """The driver's projection of one session's dsh log — the ReplayedSession.
 
@@ -58,6 +80,14 @@ async def fetch_session_entries(
     reconnecting mid-turn recovers the gap through the SAME projection the
     reload reads. Omitted (None): the whole session (the reload shape).
 
+    `end_seqs` / `anchor_seqs` narrow the reply to the turns ending at, or holding
+    a frame at, one of these seqs; the open turn always comes. Both omitted: every
+    turn. Two empty lists: only the open turn and `tail_seq`.
+
+    `light` drops the repeated weight (plugin entries.ts lightenReplay): a
+    `request/header` frame names its tool list by a key of the reply's `tool_lists`
+    — an extra key only this read returns — and a message with its own `usage` has no `stream`.
+
     Returns the plugin's whole reply — `{turns: [...], tail_seq: int|None}`
     (the ReplayedSession shape; each turn is `{frames, end_seq?}`). `tail_seq`
     is the log's last event seq regardless of `since_seq`: the anchor a
@@ -70,21 +100,13 @@ async def fetch_session_entries(
         raise DriverTimelineUnavailable("agent driver line not configured")
     if since_seq is not None and not math.isfinite(since_seq):
         raise DriverTimelineUnavailable(f"since_seq must be finite, got {since_seq!r}")
-    url = f"{ln.url}/session-entries"
-    headers = {"Content-Type": "application/json", "X-Driver-Secret": ln.secret}
-    payload: dict = {"session_id": session_id}
-    if since_seq is not None:
-        payload["since_seq"] = since_seq
+    optional = {"since_seq": since_seq, "end_seqs": end_seqs, "anchor_seqs": anchor_seqs}
+    payload = {"session_id": session_id,
+               **{k: v for k, v in optional.items() if v is not None},
+               **({"light": True} if light else {})}
     try:
-        client = http_clients.get_http_client("driver", timeout=_SESSION_ENTRIES_TIMEOUT)
-        resp = await client.post(
-            url, json=payload, headers=headers, timeout=_SESSION_ENTRIES_TIMEOUT)
-        resp.raise_for_status()
-        reply = resp.json() or {}
-        return {
-            "turns": list(reply.get("turns") or []),
-            "tail_seq": reply.get("tail_seq"),
-        }
+        resp = await _post_entries(ln, "/session-entries", payload)
+        return await _read_replay(resp, light=light)
     except DriverTimelineUnavailable:
         raise
     except Exception as exc:
@@ -127,22 +149,13 @@ async def fetch_child_entries(
     ln = line if line is not None else await resolve_driver_line()
     if ln is None or not ln.secret:
         raise DriverTimelineUnavailable("agent driver line not configured")
-    url = f"{ln.url}/child-entries"
-    headers = {"Content-Type": "application/json", "X-Driver-Secret": ln.secret}
     try:
-        client = http_clients.get_http_client("driver", timeout=_SESSION_ENTRIES_TIMEOUT)
-        resp = await client.post(
-            url, json={"session_id": session_id, "child_id": child_id},
-            headers=headers, timeout=_SESSION_ENTRIES_TIMEOUT)
+        resp = await _post_entries(
+            ln, "/child-entries", {"session_id": session_id, "child_id": child_id})
         # The two honest refusals — named, never folded into "unreachable".
         if resp.status_code in (404, 410):
             raise DriverChildRefused(resp.status_code, _reply_detail(resp))
-        resp.raise_for_status()
-        reply = resp.json() or {}
-        return {
-            "turns": list(reply.get("turns") or []),
-            "tail_seq": reply.get("tail_seq"),
-        }
+        return await _read_replay(resp)
     except (DriverTimelineUnavailable, DriverChildRefused):
         raise
     except Exception as exc:

@@ -8,8 +8,8 @@ are mixed in via spread. The slice factory + the smaller actions
 
 Split from the flat sessions-slice.ts following the
 slice rule: one Zustand slice > ~200 LOC → <slice>/ folder; flat <slice>.ts only
-while small. Re-exports createSessionsSlice + clearSessionsCache so the
-chat-store.ts aggregator + tests keep their `./sessions-slice` import path. */
+while small. Exports createSessionsSlice so the
+chat-store.ts aggregator keeps its `./sessions-slice` import path. */
 import type { Reference, ChatSession, ChatMessage } from '../../../types';
 import { apiClient } from '../../../api/client';
 import { useAppStore } from '../../app-store';
@@ -32,7 +32,6 @@ import { createCreateActions } from './create-actions';
 import { createUnindexedActions } from './unindexed-actions';
 import { createNudgeActions } from './nudge-actions';
 
-export { clearSessionsCache } from './load-actions';
 
 type SessionsSlice = Pick<
   ChatState,
@@ -43,11 +42,31 @@ type SessionsSlice = Pick<
   | 'updateSession'
   | 'answerContextNudge'
   | 'deleteSession'
+  | 'dropReferenceChats'
   | 'startGhostChat'
   | 'setGhostSystemPrompt'
   | 'initGhostFromScope'
   | 'setChatUnindexed'
 >;
+
+/** Drop the matching rows from the list; when the open chat is one of them,
+ * leave it for a ghost. Local only — the server has already deleted them. */
+function dropSessions(set: Set, get: Get, isDropped: (sessionId: string) => boolean): void {
+  const activeId = get().activeSessionId;
+  const wasActive = !!activeId && isDropped(activeId);
+  if (wasActive) {
+    get().initGhostFromScope();
+    // Clear the project-level active pointer so a reload does not try to
+    // restore the just-deleted chat.
+    useUIStore.getState().setLastActiveChatSession(null);
+  }
+  set(s => ({
+    sessions: s.sessions.filter(ss => !isDropped(ss.session_id)),
+    // The deleted chat was active: the ghost it lands on has no turn —
+    // drop the slot with the pointer (the INVARIANT in types.ts).
+    ...(wasActive ? { activeSessionId: null, messages: [], streaming: null } : {}),
+  }));
+}
 
 export function createSessionsSlice(set: Set, get: Get): SessionsSlice {
   return {
@@ -194,25 +213,14 @@ export function createSessionsSlice(set: Set, get: Get): SessionsSlice {
         useAppStore.getState().showToast(t('failedToDeleteChatSession'), 'error');
         return;
       }
-      const activeId = get().activeSessionId;
-      const wasActive = !!activeId && inThread(activeId);
-      if (wasActive) {
-        get().initGhostFromScope();
-        // Clear the project-level active pointer so a reload does not try to
-        // restore the just-deleted chat.
-        useUIStore.getState().setLastActiveChatSession(null);
-      }
-      set(s => {
-        const sessions = s.sessions.filter(ss => !inThread(ss.session_id));
-        return {
-          sessions,
-          activeSessionId: wasActive ? null : s.activeSessionId,
-          messages: wasActive ? [] : s.messages,
-          // The deleted chat was active: the ghost it lands on has no turn —
-          // drop the slot with the pointer (the INVARIANT in types.ts).
-          ...(wasActive ? { streaming: null } : {}),
-        };
-      });
+      dropSessions(set, get, inThread);
+    },
+
+    dropReferenceChats(referenceId: string) {
+      const dropped = new Set(
+        get().sessions.filter(s => s.reference_id === referenceId).map(s => s.session_id),
+      );
+      if (dropped.size) dropSessions(set, get, id => dropped.has(id));
     },
   };
 }

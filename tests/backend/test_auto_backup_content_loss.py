@@ -1,8 +1,8 @@
 """Tests for the content-loss gate-2 fix — whitespace-only reformatting must not trigger.
 
-The span-based heuristic (first…last diff char) over-counts scattered indent changes and
-fired spurious 41 KB backups on whitespace-only reformats (doc 9b73b302). The fix replaces
-it with actual changed-character counting via difflib + a whitespace-only fast-path guard.
+A first…last-diff span over-counts scattered indent changes and fired spurious 41 KB backups
+on whitespace-only reformats (doc 9b73b302). Loss is counted by the words that disappeared,
+behind a whitespace-only fast-path guard.
 """
 
 from unittest.mock import AsyncMock, patch
@@ -29,19 +29,18 @@ class TestWhitespaceOnlyReformatNoTrigger:
         assert result is None
 
 
-class TestDiffCapFallback:
-    """When input exceeds the diff cap, fallback to span heuristic still works."""
+class TestVeryLargeText:
+    """The count covers every document size."""
 
     @patch("auto_backup.json_safe", return_value={})
     @patch("auto_backup.create_checkpoint", new_callable=AsyncMock)
     @patch("auto_backup.get_db", new_callable=AsyncMock)
-    async def test_large_input_fallback_still_triggers(
+    async def test_full_replacement_of_very_large_text_makes_a_copy(
         self, mock_get_db, mock_create, mock_json, emit_recorder,
     ):
-        """Even if input is too large for difflib (above cap), genuine loss still triggers
-        via the span fallback."""
-        baseline = "A" * 500_000
-        new_content = "B" * 500_000
+        """Same-length replacement of the whole text: no shrink, only the word count sees it."""
+        baseline = "alpha " * 80_000
+        new_content = "gamma " * 80_000
 
         mock_db = AsyncMock()
         mock_db.query = AsyncMock(side_effect=[[0], []])

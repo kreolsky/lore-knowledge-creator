@@ -1,10 +1,12 @@
 /// Lore Recorder — macOS menu bar / Windows tray widget for voice-to-text.
 ///
 /// Left-click tray icon to toggle recording. Right-click for history menu.
-/// Audio captured by a per-OS recorder (macOS: Swift AVAudioRecorder helper,
+/// Audio captured by a per-OS recorder (macOS: Swift Core Audio helper,
 /// Windows: in-process WASAPI → Ogg/Opus), uploaded to Lore backend for transcription,
 /// result copied to clipboard automatically.
 
+#[macro_use]
+mod journal;
 mod api;
 #[cfg(target_os = "macos")]
 mod audio;
@@ -13,7 +15,11 @@ mod audio;
 mod audio;
 #[cfg(windows)]
 mod ogg_opus;
+#[cfg(target_os = "macos")]
+mod calls;
+mod recording;
 mod store;
+mod upload;
 
 use std::sync::{Arc, Mutex};
 use tauri::{
@@ -25,12 +31,10 @@ use tauri::{
 
 struct AppState {
     recorder: audio::AudioRecorder,
+    flow: recording::Flow,
+    upload_wake: tokio::sync::Notify,
     config: Mutex<store::Config>,
 }
-
-// AppState is Send+Sync: AudioRecorder has Mutex fields, config is Mutex-wrapped.
-unsafe impl Send for AppState {}
-unsafe impl Sync for AppState {}
 
 /// Tauri command: get stored API key.
 #[tauri::command]
@@ -64,10 +68,9 @@ fn set_retention_days(state: tauri::State<'_, Arc<AppState>>, days: u32) -> Resu
     Ok(())
 }
 
-/// `None` on macOS, where system-audio capture is not available (the settings row is hidden).
 #[tauri::command]
-fn get_record_system_audio(state: tauri::State<'_, Arc<AppState>>) -> Option<bool> {
-    cfg!(windows).then(|| state.config.lock().unwrap().record_system_audio)
+fn get_record_system_audio(state: tauri::State<'_, Arc<AppState>>) -> bool {
+    state.config.lock().unwrap().record_system_audio
 }
 
 #[tauri::command]
@@ -75,6 +78,43 @@ fn set_record_system_audio(state: tauri::State<'_, Arc<AppState>>, enabled: bool
     let mut config = state.config.lock().unwrap();
     config.record_system_audio = enabled;
     store::save_config(&config);
+}
+
+#[derive(serde::Serialize)]
+struct AutoRecord {
+    enabled: bool,
+    min_seconds: u32,
+}
+
+/// `None` where calls cannot be detected yet (Windows); the settings rows stay hidden there.
+#[tauri::command]
+fn get_auto_record(state: tauri::State<'_, Arc<AppState>>) -> Option<AutoRecord> {
+    let config = state.config.lock().unwrap();
+    cfg!(target_os = "macos").then(|| AutoRecord { enabled: config.auto_record, min_seconds: config.auto_min_seconds })
+}
+
+#[tauri::command]
+fn set_auto_record(
+    app: AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+    enabled: bool,
+    min_seconds: u32,
+) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt;
+    if min_seconds > 3600 {
+        return Err("The shortest recording must be 0-3600 seconds".into());
+    }
+    // WHY: without start at login, calls would be missed after a reboot.
+    let login = app.autolaunch();
+    if login.is_enabled().map_err(|e| format!("Start at login: {e}"))? != enabled {
+        let changed = if enabled { login.enable() } else { login.disable() };
+        changed.map_err(|e| format!("Start at login: {e}"))?;
+    }
+    let mut config = state.config.lock().unwrap();
+    config.auto_record = enabled;
+    config.auto_min_seconds = min_seconds;
+    store::save_config(&config);
+    Ok(())
 }
 
 static MENU_GEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -109,6 +149,14 @@ fn build_tray_menu<M: tauri::Manager<tauri::Wry>>(manager: &M, config: &store::C
     }
 
     builder = builder.item(&PredefinedMenuItem::separator(manager).unwrap());
+    let failed = store::list_uploads().iter().filter(|(_, u)| u.state == store::UploadState::Failed).count();
+    if failed > 0 {
+        builder = builder.item(
+            &MenuItemBuilder::with_id(format!("retry-{gen}"), format!("Retry failed uploads ({failed})"))
+                .build(manager)
+                .unwrap(),
+        );
+    }
     builder = builder.item(
         &MenuItemBuilder::with_id(format!("settings-{gen}"), "Settings…")
             .build(manager)
@@ -121,6 +169,16 @@ fn build_tray_menu<M: tauri::Manager<tauri::Wry>>(manager: &M, config: &store::C
     );
 
     builder.build().unwrap()
+}
+
+/// Rebuild the tray menu after the history or the failed uploads changed.
+pub(crate) fn rebuild_tray_menu(app: &AppHandle) {
+    let config = app.state::<Arc<AppState>>().config.lock().unwrap().clone();
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        if let Err(e) = tray.set_menu(Some(build_tray_menu(app, &config))) {
+            log!("Tray menu rebuild failed: {e}");
+        }
+    }
 }
 
 /// Bring a window above all others.
@@ -138,7 +196,7 @@ fn raise_to_front(win: &tauri::WebviewWindow) {
 }
 
 /// Open settings window (or focus if already open).
-fn open_settings(app: &AppHandle) {
+pub(crate) fn open_settings(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("settings") {
         win.unminimize().ok();
         win.show().ok();
@@ -146,171 +204,23 @@ fn open_settings(app: &AppHandle) {
         return;
     }
     let url = tauri::WebviewUrl::App("index.html".into());
-    eprintln!("[lore] Opening settings window with url: {:?}", url);
+    log!("Opening settings window with url: {:?}", url);
     match tauri::WebviewWindowBuilder::new(app, "settings", url)
         .title("Lore Recorder Settings")
-        .inner_size(360.0, 310.0)
+        .inner_size(360.0, 400.0)
         .resizable(false)
         .focused(true)
         .build()
     {
         Ok(win) => {
             raise_to_front(&win);
-            eprintln!("[lore] Settings window opened");
+            log!("Settings window opened");
         }
-        Err(e) => eprintln!("[lore] Settings window error: {e}"),
+        Err(e) => log!("Settings window error: {e}"),
     }
 }
 
-/// Main recording toggle: start or stop, then upload + poll + clipboard.
-async fn toggle_recording(app: AppHandle) {
-    eprintln!("[lore] toggle_recording called");
-    let state = app.state::<Arc<AppState>>();
-    let is_recording = state.recorder.is_recording();
-
-    if !is_recording {
-        // Start recording — runs blocking I/O in a separate thread
-        eprintln!("[lore] Starting recording...");
-        update_tray_icon(&app, true);
-        let recorder = state.recorder.clone_arc();
-        let record_system_audio = state.config.lock().unwrap().record_system_audio;
-        let start_result = tokio::task::spawn_blocking(move || {
-            recorder.start(record_system_audio)
-        }).await.unwrap_or_else(|e| Err(format!("spawn_blocking failed: {e}")));
-        match start_result {
-            Ok(None) => {}
-            Ok(Some(warning)) => {
-                eprintln!("[lore] {warning}");
-                show_notification(&app, "Lore Recorder", &warning);
-            }
-            Err(e) => {
-                eprintln!("[lore] Failed to start recording: {e}");
-                update_tray_icon(&app, false);
-                show_notification(&app, "Recording failed", &e);
-                return;
-            }
-        }
-        eprintln!("[lore] Recording started OK");
-    } else {
-        // Stop recording
-        update_tray_icon(&app, false);
-
-        let recorder = state.recorder.clone_arc();
-        let (audio_bytes, audio_path) = match tokio::task::spawn_blocking(move || {
-            recorder.stop()
-        }).await.unwrap_or_else(|e| Err(format!("spawn_blocking failed: {e}"))) {
-            Ok(result) => result,
-            Err(e) => {
-                eprintln!("[lore] Failed to stop recording: {e}");
-                show_notification(&app, "Recording failed", &e);
-                return;
-            }
-        };
-        eprintln!("[lore] Recording stopped, {} bytes, saved to {:?}", audio_bytes.len(), audio_path);
-
-        // Get API key
-        let (base_url, token) = {
-            let config = state.config.lock().unwrap();
-            match store::decode_api_key(&config.api_key_encoded) {
-                Some(pair) => pair,
-                None => {
-                    show_notification(&app, "No API key", "Configure your API key in Settings");
-                    open_settings(&app);
-                    return;
-                }
-            }
-        };
-
-        // Upload
-        let api = api::WidgetApi::new(&base_url, &token);
-        let filename = audio_path.file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "widget-recording.m4a".to_string());
-
-        eprintln!("[lore] Uploading to {base_url}...");
-        let upload_resp = match api.upload_audio(audio_bytes, &filename).await {
-            Ok(r) => {
-                eprintln!("[lore] Uploaded, ref_id={}", r.reference_id);
-                r
-            }
-            Err(e) => {
-                eprintln!("[lore] Upload failed: {e}");
-                show_notification(&app, "Upload failed", &e);
-                return;
-            }
-        };
-
-        // Poll for transcription
-        let reference_id = upload_resp.reference_id;
-        let mut attempts = 0;
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            attempts += 1;
-            if attempts > 900 {
-                show_notification(&app, "Timeout", "Transcription took too long");
-                return;
-            }
-
-            match api.poll_status(&reference_id).await {
-                Ok(status) => {
-                    let st = status.status.as_deref().unwrap_or("");
-                    if st == "ready" {
-                        let text = status.content.unwrap_or_default();
-                        eprintln!("[lore] Transcription text: {text}");
-                        if !text.is_empty() {
-                            copy_to_clipboard(&app, &text);
-                            show_notification(
-                                &app,
-                                "Copied to clipboard",
-                                &truncate(&text, 80),
-                            );
-
-                            // Save to history
-                            let mut config = state.config.lock().unwrap();
-                            store::add_history_entry(
-                                &mut config,
-                                store::HistoryEntry {
-                                    text,
-                                    timestamp: simple_timestamp(),
-                                    reference_id: reference_id.clone(),
-                                },
-                            );
-                            store::save_config(&config);
-                            drop(config);
-
-                            // Rebuild tray menu
-                            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                if let Some(tray) = app.tray_by_id("main-tray") {
-                                    let config_snap = state.config.lock().unwrap().clone();
-                                    let menu = build_tray_menu(&app, &config_snap);
-                                    tray.set_menu(Some(menu)).ok();
-                                }
-                            })) {
-                                Ok(_) => eprintln!("[lore] Tray menu rebuilt"),
-                                Err(e) => eprintln!("[lore] Tray menu rebuild failed: {:?}", e),
-                            }
-                        }
-                        return;
-                    } else if st == "error" {
-                        show_notification(
-                            &app,
-                            "Transcription error",
-                            "Server failed to transcribe",
-                        );
-                        return;
-                    }
-                }
-                Err(e) => {
-                    eprintln!("Poll error: {e}");
-                    show_notification(&app, "Poll failed", &e);
-                    return;
-                }
-            }
-        }
-    }
-}
-
-fn update_tray_icon(app: &AppHandle, recording: bool) {
+pub(crate) fn update_tray_icon(app: &AppHandle, recording: bool) {
     if let Some(tray) = app.tray_by_id("main-tray") {
         let icon = if recording {
             Image::from_bytes(include_bytes!("../icons/tray-recording.png"))
@@ -342,7 +252,7 @@ const IDLE_ICON: &[u8] = include_bytes!("../icons/tray-idle.png");
 const IDLE_ICON: &[u8] = include_bytes!("../icons/tray-idle-light.png");
 
 #[cfg(target_os = "macos")]
-fn copy_to_clipboard(_app: &AppHandle, text: &str) {
+pub(crate) fn copy_to_clipboard(_app: &AppHandle, text: &str) {
     use std::io::Write;
     if let Ok(mut child) = std::process::Command::new("pbcopy")
         .env("LANG", "en_US.UTF-8")
@@ -358,36 +268,41 @@ fn copy_to_clipboard(_app: &AppHandle, text: &str) {
 }
 
 #[cfg(windows)]
-fn copy_to_clipboard(app: &AppHandle, text: &str) {
+pub(crate) fn copy_to_clipboard(app: &AppHandle, text: &str) {
     use tauri_plugin_clipboard_manager::ClipboardExt;
     if let Err(e) = app.clipboard().write_text(text) {
-        eprintln!("[lore] Clipboard write failed: {e}");
+        log!("Clipboard write failed: {e}");
         show_notification(app, "Clipboard failed", &e.to_string());
     }
 }
 
 #[cfg(windows)]
-fn show_notification(app: &AppHandle, title: &str, body: &str) {
+pub(crate) fn show_notification(app: &AppHandle, title: &str, body: &str) {
     use tauri_plugin_notification::NotificationExt;
     if let Err(e) = app.notification().builder().title(title).body(body).show() {
-        eprintln!("[lore] Notification failed: {e}");
+        log!("Notification failed: {e}");
     }
 }
 
 #[cfg(target_os = "macos")]
-fn show_notification(_app: &AppHandle, title: &str, body: &str) {
+pub(crate) fn show_notification(_app: &AppHandle, title: &str, body: &str) {
     std::process::Command::new("osascript")
         .arg("-e")
         .arg(format!(
             "display notification \"{}\" with title \"{}\"",
-            body.replace('"', "\\\""),
-            title.replace('"', "\\\"")
+            applescript_escape(body),
+            applescript_escape(title)
         ))
         .spawn()
         .ok();
 }
 
-fn truncate(s: &str, max: usize) -> String {
+#[cfg(target_os = "macos")]
+fn applescript_escape(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+pub(crate) fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         s.to_string()
     } else {
@@ -396,38 +311,27 @@ fn truncate(s: &str, max: usize) -> String {
     }
 }
 
-fn simple_timestamp() -> String {
-    use std::time::SystemTime;
-    let secs = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    // Minimal ISO timestamp without chrono
-    let s = secs % 60;
-    let m = (secs / 60) % 60;
-    let h = (secs / 3600) % 24;
-    format!("{secs}-{h:02}{m:02}{s:02}")
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    journal::to_file();
     let config = store::load_config();
-
-    // Cleanup old recordings on startup
-    store::cleanup_old_recordings(config.retention_days);
-
-    // Log orphaned recordings (files from crashed sessions)
-    let orphans = store::find_orphaned_recordings();
-    if !orphans.is_empty() {
-        eprintln!("[lore] Found {} orphaned recording(s) in {:?}", orphans.len(), store::recordings_dir());
-    }
 
     let state = Arc::new(AppState {
         recorder: audio::AudioRecorder::new(),
+        flow: Default::default(),
+        upload_wake: Default::default(),
         config: Mutex::new(config),
     });
 
-    let builder = tauri::Builder::default().plugin(tauri_plugin_shell::init());
+    let builder = tauri::Builder::default()
+        // INVARIANT(corruption): one running copy; this plugin is registered first, and left-over
+        // uploads are picked up only inside `setup`, which a second copy never reaches.
+        // Why: a second copy would take the live recording of the first for a left-over and
+        // upload it, and both would record the same call.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_settings(app)))
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_shell::init());
     #[cfg(windows)]
     let builder = builder
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -441,9 +345,12 @@ pub fn run() {
             get_retention_days,
             set_retention_days,
             get_record_system_audio,
-            set_record_system_audio
+            set_record_system_audio,
+            get_auto_record,
+            set_auto_record
         ])
         .setup(move |app| {
+            upload::resume_left_over();
             let config = state.config.lock().unwrap().clone();
             let menu = build_tray_menu(app, &config);
             let idle_icon = Image::from_bytes(IDLE_ICON)?;
@@ -465,7 +372,7 @@ pub fn run() {
                         {
                             let app = app.clone();
                             tauri::async_runtime::spawn(async move {
-                                toggle_recording(app).await;
+                                recording::toggle(app).await;
                             });
                         }
                     }
@@ -479,6 +386,8 @@ pub fn run() {
                             app.exit(0);
                         } else if id.starts_with("settings") {
                             open_settings(app);
+                        } else if id.starts_with("retry") {
+                            upload::retry_failed(app);
                         } else if id.starts_with("history-") {
                             // Format: "history-{idx}-{gen}"
                             let parts: Vec<&str> = id.splitn(3, '-').collect();
@@ -500,6 +409,12 @@ pub fn run() {
                 })
                 .build(app)?;
 
+            tauri::async_runtime::spawn(upload::run(app.handle().clone()));
+            #[cfg(target_os = "macos")]
+            {
+                let app = app.handle().clone();
+                std::thread::spawn(move || calls::run(app));
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

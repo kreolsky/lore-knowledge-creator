@@ -32,7 +32,6 @@ interface InboxState {
   /** Resolved toggles per (projectId:docId) — the Access tab surface. */
   toggles: Record<string, InboxToggles>;
   loadSummary: (projectId: string | null | undefined) => Promise<void>;
-  clearSummary: () => void;
   /** Local optimistic decrement; returns whether a count was decremented. */
   applyRead: (documentId: string | null | undefined, kind: InboxKind) => boolean;
   /** Rollback of applyRead when the read POST failed. */
@@ -43,7 +42,6 @@ interface InboxState {
   ) => Promise<void>;
   /** Seed toggles from a GET (no write). */
   seedToggles: (projectId: string, documentId: string, value: InboxToggles) => void;
-  getToggles: (projectId: string, documentId: string) => InboxToggles | null;
 }
 
 export const useInboxStore = create<InboxState>((set, get) => ({
@@ -65,8 +63,6 @@ export const useInboxStore = create<InboxState>((set, get) => ({
     releaseAutoOpenOnArrival(get().summary, summary);
     set({ summary });
   },
-
-  clearSummary: () => set({ summary: {} }),
 
   applyRead: (documentId, kind) => {
     // The summary counts keys are plural ('notes'/'refs'); the read call's kind
@@ -93,8 +89,6 @@ export const useInboxStore = create<InboxState>((set, get) => ({
   seedToggles: (projectId, documentId, value) => {
     set({ toggles: { ...get().toggles, [`${projectId}:${documentId}`]: value } });
   },
-
-  getToggles: (projectId, documentId) => get().toggles[`${projectId}:${documentId}`] ?? null,
 }));
 trackActions('inbox', useInboxStore);
 

@@ -7,7 +7,6 @@ import { useNavigate } from 'react-router-dom';
 import { EditorView } from '@codemirror/view';
 import { useAppStore } from '../store/app-store';
 import { useUIStore } from '../store/ui-store';
-import { useNoteStore } from '../store/note-store';
 import { useEvent } from './useEvent';
 import type { EventMap } from '../events/event-types';
 import { useScrollToLine } from './useScrollToLine';
@@ -39,7 +38,6 @@ export function useEditorEvents({ editorViewRef, currentDocument, enabled = true
   // commit it synchronously. The blocking REST round-trip caused a visible pause before opening.  Why: pendingReference survives the async setCurrentDocument so a ref click isn't lost; if the ref is already in the store it commits synchronously to skip the pause.
   useEvent('navigate-to-reference', useCallback(async ({ referenceId, scrollToOffset, via, ...options }: EventMap['navigate-to-reference']) => {
     if (!enabled) return;
-    useAppStore.getState().clearPreviewDocument();
     const view = editorViewRef.current;
     const docId = currentDocument?.document_id;
     if (view && docId) {
@@ -133,11 +131,6 @@ export function useEditorEvents({ editorViewRef, currentDocument, enabled = true
       view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
     }
   }, [editorViewRef, enabled]));
-
-  useEvent('connect-note', useCallback(({ noteId }: { noteId: string }) => {
-    if (!enabled) return;
-    useNoteStore.getState().setConnectedNoteId(noteId);
-  }, [enabled]));
 
   // WHY an event, not an import in the Header's Breadcrumb: Breadcrumb is in the entry bundle and
   // active-editor carries CodeMirror and Yjs. With no Editor mounted there is no subscriber and no

@@ -7,12 +7,12 @@ import pytest
 
 
 @pytest.mark.asyncio
-async def test_update_user_facts_sets_updated_at(client, admin_user):
-    """PUT /api/users/{id} should set updated_at on user_facts change."""
+async def test_update_user_sets_updated_at(client, admin_user):
+    """PUT /api/users/{id} should set updated_at on a profile change."""
     uid, token = admin_user
     cookies = {"lore_session": token}
 
-    resp = await client.put(f"/api/users/{uid}", json={"user_facts": "Some facts"}, cookies=cookies)
+    resp = await client.put(f"/api/users/{uid}", json={"timezone": "Europe/Moscow"}, cookies=cookies)
     assert resp.status_code == 200
     updated_at = resp.json().get("updated_at")
     assert updated_at is not None

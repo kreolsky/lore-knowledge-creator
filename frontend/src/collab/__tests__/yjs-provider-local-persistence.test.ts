@@ -66,6 +66,7 @@ function makeCallbacks(): DocCollabCallbacks {
     onStatusChange: vi.fn(),
     onSynced: vi.fn(),
     onError: vi.fn(),
+    onEditRefused: vi.fn(),
     onBacklinksChanged: vi.fn(),
     onCheckpointCreated: vi.fn(),
     onDocumentHistoryAdded: vi.fn(),
@@ -116,10 +117,19 @@ function joinMessages(ws: MockWebSocket): unknown[] {
     .filter(m => m.type === 'join');
 }
 
+/** Echo the client's latest heartbeat the way the server does; false while none was sent. */
+function answerProbe(ws: MockWebSocket): boolean {
+  const beat = ws.sent.filter((f): f is string => typeof f === 'string')
+    .map(f => JSON.parse(f)).filter(m => m.type === 'heartbeat').pop();
+  if (beat) ws.onmessage?.({ data: JSON.stringify({ ...beat, type: 'heartbeat_ack' }) });
+  return beat !== undefined;
+}
+
 describe('YjsProjectProvider — local persistence', () => {
   beforeEach(async () => {
     // A mirror is owned by the signed-in user — no user, no mirror.
     useAppStore.setState({ currentUser: { user_id: 'u1' } as User });
+    localStorage.clear();
     MockWebSocket.reset();
     MockWebSocket.install();
     await clearAllLocalDocs();
@@ -187,7 +197,7 @@ describe('YjsProjectProvider — local persistence', () => {
 
   it('typing in the join window is carried by the update stream, not re-pushed later', async () => {
     // Join sent, server step2 not back yet: the entity is joined, so the server DOES
-    // receive these updates. Remembering them as unsynced would push the whole document
+    // receive these updates, and says so. Remembering them as unsynced would push the whole document
     // up on the next ordinary sync — the dirty-marking this contract exists to avoid.
     const provider = new YjsProjectProvider(PROJECT, 'user1');
     provider.connect();
@@ -205,6 +215,7 @@ describe('YjsProjectProvider — local persistence', () => {
     step2[1] = SYNC_STEP2;
     step2.set(state, 2);
     first.simulateBinary(wrapBinary(ENTITY, MSG_SYNC, step2));
+    await waitFor(() => answerProbe(first));
 
     first.simulateClose(1006, 'network blip');
     await waitFor(() => MockWebSocket.instances.length === 2, 8000);
@@ -214,6 +225,50 @@ describe('YjsProjectProvider — local persistence', () => {
 
     expect(pushedStep2Text(second)).toBe('');
 
+    provider.disconnect();
+  }, 15000);
+
+  // TEST-WHY: data-loss — a dead socket reads OPEN for up to 40s; text typed then must go up on reconnect.
+  it('text sent into a socket that never answers is pushed after the reconnect', async () => {
+    const provider = new YjsProjectProvider(PROJECT, 'u1');
+    provider.connect();
+    const first = MockWebSocket.latest()!;
+    first.simulateOpen();
+    const entity = provider.joinEntity('doc', ENTITY, makeCallbacks(), localUser);
+    await waitFor(() => joinMessages(first).length === 1);
+    entity.ydoc.getText('content').insert(0, 'confirmed ');
+    await waitFor(() => answerProbe(first));
+    entity.ydoc.getText('content').insert(10, 'never answered');
+
+    first.simulateClose(4009, 'client liveness deadline');
+    await waitFor(() => MockWebSocket.instances.length === 2, 8000);
+    const second = MockWebSocket.latest()!;
+    second.simulateOpen();
+    await waitFor(() => pushedStep2Text(second) === 'confirmed never answered');
+    provider.disconnect();
+  }, 15000);
+
+  // TEST-WHY: data-loss — the server answers the flush behind an edit it refused; that answer must not count as delivery.
+  it('a refused edit is offered again by the next connection, despite the flush_ack behind it', async () => {
+    const provider = new YjsProjectProvider(PROJECT, 'u1');
+    provider.connect();
+    const first = MockWebSocket.latest()!;
+    const callbacks = makeCallbacks();
+    const entity = provider.joinEntity('doc', ENTITY, callbacks, localUser);
+    entity.ydoc.getText('content').insert(0, 'typed offline');
+    await waitFor(() => entity.localLoaded);
+    first.simulateOpen();
+    expect(pushedStep2Text(first)).toBe('typed offline');
+
+    first.onmessage?.({ data: JSON.stringify({ type: 'edit_refused', entity_id: ENTITY }) });
+    first.onmessage?.({ data: JSON.stringify({ type: 'flush_ack', entity_id: ENTITY, seq: 99 }) });
+    expect(callbacks.onEditRefused).toHaveBeenCalledTimes(1);
+
+    first.simulateClose(1006, 'network blip');
+    await waitFor(() => MockWebSocket.instances.length === 2, 8000);
+    const second = MockWebSocket.latest()!;
+    second.simulateOpen();
+    expect(pushedStep2Text(second)).toBe('typed offline');
     provider.disconnect();
   }, 15000);
 
@@ -243,6 +298,22 @@ describe('YjsProjectProvider — local persistence', () => {
       return text === '';
     });
 
+    provider.disconnect();
+  });
+
+  // TEST-WHY: security — a reconnect after 4011 would save this user's text under the other user's name.
+  it('after 4011 there is no reconnect', () => {
+    const provider = new YjsProjectProvider(PROJECT, 'u1');
+    provider.connect();
+    const ws = MockWebSocket.latest()!;
+    ws.simulateOpen();
+    const callbacks = makeCallbacks();
+    provider.joinEntity('doc', ENTITY, callbacks, localUser);
+
+    ws.simulateClose(4011, 'Session user changed');
+    expect(callbacks.onStatusChange).toHaveBeenLastCalledWith('user_changed');
+    provider.connect();
+    expect(MockWebSocket.instances.length).toBe(1);
     provider.disconnect();
   });
 

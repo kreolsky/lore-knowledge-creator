@@ -91,6 +91,12 @@ export async function publicDocumentByDoc(documentId: string): Promise<PublicDoc
 export async function publicArtifactUrlByDoc(documentId: string): Promise<{ url: string; expires_in: number }> {
   return apiClient.get(`/public/documents/${documentId}/artifact-url`);
 }
+/** Run one of a published page's declared queries (see SYSTEM: page-live-data). */
+export async function publicPageDataByDoc(
+  documentId: string, query: { name: string; vars: Record<string, unknown> }, signal: AbortSignal,
+): Promise<{ data: unknown; fetchedAt: string }> {
+  return apiClient.post(`/public/documents/${documentId}/data`, query, { signal });
+}
 export async function publicReferencesByDoc(documentId: string): Promise<Reference[]> {
   const data = await apiClient.get(`/public/documents/${documentId}/references`);
   return data.references;

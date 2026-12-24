@@ -155,6 +155,13 @@ def assert_artifact_creatable(parent_id: str | None, is_reference: bool) -> None
                    "it goes under)",
         )
 
+#: The first-party script a page calls `lore.query` through (SYSTEM:
+#: page-live-data). It ships in the repo, so it is not in the manifest, which
+#: lists files downloaded at build. /lib/* is cached for a year: a changed
+#: script takes a new version here.
+LORE_JS_LIB = ("lore@1", "lore.js")
+LORE_JS_PATH = Path(__file__).resolve().parent / "artifact_lib" / "lore.js"
+
 _MANIFEST_PATH = Path(__file__).resolve().parent / "artifact_lib" / "manifest.json"
 _manifest_cache: dict | None = None
 
@@ -189,11 +196,12 @@ def lib_entry(name_version: str) -> dict | None:
 
 
 def artifact_lib_urls() -> list[str]:
-    """Served library URLs (/lib/<name>@<version>/<file>), manifest-derived."""
+    """Served library URLs (/lib/<name>@<version>/<file>): ours first, then the
+    manifest's."""
     if not artifact_enabled():
         return []
     origin = artifact_origin()
-    urls = []
+    urls = [f"{origin}/lib/{'/'.join(LORE_JS_LIB)}"]
     for lib in _manifest().get("libs", []):
         for f in lib.get("files", []):
             urls.append(f"{origin}/lib/{lib['name']}@{lib['version']}/{f['path']}")
@@ -222,8 +230,10 @@ def html_node_sentence() -> str:
     lib_phrase = f" (pinned libraries: {', '.join(libs)})" if libs else ""
     return (
         ' `node_type`="html" creates an interactive HTML page as a LEAF under '
-        "parent_id: ONE self-contained file with its data inline, rendered in "
-        f"a sandboxed frame with no network access{lib_phrase}. The page "
+        "parent_id: ONE self-contained file in a sandboxed frame"
+        f"{lib_phrase}. The page's own data is inline; live numbers from an "
+        "external API come through the `secrets` skill — load it before "
+        "writing such a page. The page "
         "source rides `content` — or, for a page you build in the sandbox, "
         "import the .html file with import_file instead of re-sending it; "
         "point edits with edit_document str_replace. Update an existing page "

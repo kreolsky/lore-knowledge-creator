@@ -40,7 +40,6 @@ async def moderator_user(test_db):
         "email": "mod-settings@test.com",
         "password_hash": hash_secret("pass123"),
         "role": "moderator",
-        "user_facts": "",
     })
     token = make_token(uid, "testmod-settings", "moderator", "mod-settings@test.com")
     yield uid, token

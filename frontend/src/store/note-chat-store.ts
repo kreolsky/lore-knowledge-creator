@@ -187,6 +187,28 @@ function _countAfter(ss: ChatSession, messages: ChatMessage[], prevLen: number, 
   return truncated ? (ss.message_count ?? 0) + messages.length - prevLen : messages.length;
 }
 
+// The card's preview texts after a send or an edit in the open thread.
+function _withPreviews(ss: ChatSession, messages: ChatMessage[], truncated: boolean): ChatSession {
+  const first = truncated ? undefined : messages[0];
+  const last = messages[messages.length - 1];
+  return {
+    ...ss,
+    first_message_preview: first?.content ?? ss.first_message_preview,
+    last_message_preview: last?.content ?? ss.last_message_preview,
+  };
+}
+
+// INVARIANT(data-loss): the reply to a send, edit or delete touches the store only
+// while its own note is still the open one and its messages are loaded.
+// Why: `messages` holds whichever note is open when the reply lands. Applied to
+// another note, it shows the message there and derives the wrong card; a delete
+// landing on a loading note zeroed that note's count, and discardIfEmpty reads a
+// zero count as proof that the note may be deleted. A closed note's card is patched
+// by the realtime frame (applyMessageChange), which the actor receives too.
+function _isOpenAndLoaded(s: NoteChatState, sessionId: string | null): boolean {
+  return s.activeSessionId === sessionId && !s.messagesLoading;
+}
+
 export const useNoteChatStore = create<NoteChatState>((set, get) => ({
   sessions: [],
   sessionsScope: null,
@@ -469,6 +491,7 @@ export const useNoteChatStore = create<NoteChatState>((set, get) => ({
         { content: content.trim(), parent_id: parentId, images },
       );
       set(s => {
+        if (!_isOpenAndLoaded(s, activeSessionId)) return s;
         // WHY: idempotent vs the realtime
         // `note_message_changed(action=added)` frame the actor ALSO receives. UPSERT
         // the message by message_id and DERIVE the preview/count absolutely from the
@@ -476,20 +499,13 @@ export const useNoteChatStore = create<NoteChatState>((set, get) => ({
         // the WS frame wins the race and applyMessageChange already added the message,
         // this blind append would create a DUPLICATE message + an over-counted pill.
         const messages = upsertByKey(s.messages, message, 'message_id');
-        const trimmed = content.trim();
         const nowIso = message.created_at || new Date().toISOString();
         const sessions = s.sessions.map(ss => {
           if (ss.session_id !== activeSessionId) return ss;
-          const first = messages[0];
-          const last = messages[messages.length - 1];
           return {
-            ...ss,
-            first_message_preview: s.messagesTruncated || !first
-              ? (ss.first_message_preview ?? trimmed)
-              : (first.content ?? ss.first_message_preview),
-            last_message_preview: last ? (last.content ?? trimmed) : trimmed,
+            ..._withPreviews(ss, messages, s.messagesTruncated),
             message_count: _countAfter(ss, messages, s.messages.length, s.messagesTruncated),
-            last_message_at: last ? (last.created_at ?? nowIso) : nowIso,
+            last_message_at: messages[messages.length - 1].created_at ?? nowIso,
             updated_at: nowIso,
           };
         });
@@ -503,28 +519,18 @@ export const useNoteChatStore = create<NoteChatState>((set, get) => ({
   async editMessage(messageId: string, content: string) {
     // Shared request layer (chat-message-crud) owns PATCH + error toast; the
     // note-specific preview re-derivation stays here.
+    const sessionId = get().activeSessionId;
     const updated = await patchMessageContent(messageId, content);
     if (!updated) return;
     set(s => {
+      if (!_isOpenAndLoaded(s, sessionId)) return s;
       const messages = s.messages.map(m => m.message_id === messageId ? updated : m);
       // WHY: re-derive the owning session's preview fields from the updated array
       // so the list card stays fresh without a full loadSessions refetch. The card
       // reads first_message_preview; editMessage is only invoked from an open thread
       // (NoteChatView), so messages is loaded and first/last indices are valid.
-      const sessionId = s.activeSessionId;
       const sessions = sessionId
-        ? s.sessions.map(ss => {
-            if (ss.session_id !== sessionId) return ss;
-            const first = messages[0];
-            const last = messages[messages.length - 1];
-            return {
-              ...ss,
-              first_message_preview: !s.messagesTruncated && first
-                ? (first.content ?? ss.first_message_preview)
-                : ss.first_message_preview,
-              last_message_preview: last ? (last.content ?? ss.last_message_preview) : ss.last_message_preview,
-            };
-          })
+        ? s.sessions.map(ss => (ss.session_id === sessionId ? _withPreviews(ss, messages, s.messagesTruncated) : ss))
         : s.sessions;
       return { messages, sessions };
     });
@@ -532,6 +538,7 @@ export const useNoteChatStore = create<NoteChatState>((set, get) => ({
 
   async deleteMessage(messageId: string) {
     // Shared request layer (chat-message-crud) owns DELETE + error toast.
+    const sessionId = get().activeSessionId;
     if (!(await deleteMessageById(messageId))) return;
     // WHY: remove ONLY the target row here.
     // For an owner cascade, the realtime `applyMessageChange(action=deleted,
@@ -539,8 +546,8 @@ export const useNoteChatStore = create<NoteChatState>((set, get) => ({
     // idempotently by applyMessageChange — no client-side BFS needed. A non-owner
     // author can only delete a single leaf, so the target is the whole set.
     set(s => {
+      if (!_isOpenAndLoaded(s, sessionId)) return s;
       const messages = s.messages.filter(m => m.message_id !== messageId);
-      const sessionId = s.activeSessionId;
       const sessions = sessionId
         ? s.sessions.map(ss => {
             if (ss.session_id !== sessionId) return ss;
@@ -621,12 +628,14 @@ export const useNoteChatStore = create<NoteChatState>((set, get) => ({
           anchor_quote: payload.anchor_quote !== undefined ? payload.anchor_quote : ss.anchor_quote,
         } : ss;
         if (!preview) return next;
+        // WHY null is applied, only undefined is "no change": the server sends null when the
+        // note has no such message, and a card that kept the old text showed a deleted one.
         return {
           ...next,
-          first_message_preview: preview.first ?? ss.first_message_preview,
-          last_message_preview: preview.last ?? ss.last_message_preview,
+          first_message_preview: preview.first !== undefined ? preview.first : ss.first_message_preview,
+          last_message_preview: preview.last !== undefined ? preview.last : ss.last_message_preview,
           message_count: typeof preview.count === 'number' ? preview.count : ss.message_count,
-          last_message_at: preview.last_at ?? ss.last_message_at,
+          last_message_at: preview.last_at !== undefined ? preview.last_at : ss.last_message_at,
         };
       });
       return { messages, sessions };

@@ -12,6 +12,7 @@ import logging
 from chat_sessions.previews import note_previews as _note_previews
 from chat_sessions.serialize import build_ref_map, serialize_session
 from fastapi import Depends, HTTPException, Query
+from json_off_loop import json_response
 from surrealdb import AsyncSurreal
 
 from access import get_document_access, get_project_access
@@ -223,9 +224,7 @@ async def _piggyback_messages(db, target_row: dict) -> dict | None:
     # serves the same newest-first window the messages GET serves, so any
     # caller that asks for a note's rows here gets the GET's window. The note
     # panel does not request the piggyback today (only the AI-chat store does).
-    msgs = await load_session_messages(
-        db, target_row, tid, tail=target_row.get("is_note") is True,
-    )
+    msgs = await load_session_messages(db, target_row, tid)
     # INVARIANT (timeline parity): every path that returns a session's rows
     # returns the SAME timeline. Why: the piggyback is the restore path of a
     # page reload / second tab, and committing rows without `frames` there
@@ -401,4 +400,5 @@ async def list_sessions(
     active_messages = (
         None if target_row is None else await _piggyback_messages(db, target_row)
     )
-    return {"sessions": serialized, "active_messages": active_messages}
+    return await json_response(
+        {"sessions": serialized, "active_messages": active_messages})

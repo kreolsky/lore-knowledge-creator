@@ -6,6 +6,8 @@ Both locks use one 4-digit PIN, set in [Profile settings](help:profile), "Quick 
 
 Locks the screen without signing out. Press "Lock screen" in the header (it appears once a PIN is set): the editor is covered by the lock screen. To get back, enter the PIN.
 
+The lock covers all your Lore tabs in this browser and stays after a page reload, in a new tab and after a browser restart; only the PIN or signing out removes it. Your other devices are not locked.
+
 ## Page lock
 
 Hides one page behind your PIN, for you only. Other members see the page as usual.

@@ -54,6 +54,7 @@ from migrations.migrate_origin_persona_forget_to_default import (
     _migrate_origin_persona_forget_to_default,
 )
 from migrations.migrate_strict_tables import _migrate_strict_tables
+from migrations.migrate_user_facts_drop import _migrate_user_facts_drop
 
 # Module-level on purpose: schema_fingerprint is dependency-light (re/typing only,
 # no cycle), unlike config below whose SCHEMA_FINGERPRINT_FATAL must be read at
@@ -118,6 +119,9 @@ _MIGRATIONS: list[tuple[str, MigrationFn]] = [
     # chat_tocs topic outcome keys) and users.agent_defaults.chat_threads, plus
     # the stored value and its admin rows. No dependency.
     ("chat_left_open_drop", _migrate_chat_left_open_drop),
+    # users.user_facts: the dropped profile field — value unset, field removed.
+    # No dependency.
+    ("user_facts_drop", _migrate_user_facts_drop),
 ]
 
 

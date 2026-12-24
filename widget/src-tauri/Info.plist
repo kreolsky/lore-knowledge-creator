@@ -4,6 +4,8 @@
 <dict>
     <key>NSMicrophoneUsageDescription</key>
     <string>Lore Recorder needs microphone access to capture voice notes for transcription.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Lore Recorder records the other side of your calls together with your microphone.</string>
     <key>LSUIElement</key>
     <true/>
 </dict>

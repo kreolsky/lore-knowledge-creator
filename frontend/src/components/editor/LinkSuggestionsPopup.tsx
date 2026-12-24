@@ -34,7 +34,7 @@ export function LinkSuggestionsPopup() {
   const { t } = useTranslation();
   const documents = useAppStore(s => s.documents);
   const currentDocument = useAppStore(s => s.currentDocument);
-  const currentProject = useAppStore(s => s.currentProject);
+  const projectId = useAppStore(s => s.currentProject?.project_id);
 
   const [isOpen, setIsOpen] = useState(false);
   // INVARIANT: ref: suggestions come from a BOUNDED server title search
@@ -123,18 +123,17 @@ export function LinkSuggestionsPopup() {
   // page client-side. An empty query asks for the 50 most recently updated refs.
   // Non-ref modes never touch /references.
   useEffect(() => {
-    if (!isOpen || !currentProject || !isRefMode) return;
-    const pid = currentProject.project_id;
+    if (!isOpen || !projectId || !isRefMode) return;
     let cancelled = false;
     const timer = setTimeout(() => {
-      apiClient.get(`/references?project_id=${encodeURIComponent(pid)}&q=${encodeURIComponent(refSearch)}&limit=50`)
+      apiClient.get(`/references?project_id=${encodeURIComponent(projectId)}&q=${encodeURIComponent(refSearch)}&limit=50`)
         .then((refs: Reference[]) => { if (!cancelled) setProjectReferences(refs); })
         .catch(() => {
           if (!cancelled) useAppStore.getState().showToast(t('failedToLoadReferences'), 'error');
         });
     }, 200);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [isOpen, isRefMode, refSearch, currentProject?.project_id]);
+  }, [isOpen, isRefMode, refSearch, projectId, t]);
 
   const clampedIndex = Math.max(0, Math.min(selectedIndex, linkItems.length - 1));
 
@@ -169,7 +168,7 @@ export function LinkSuggestionsPopup() {
     insertedRef.current = false;
     targetRef.current = detail.target;
     revertRef.current = detail.revert;
-  }, [documents]));
+  }, []));
 
   const close = useCallback(() => setIsOpen(false), []);
   useClickOutside([popupRef, previewPanelRef], close, isOpen);

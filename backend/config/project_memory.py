@@ -17,7 +17,7 @@ from settings_registry import _section, setting
 # description (testing.md: derive, don't copy).
 MEMORY_VERDICTS_MAX_PER_BATCH = 100
 
-_section("tools", "Project memory")
+_section("memory", "Project memory")
 # The portion payload's `merge_candidates` — how many nearest-neighbour memory facts
 # to surface. The cap keeps the payload bounded; the floor
 # (MEMORY_MERGE_CANDIDATE_MIN_SCORE, in Embedding calibration) keeps the list signal,

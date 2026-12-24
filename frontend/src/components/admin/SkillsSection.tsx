@@ -17,13 +17,14 @@
  * and clicking a path toggles a read-only view of its text (fetched on click).
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { Button, CenterHeading, FieldCheckbox, FieldTextarea, IconButton } from '../ui';
 import {
   deleteAdminSkill, importSkillArchive, listAdminSkills, readAdminSkillFile, putAdminSkill, type AdminSkillEntry,
 } from '../../api/admin';
 import { useAppStore } from '../../store/app-store';
+import { useAdminListLoad } from '../../hooks/useAdminListLoad';
 import { useTranslation } from '../../i18n';
 import { useArmedAction } from '../../hooks/useArmedAction';
 import { serverRefusalDetail } from '../../utils/server-refusal-detail';
@@ -125,26 +126,15 @@ function SkillFileRow({ skillName, path }: { skillName: string; path: string }) 
 export function SkillsSection() {
   const { t } = useTranslation();
   const [skills, setSkills] = useState<AdminSkillEntry[] | null>(null);
-  const [loadFailed, setLoadFailed] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ scope: string; text: string } | null>(null);
   const [importing, setImporting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const tRef = useRef(t);
-  tRef.current = t;
 
-  const reload = useCallback(async () => {
-    try {
-      setSkills(await listAdminSkills());
-      setLoadFailed(false);
-    } catch {
-      setLoadFailed(true);
-      useAppStore.getState().showToast(tRef.current('adminListLoadFailed'), 'error');
-    }
-  }, []);
-
-  useEffect(() => { void reload(); }, [reload]);
+  const { loadFailed, reload } = useAdminListLoad(async () => {
+    setSkills(await listAdminSkills());
+  });
 
   const replaceRow = (updated: AdminSkillEntry) => {
     setSkills(prev => (prev ? prev.map(s => (s.name === updated.name ? updated : s)) : prev));

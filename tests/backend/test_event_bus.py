@@ -72,7 +72,7 @@ class TestCollabEventRouting:
         )
         del_id = resp.json()["document_id"]
         with sync_app.websocket_connect(
-            project_collab_url(pid), cookies={"lore_session": admin_token}
+            project_collab_url(pid, admin_token), cookies={"lore_session": admin_token}
         ) as ws:
             join_collab_ws(ws, del_id)
             json.loads(ws.receive_text())  # init (join ack)

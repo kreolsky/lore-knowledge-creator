@@ -31,7 +31,6 @@ async def _mk_user(
         "email": f"{uid}@test.com",
         "password_hash": hash_secret(_PW),
         "role": role,
-        "user_facts": "",
     }
     if moderator_id:
         content["moderator_id"] = moderator_id

@@ -61,14 +61,12 @@ beforeEach(() => {
   captureEvent('show-link-suggestions');
   captureEvent('open-notes');
   captureEvent('open-find');
-  captureEvent('create-note-from-editor');
 });
 
 afterEach(() => {
   stopCapture('show-link-suggestions');
   stopCapture('open-notes');
   stopCapture('open-find');
-  stopCapture('create-note-from-editor');
   vi.restoreAllMocks();
 });
 

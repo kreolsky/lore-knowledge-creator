@@ -175,6 +175,7 @@ class AudioCaptureService : Service() {
         session = newSession
         _micOnly.value = false
         _level.value = 0f
+        _recordingKeyId.value = keyId
         newSession.start()
         _isRecording.value = true
     }
@@ -285,6 +286,10 @@ class AudioCaptureService : Service() {
 
         private val _isRecording = MutableStateFlow(false)
         val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
+
+        /** The key this take is saved under; meaningful only while [isRecording]. */
+        private val _recordingKeyId = MutableStateFlow<Long?>(null)
+        val recordingKeyId: StateFlow<Long?> = _recordingKeyId.asStateFlow()
 
         /** This take lost its system side (projection stopped): mic continues. */
         private val _micOnly = MutableStateFlow(false)

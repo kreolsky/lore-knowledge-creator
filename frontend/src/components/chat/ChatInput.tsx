@@ -15,6 +15,8 @@ import { on, off, emit } from '../../events';
 import { insertAtCaret, dictationTarget } from '../../utils/insert-at-caret';
 
 
+const setQueueStripHeight = (queueStripHeight: number) => useChatStore.setState({ queueStripHeight });
+
 export function ChatInput() {
   const { t } = useTranslation();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -102,6 +104,7 @@ export function ChatInput() {
       onRemoveFile={attach.removePendingFile}
       queued={queued}
       onRemoveQueued={id => { void discardQueued(id); }}
+      onQueueHeight={setQueueStripHeight}
       dock={<TodoDock todos={todos} />}
       onScrollToBottom={scrolledAway ? scrollToBottom : undefined}
       topControls={<ComposerTopControls m={m} isStreaming={isStreaming} attach={attach} />}

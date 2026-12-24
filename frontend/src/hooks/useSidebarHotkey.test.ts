@@ -15,13 +15,13 @@ import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { useSidebarHotkey } from './useSidebarHotkey';
-import { useUIStore, type DocumentUIState } from '../store/ui-store';
+import { DEFAULT_DOC_STATE, useUIStore, type DocumentUIState } from '../store/ui-store';
 
 // Per-doc right-panel slices with both values — asserting the hotkey never
 // rewrites either direction (it must not close an open right panel, nor open
 // a closed one).
 function docSlice(rightPanelOpen: boolean): DocumentUIState {
-  return { ...useUIStore.getState().getDocState(null), rightPanelOpen };
+  return { ...DEFAULT_DOC_STATE, rightPanelOpen };
 }
 
 describe('useSidebarHotkey', () => {

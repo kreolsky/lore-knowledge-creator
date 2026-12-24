@@ -16,7 +16,7 @@
  *
  * SessionRoute mounts this as the `*` element of its authed branch (behind
  * AuthGuard + Layout); /projects, /cabinet and /admin keep their own light
- * chunks and never download the editor.
+ * chunks. /cabinet and /admin never download the editor; /projects prefetches it.
  */
 
 import { lazy, Suspense } from 'react';

@@ -12,7 +12,7 @@
  * keyed by subject — purely visual, never access.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { ArmedDeleteButton, Button, CenterHeading, FieldCheckbox, FieldInput, IconButton } from '../ui';
 import {
@@ -22,6 +22,7 @@ import {
 import { rowDropLine, useSiblingDragReorder, type SiblingDragAdapter } from '../../hooks/useSiblingDragReorder';
 import type { User } from '../../types';
 import { useAppStore } from '../../store/app-store';
+import { useAdminListLoad } from '../../hooks/useAdminListLoad';
 import { useTranslation } from '../../i18n';
 import type { TranslationKey } from '../../i18n/en';
 import { serverRefusalDetail } from '../../utils/server-refusal-detail';
@@ -98,7 +99,6 @@ export function GroupsSection() {
   const { t } = useTranslation();
   const [groups, setGroups] = useState<AdminGroup[] | null>(null);
   const [users, setUsers] = useState<User[]>([]);
-  const [loadFailed, setLoadFailed] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ id: string; text: string } | null>(null);
@@ -140,19 +140,11 @@ export function GroupsSection() {
   }), []);
   useSiblingDragReorder(listRef, groups !== null, dragAdapter);
 
-  const reload = useCallback(async () => {
-    try {
-      const [g, u] = await Promise.all([listAdminGroups(), listAdminUsers()]);
-      setGroups(g);
-      setUsers(u);
-      setLoadFailed(false);
-    } catch {
-      setLoadFailed(true);
-      useAppStore.getState().showToast(tRef.current('adminListLoadFailed'), 'error');
-    }
-  }, []);
-
-  useEffect(() => { void reload(); }, [reload]);
+  const { loadFailed } = useAdminListLoad(async () => {
+    const [g, u] = await Promise.all([listAdminGroups(), listAdminUsers()]);
+    setGroups(g);
+    setUsers(u);
+  });
 
   /** Run one group mutation: busy flag, row-scoped refusal line, and the
    * server's group replacing the local one (null result = removed). */

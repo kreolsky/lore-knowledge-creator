@@ -1,0 +1,11 @@
+// Second knip scope for .claude/scripts/frontend-dead-code-gate.py: only what the shipped
+// app reaches from its entry. A file or export kept alive by its tests alone fails here;
+// one used inside its own file and imported by tests passes.
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/main.tsx!"],
+  "project": ["src/**/*.{ts,tsx,js,css}!", "!src/**/*.test.{ts,tsx}!", "!src/**/__tests__/**!"],
+  "ignoreExportsUsedInFile": true,
+  // Same reason as in knip.jsonc.
+  "ignore": ["src/dsh/*.d.ts", "src/dsh/*.js"]
+}

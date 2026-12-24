@@ -202,21 +202,18 @@ export interface ChatState {
   // ARCH: vision-capable model ids (subset of `models`), sourced from GET
   // /chat/models `vision_models` (backend projects the gateway's per-model
   // metadata; the send-time image gate asks the driver — the same roster).
-  // Drives the Eye badge in the model picker. Capability flag, not session
-  // state → NOT cleared by reset() (mirrors models/agentAvailable).
+  // Drives the Eye badge in the model picker.
   visionModels: string[];
   // Utility-picker roster (GET /chat/models `tool_models`): `models` plus the
   // tools-tier models every user may pick for utilities but never in chat.
-  // Capability list → NOT cleared by reset() (mirrors visionModels).
   toolModels: string[];
   // Model ids whose gateway entry declares `structured_outputs` (GET /chat/models
   // `structured_output_models`) — the extractor sends json_schema strict, so its
-  // model picker offers only these. NOT cleared by reset().
+  // model picker offers only these.
   structuredOutputModels: string[];
   // Per-model real context window (sourced from GET /chat/models `context_windows`,
   // the gateway's `context_length`). The PRIMARY cap source for the gauge
-  // (effectiveCap). Capability map, not session state → NOT cleared by reset()
-  // (mirrors models/agentAvailable). Only models the gateway reported a window for
+  // (effectiveCap). Only models the gateway reported a window for
   // are present; others fall back.
   contextWindows: Record<string, number>;
   // GET /chat/models `context_nudge` ({floor_tokens, percents}) — the instance's
@@ -224,15 +221,11 @@ export interface ChatState {
   // computed CLIENT-side against the live window (utils/context-nudge.ts): the
   // window exists only in the turn's stream and the backend derives nothing.
   // null until /models resolves or when the body omits it → no banner.
-  // Instance config, not session state → NOT cleared by reset() (mirrors
-  // contextWindows).
   contextNudge: { floor_tokens: number; percents: number[] } | null;
   // ARCH: per-model reasoning capability map
   // (GET /chat/models `reasoning`, the backend's projection of the gateway's
   // /v1/capabilities). The effort dropdown's single source — {} when the
   // gateway has no such endpoint (feature absence: no dropdown, no banner).
-  // Capability map, not session state → NOT cleared by reset() (mirrors
-  // models/visionModels).
   reasoning: Record<string, ReasoningCapability>;
   modelsLoaded: boolean;
   defaultModel: string;
@@ -277,6 +270,9 @@ export interface ChatState {
   // (see SYSTEM: chat-message-queue, inbox-slice.ts). Survives a reload (the
   // messages GET seeds it) and shows in every tab of the owner.
   inboxQueue: QueuedMessage[];
+  /** Rendered height (px) of the queue strip laid over the message list; 0 = no queue.
+   * QueuedChips measures it, MessageList reserves it under the last message. */
+  queueStripHeight: number;
   // The ACTIVE chat's dsh agent is running a turn (relayed `dsh_status`). A
   // send while it is — or while the queue is non-empty — queues in dsh with
   // no optimistic row; Stop and the busy composer read it beside `streaming`.
@@ -361,10 +357,8 @@ export interface ChatState {
   setGhostSystemPrompt: (id: string | null) => void;
   // ARCH: set the ghost overrides
   // (model/mode/agent_auto/system_prompt_id) from the last active AI chat in the
-  // current scope. Called at EVERY ghost entry point (startGhostChat, loadSessions
-  // none-branch, deleteSession last-session, openChatWithReference) so a fresh
-  // ghost visibly carries the inherited values. Reads activeSessionId BEFORE it is
-  // cleared so a "+" from an active chat inherits from the chat being left.
+  // current scope. Called at EVERY ghost entry point. Reads activeSessionId BEFORE
+  // it is cleared so a "+" from an active chat inherits from the chat being left.
   initGhostFromScope: () => void;
   // ARCH: Composite action — serializes the entire "Chat with Reference" flow
   // into a single awaitable sequence. No second useEffect races with it
@@ -382,6 +376,8 @@ export interface ChatState {
   // toast on a failed PATCH. No-op in a ghost (no row).
   answerContextNudge: (level: number) => Promise<void>;
   deleteSession: (sessionId: string) => Promise<void>;
+  // The chats of a reference deleted or moved out leave the list (local only).
+  dropReferenceChats: (referenceId: string) => void;
 
   // Actions — messages
   loadMessages: (sessionId: string) => Promise<void>;

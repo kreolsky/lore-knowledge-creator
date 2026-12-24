@@ -35,7 +35,6 @@ async def _mk_user(test_db, uid: str, *, role: str = "user", moderator_id: str |
         "email": f"{uid}@galive.com",
         "password_hash": hash_secret("gp"),
         "role": role,
-        "user_facts": "",
     }
     if moderator_id:
         content["moderator_id"] = moderator_id
@@ -135,7 +134,7 @@ async def test_moving_user_out_of_group_revokes_their_client(
     pid, doc_id = await _mk_audience_project(client, live_cast["owner"], access="readonly")
     _, admin_token = admin_user
     with sync_app.websocket_connect(
-        project_collab_url(pid), cookies={"lore_session": live_cast["u1"]},
+        project_collab_url(pid, live_cast["u1"]), cookies={"lore_session": live_cast["u1"]},
     ) as ws:
         join_collab_ws(ws, doc_id)
         json.loads(ws.receive_text())  # init
@@ -158,7 +157,7 @@ async def test_removing_public_row_revokes_non_member_viewer(
     _, admin_token = admin_user
     pid, doc_id = await _mk_public_project(client, admin_token)
     with sync_app.websocket_connect(
-        project_collab_url(pid), cookies={"lore_session": live_cast["x"]},
+        project_collab_url(pid, live_cast["x"]), cookies={"lore_session": live_cast["x"]},
     ) as ws:
         join_collab_ws(ws, doc_id)
         json.loads(ws.receive_text())  # init

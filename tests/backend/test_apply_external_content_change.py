@@ -37,7 +37,7 @@ class TestApplyExternalContentChangeNoop:
         from collab.registry import _session_key, _sessions
         pid, doc_id, admin_token, *_ = collab_project
         with sync_app.websocket_connect(
-            project_collab_url(pid), cookies={"lore_session": admin_token}
+            project_collab_url(pid, admin_token), cookies={"lore_session": admin_token}
         ) as ws:
             join_collab_ws(ws, doc_id)
             ws.receive_text()
@@ -57,7 +57,7 @@ class TestApplyExternalContentChangeNoop:
         from collab.registry import _session_key, _sessions
         pid, doc_id, admin_token, *_ = collab_project
         with sync_app.websocket_connect(
-            project_collab_url(pid), cookies={"lore_session": admin_token}
+            project_collab_url(pid, admin_token), cookies={"lore_session": admin_token}
         ) as ws:
             join_collab_ws(ws, doc_id)
             ws.receive_text()
@@ -76,7 +76,7 @@ class TestApplyExternalContentChangeNoop:
         from collab.registry import _session_key, _sessions
         pid, doc_id, admin_token, *_ = collab_project
         with sync_app.websocket_connect(
-            project_collab_url(pid), cookies={"lore_session": admin_token}
+            project_collab_url(pid, admin_token), cookies={"lore_session": admin_token}
         ) as ws:
             join_collab_ws(ws, doc_id)
             ws.receive_text()

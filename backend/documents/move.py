@@ -180,7 +180,14 @@ async def _rewrite_denormalized(
         db.query("UPDATE document_shares SET project_id = $pid WHERE document_id IN $ids", pid),
         db.query("UPDATE chat_sessions SET project_id = $pid WHERE document_id IN $ids", pid),
         db.query("UPDATE agent_configs SET project_id = $pid WHERE document_id IN $ids", pid),
-        db.query("UPDATE api_keys SET project_id = $pid WHERE document_id IN $ids", pid),
+        # INVARIANT(security): a key that follows its document into another project
+        # arrives with project_skills off.
+        # Why: a person with full access gave it the SOURCE project's skills; nobody
+        # has decided to hand out the target's.
+        db.query(
+            "UPDATE api_keys SET project_id = $pid, project_skills = false "
+            "WHERE document_id IN $ids", pid,
+        ),
         db.query(
             "UPDATE projects SET last_accessed_doc_id = NONE, voice_recording_doc_id = NONE "
             "WHERE id = type::record('projects', $pid) "

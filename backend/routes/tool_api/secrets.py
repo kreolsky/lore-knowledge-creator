@@ -29,11 +29,13 @@ scrubbed of both and their common encodings before anything else sees it.
 
 import asyncio
 import base64
+import json
 import logging
 import mimetypes
 import posixpath
 import re
 import uuid
+from dataclasses import dataclass
 from urllib.parse import (
     SplitResult,
     parse_qsl,
@@ -145,15 +147,20 @@ async def tool_list_secrets(
 # ─── http_request: the pieces ─────────────────────────────────────────────────
 
 
+def _with_json_slashes(forms: list[str]) -> list[str]:
+    """The forms, and each again with the `\\/` some JSON writers put for `/`.
+    Every encoding needs it: base64 has a `/` of its own."""
+    return [*forms, *(f.replace("/", "\\/") for f in forms if "/" in f)]
+
+
 def _spellings(secret: str) -> list[str]:
-    """The encodings a reflection could carry ONE string in: raw, the `\\/`
-    spelling of JSON, both base64 alphabets, and the url-encoded variants
-    (with and without reserved chars, upper- and lower-case percent hex)."""
+    """The encodings a reflection could carry ONE string in: raw, both base64
+    alphabets, and the url-encoded variants (with and without reserved chars,
+    upper- and lower-case percent hex)."""
     raw_b = secret.encode("utf-8")
     encoded = [quote(secret), quote(secret, safe=""), quote_plus(secret)]
     return [
         secret,
-        secret.replace("/", "\\/"),
         base64.b64encode(raw_b).decode(),
         base64.urlsafe_b64encode(raw_b).decode(),
         *encoded,
@@ -174,7 +181,7 @@ def _scrub_forms(value: str, base_path: str) -> list[str]:
         forms += _spellings(saved.rstrip("/"))
         raw_b = saved.encode("utf-8")
         forms += [base64.b64encode(raw_b).decode(), base64.urlsafe_b64encode(raw_b).decode()]
-    return sorted(dict.fromkeys(forms), key=len, reverse=True)
+    return sorted(dict.fromkeys(_with_json_slashes(forms)), key=len, reverse=True)
 
 
 def _scrub(text: str, forms: list[str]) -> str:
@@ -187,6 +194,27 @@ def _scrub_bytes(data: bytes, forms: list[str]) -> bytes:
     for f in forms:
         data = data.replace(f.encode("utf-8"), b"[secret]")
     return data
+
+
+#: One JSON escape: `\u00XX` of a printable ASCII character, or any other pair.
+_JSON_ESCAPE_RE = re.compile(r"\\(?:u00([2-7][0-9a-fA-F])|.)", re.DOTALL)
+
+
+def _plain_escape(match: re.Match) -> str:
+    """The character an escape stands for, in the one form json.dumps writes."""
+    return json.dumps(chr(int(match[1], 16)))[1:-1] if match[1] else match[0]
+
+
+def scrubbed_text(data: bytes, forms: list[str]) -> str:
+    """The body of a page query's answer without the key. The caller parses it,
+    so `\\u00XX` escapes are unfolded first (a framework may write `&` or `-`
+    of an echoed key that way, and the parse would put it back together), and
+    the key's own quotes and backslashes are matched as JSON writes them."""
+    text = _scrub_bytes(data, forms).decode("utf-8-sig", errors="replace")
+    if "\\u00" in text:
+        text = _JSON_ESCAPE_RE.sub(_plain_escape, text)
+    escaped = _with_json_slashes([json.dumps(f)[1:-1] for f in forms])
+    return _scrub(text, sorted({*forms, *escaped}, key=len, reverse=True))
 
 
 def _require_under_base(path: str) -> None:
@@ -283,6 +311,15 @@ def _parse_target_url(
     if base_path:
         _require_under_base(path)
     return scheme, host, port, path
+
+
+def parse_page_url(url: str) -> tuple[str, str, int | None, str]:
+    """An address or a query url of a live page (SYSTEM: page-live-data), after
+    the shape gates and the dot-segment gate — with or without a base path,
+    because the connected address is itself a path to stay under."""
+    parts = _parse_target_url(url)
+    _require_under_base(parts[3])
+    return parts
 
 
 def _outbound_headers(
@@ -392,10 +429,10 @@ def _require_write_approval(ctx: dict, body: ToolHttpRequest, row: dict) -> None
         _refuse_unconfirmable("http_request", grant_scope=body.secret)
 
 
-async def _resolve_secret(db, ctx: dict, name: str) -> tuple[dict, str, str]:
-    """(row, value, base_path) for the caller's enabled secret `name` — the
-    handler's only decrypt site, so both secrets' lifetime is this one call."""
-    row = await user_secrets.get_row(db, ctx["user_id"], name)
+async def _resolve_secret(db, user_id: str, name: str) -> tuple[dict, str, str]:
+    """(row, value, base_path) for the user's enabled secret `name` — the
+    domain's only decrypt site, so both secrets' lifetime is this one call."""
+    row = await user_secrets.get_row(db, user_id, name)
     if not row or not row.get("enabled"):
         raise HTTPException(
             status_code=404,
@@ -426,6 +463,7 @@ async def _resolve_secret(db, ctx: dict, name: str) -> tuple[dict, str, str]:
 async def _exchange(
     *, method: str, scheme: str, host: str, port: int | None, path: str,
     headers: dict[str, str], body_bytes: bytes | None, files: dict | None,
+    max_bytes: int,
 ) -> tuple[httpx.Response, bytes]:
     """One request + its whole body, at an address the egress guard approved.
 
@@ -460,10 +498,10 @@ async def _exchange(
         # download cap can abort mid-transfer — a non-stream send buffers the
         # whole response inside httpx before this handler ever sees a byte.
         resp = await client.send(request, follow_redirects=False, stream=True)
-        return resp, await _read_capped(resp)
+        return resp, await _read_capped(resp, max_bytes)
 
 
-async def _read_capped(resp: httpx.Response) -> bytes:
+async def _read_capped(resp: httpx.Response, max_bytes: int) -> bytes:
     """Stream the response, refusing the MOMENT the cap is crossed — a cap
     checked after a full read is no cap at all: the bytes are already in
     backend memory, and only the 30 s timeout stands between an agent-pointed
@@ -472,11 +510,11 @@ async def _read_capped(resp: httpx.Response) -> bytes:
     size = 0
     async for chunk in resp.aiter_bytes():
         size += len(chunk)
-        if size > MAX_DOWNLOAD_BYTES:
+        if size > max_bytes:
             await resp.aclose()
             raise HTTPException(
                 status_code=413,
-                detail=f"response over the {MAX_DOWNLOAD_BYTES // 1024 // 1024} MB "
+                detail=f"response over the {max_bytes // 1024 // 1024} MB "
                        "download cap",
             )
         chunks.append(chunk)
@@ -486,6 +524,7 @@ async def _read_capped(resp: httpx.Response) -> bytes:
 async def _dial(
     body: ToolHttpRequest, target: tuple[str, str, int | None, str],
     headers: dict[str, str], forms: list[str], files: dict | None,
+    max_bytes: int,
 ) -> tuple[httpx.Response, bytes]:
     """The guarded exchange + error mapping: every error text is scrubbed before
     it becomes an HTTPException detail (the driver proxies detail strings into
@@ -507,6 +546,7 @@ async def _dial(
             return await _exchange(
                 method=body.method, scheme=scheme, host=host, port=port,
                 path=path, headers=headers, body_bytes=body_bytes, files=files,
+                max_bytes=max_bytes,
             )
     except (httpx.TimeoutException, TimeoutError) as exc:
         raise HTTPException(
@@ -538,6 +578,48 @@ def _require_bound_host(row: dict, name: str, host: str, port: int | None) -> No
                    + (f":{port}" if port else "")
                    + "; it can only be used with its saved hosts",
         )
+
+
+@dataclass(frozen=True, repr=False)
+class KeyedTarget:
+    """One key opened for one url of a host it is bound to. Holds plaintext:
+    it lives from `open_keyed_target` to `dial_keyed_target`, and has no repr,
+    so no log line or traceback can print it."""
+
+    row: dict
+    value: str
+    base_path: str
+    scheme: str
+    host: str
+    port: int | None
+    path: str
+
+
+async def open_keyed_target(db, user_id: str, name: str, url: str) -> KeyedTarget:
+    """The user's key `name`, opened for `url` after the url-shape and
+    bound-host gates. Nothing has left yet: the caller's own gates (a write
+    approval) stand between this and `dial_keyed_target`."""
+    row, value, base_path = await _resolve_secret(db, user_id, name)
+    scheme, host, port, path = _parse_target_url(url, base_path)
+    _require_bound_host(row, name, host, port)
+    return KeyedTarget(row, value, base_path, scheme, host, port, path)
+
+
+async def dial_keyed_target(
+    target: KeyedTarget, body: ToolHttpRequest, files: dict | None = None,
+    *, max_bytes: int = MAX_DOWNLOAD_BYTES,
+) -> tuple[httpx.Response, bytes, list[str]]:
+    """Send the request with the key injected: (response, RAW body, the forms
+    the caller must scrub the response of before anything else sees it)."""
+    t = target
+    headers, path = _outbound_request(
+        body, t.row, t.value, t.base_path, t.scheme, t.host, t.port, t.path,
+    )
+    forms = _scrub_forms(t.value, t.base_path)
+    resp, data = await _dial(
+        body, (t.scheme, t.host, t.port, path), headers, forms, files, max_bytes,
+    )
+    return resp, data, forms
 
 
 def _require_payload_shape(body: ToolHttpRequest) -> None:
@@ -608,7 +690,7 @@ async def tool_http_request(
     # Why: sandbox_bash returns stdout to the model, so any secret in a
     # command's env can be printed; the box is one shared unix account with
     # open internet. On THIS handler that means the value and the base path
-    # exist only in `value`/`base_path`, the outbound header and the dialled
+    # exist only in the `KeyedTarget`, the outbound header and the dialled
     # path; `_dial` scrubs every error text and `_response_result` every
     # served byte of both BEFORE anything else sees them; a redirect is
     # returned, never followed (a 3xx Location cannot carry the key to a
@@ -616,14 +698,11 @@ async def tool_http_request(
     """
     _require_console_key(ctx)
     db = await get_db()
-    row, value, base_path = await _resolve_secret(db, ctx, body.secret)
-
-    scheme, host, port, path = _parse_target_url(body.url, base_path)
-    _require_bound_host(row, body.secret, host, port)
+    target = await open_keyed_target(db, ctx["user_id"], body.secret, body.url)
     _require_payload_shape(body)
 
     if body.method not in _SILENT_METHODS:
-        _require_write_approval(ctx, body, row)
+        _require_write_approval(ctx, body, target.row)
 
     if body.save or body.file is not None:
         # Fail fast, before the dial: a save that cannot land anywhere must
@@ -632,9 +711,5 @@ async def tool_http_request(
         await _require_sandbox_configured()
     files = await _upload_part(ctx, body)
 
-    headers, path = _outbound_request(
-        body, row, value, base_path, scheme, host, port, path,
-    )
-    forms = _scrub_forms(value, base_path)
-    resp, data = await _dial(body, (scheme, host, port, path), headers, forms, files)
+    resp, data, forms = await dial_keyed_target(target, body, files)
     return await _response_result(resp, data, body, forms, ctx)

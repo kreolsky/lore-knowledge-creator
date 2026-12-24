@@ -4,12 +4,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppStore } from '../store/app-store';
+import { getLogoutEpoch } from '../store/logout-handlers';
 import { useUIStore } from '../store/ui-store';
 import { useShallow } from 'zustand/react/shallow';
 import { apiClient } from '../api/client';
 import { listProjects } from '../api/projects';
 import type { AccessLevel, Project } from '../types';
 import { docUrl } from '../utils/routing';
+import { prefetchEditor } from '../utils/editor-chunk';
+import { OPEN_LAST_DOCUMENT } from '../hooks/useOpenLastDocument';
 import { FolderPlus, Pencil, Users } from 'lucide-react';
 import { Button, IconButton, Modal } from '../components/ui';
 // WHY: direct path, not the '../components/ui' barrel — the Dashboard tests
@@ -50,11 +53,17 @@ function useSectionPaging(onError: () => void) {
   onErrorRef.current = onError;
 
   const loadPage = useCallback(async (section: Section, offset: number) => {
+    // WHY: the sign-out empties the list, which scrolls a sentinel into view; the 401 of
+    // that load would reload the page under the sign-in form.
+    if (!useAppStore.getState().currentUser) return;
     const id = ++seq.current[section];
     loading.current[section] = true;
+    // WHY the epoch too: a page that lands after a sign-out holds the previous user's projects.
+    const epoch = getLogoutEpoch();
+    const superseded = () => id !== seq.current[section] || epoch !== getLogoutEpoch();
     try {
       const page = await listProjects({ scope: section, offset, limit: PROJECT_PAGE });
-      if (id !== seq.current[section]) return;
+      if (superseded()) return;
       const { projects, setProjects } = useAppStore.getState();
       if (offset === 0) {
         setProjects([...projects.filter(p => sectionOf(p) !== section), ...page]);
@@ -64,7 +73,7 @@ function useSectionPaging(onError: () => void) {
       }
       hasMore.current[section] = page.length === PROJECT_PAGE;
     } catch (err) {
-      if (id !== seq.current[section]) return;
+      if (superseded()) return;
       console.error('Failed to load projects', err);
       onErrorRef.current();
     } finally {
@@ -72,9 +81,10 @@ function useSectionPaging(onError: () => void) {
     }
   }, []);
 
-  const loadFirstPages = useCallback(() => {
-    for (const section of SECTIONS) void loadPage(section, 0);
-  }, [loadPage]);
+  const loadFirstPages = useCallback(
+    () => Promise.all(SECTIONS.map(section => loadPage(section, 0))),
+    [loadPage],
+  );
 
   // One observer for both sentinels; the section comes from entry.target's
   // data-section. jsdom has no IntersectionObserver — the guard keeps tests working.
@@ -130,7 +140,8 @@ export function Dashboard() {
 
   useEffect(() => {
     setCurrentProject(null);
-    loadFirstPages();
+    // WHY after the list: on a slow network the editor chunk would compete with it.
+    void loadFirstPages().then(prefetchEditor);
   }, [loadFirstPages, setCurrentProject]);
 
   const handleCreateProject = async (name: string, description: string | null) => {
@@ -145,19 +156,10 @@ export function Dashboard() {
     }
   };
 
-  const handleProjectClick = async (project: Project) => {
-    // Fetch the fresh per-user last-accessed pointer right before navigating.
-    // WHY: the store `projects` list may be stale — it was last fetched on a prior
-    // Dashboard visit, before the user opened/changed a document. The async refetch
-    // on mount may not have resolved when the user clicks, so we read the canonical
-    // last_accessed_doc_id from the single-project endpoint to guarantee landing on
-    // the document the user was actually in.
-    const freshDocId = await apiClient.get(`/projects/${project.project_id}`)
-      .then((data: { project: { last_accessed_doc_id?: string | null } }) =>
-        data.project.last_accessed_doc_id || null)
-      .catch(() => null);
-    const targetDocId = freshDocId || project.last_accessed_doc_id || project.index_doc_id;
-    if (targetDocId) navigate(docUrl(targetDocId));
+  // WHY: the project screen opens at once and finds the last-opened document itself
+  // (useOpenLastDocument); waiting for that answer here leaves the click with no reaction.
+  const handleProjectClick = (project: Project) => {
+    navigate(`/projects/${project.project_id}`, { state: OPEN_LAST_DOCUMENT });
   };
 
   // Explicit try/catch (staged-archive handler shape, ReferencesPanel) — NOT

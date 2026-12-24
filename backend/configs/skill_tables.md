@@ -34,6 +34,8 @@ guessed width or column name is rejected.
   section (`section` = the exact heading text from `read_document`). `rows[0]` is the
   header.
 
+<!-- chat-only -->
 Every call is reversible from the History panel. In confirmation mode it waits for the
 user's approval; a `rejected` result carries their feedback — act on it, do not repeat
 the same call.
+<!-- /chat-only -->

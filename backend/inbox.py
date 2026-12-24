@@ -170,7 +170,6 @@ async def summary(project_id: str, user_id: str) -> dict:
     are derived from the tree on the client, not here.
     """
     db = await get_db()
-    # Serial reads on the shared conn (the widget_info precedent — never gather).
     # The alive-host set is resolved FIRST so the grouped counts stay simple
     # index-served queries with no per-row subquery. Hosts are tree documents
     # only — references never host a flagged object, and keeping them out

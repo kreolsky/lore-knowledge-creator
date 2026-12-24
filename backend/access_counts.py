@@ -17,9 +17,7 @@ from datetime import datetime, timezone
 
 from db import get_db
 
-# INVARIANT(corruption): never gather this query with other Surreal queries — surrealdb-py
-# multiplexes one WS connection; concurrent queries contend. One FOR loop is one round-trip.
-# Why: backend.md "no gather on shared Surreal conn".
+# WHY one FOR loop: every counter of a call lands in one round-trip.
 _UPSERT = """
 FOR $r IN $rows {
     UPSERT type::record('object_access_daily',

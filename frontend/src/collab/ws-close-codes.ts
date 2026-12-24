@@ -14,6 +14,11 @@
  *  failure: local mirrors are kept and the surface shows a persistent
  *  "Lore was updated — reload" notice instead of the offline state. Only the NEW client
  *  knows the code: a tab from before the deploy sees its existing disconnected state.
+ *
+ *  4011 = Session user changed: the browser's session now belongs to someone else than the
+ *  user this tab was opened by (the `?uid=` comparison in backend/ws_utils.py). Permanent;
+ *  the close itself deletes no local mirror (the other user's sign-in purges them) and the
+ *  surface asks for a reload.
  */
 // SYSTEM: ws-close-codes — permanent WS close codes shared across collab + project clients
 
@@ -29,4 +34,11 @@ const CLIENT_OUTDATED_CLOSE_CODE = 4010;
 
 export function isClientOutdatedCloseCode(code: number): boolean {
   return code === CLIENT_OUTDATED_CLOSE_CODE;
+}
+
+/** Mirror of the backend `SESSION_USER_CHANGED_CLOSE_CODE` in backend/ws_utils.py. */
+const SESSION_USER_CHANGED_CLOSE_CODE = 4011;
+
+export function isSessionUserChangedCloseCode(code: number): boolean {
+  return code === SESSION_USER_CHANGED_CLOSE_CODE;
 }

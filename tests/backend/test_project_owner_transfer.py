@@ -35,7 +35,6 @@ async def plain_owner(test_db):
         "email": "plainowner@test.com",
         "password_hash": hash_secret("pass123"),
         "role": "user",
-        "user_facts": "",
     })
     token = make_token(uid, "plainowner", "user", "plainowner@test.com")
     yield uid, token

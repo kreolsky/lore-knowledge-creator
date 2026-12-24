@@ -2,8 +2,8 @@
  *
  * Renders a trigger button (label + chevron) with the darker-than-field
  * background (CSS var `--composer-control-bg`, darker than the composer field
- * in BOTH themes), active-row highlight, keyboard nav seeded to the current
- * value, and optional Agent-active orange trigger (`highlight`).
+ * in BOTH themes), active-row highlight and keyboard nav seeded to the current
+ * value.
  *
  * ARCH: roles — trigger is a plain Button; the panel list uses `role="listbox"`
  * with `role="option"` rows (preserved from the legacy ModeDropdown). Disabled
@@ -39,8 +39,7 @@ export interface DropdownProps {
   icon?: React.ReactNode;
   title?: string;
   disabled?: boolean;
-  highlight?: boolean;
-  variant?: 'composer' | 'highlight' | 'ghost' | 'panel';
+  variant?: 'composer' | 'ghost' | 'panel';
   align?: 'left' | 'right';
   /** 'auto' ⇒ opens toward the side of the viewport with more room, measured
    * at open time. */
@@ -65,8 +64,7 @@ export function Dropdown({
   icon,
   title,
   disabled = false,
-  highlight = false,
-  variant,
+  variant = 'composer',
   align = 'left',
   placement = 'top',
   open,
@@ -127,7 +125,7 @@ export function Dropdown({
           // WHY: a button inside a <form> defaults to type=submit — opening a
           // selector must never submit the form around it (admin add-user form).
           type="button"
-          variant={variant ?? (highlight ? 'highlight' : 'composer')}
+          variant={variant}
           // Always the md height (30) = FieldInput = Button md — one selector height.
           size="md"
           title={title}

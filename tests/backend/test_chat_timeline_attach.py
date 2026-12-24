@@ -153,7 +153,7 @@ async def test_attach_unseeded_branch_reads_the_seed_source_cut_at_the_boundary(
 
     asked: list[str] = []
 
-    async def fake_fetch(session_id):
+    async def fake_fetch(session_id, **_turns):
         asked.append(session_id)
         return {"turns": [
             {"end_seq": 5, "frames": [_dsh(1, "tool/call")]},

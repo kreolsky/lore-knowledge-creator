@@ -341,8 +341,7 @@ class CollabSession:
             # Correlate the server's reap with the client's 4008 close (telemetry).
             # WHY: the WARNING above alone forces manual two-log correlation ("did the
             # server give up first or the client"). A server-reap row makes it queryable.
-            # Append-only, serial (no gather on the shared Surreal conn — backend.md);
-            # never let a telemetry failure break the reap.
+            # Append-only; never let a telemetry failure break the reap.
             try:
                 from telemetry_store import record_telemetry_events
                 await record_telemetry_events([{

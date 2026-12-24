@@ -22,6 +22,7 @@ from collab.session import (
     CollabSession,
     ConnectedClient,
 )
+from collab.sync import unwrap_binary
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from query_stats import set_site
 from ws_utils import authenticate_project_ws
@@ -37,8 +38,9 @@ router = APIRouter()
 # INVARIANT(corruption): only clients speaking COLLAB_PROTOCOL are admitted; any other `?proto=` closes 4010 before sync.
 # Why: a tab opened before a deploy keeps running the old code and would keep writing
 # the old Y.Doc shape into every document it has open. Must equal the frontend
-# `COLLAB_PROTOCOL` (yjs-provider.ts); bump both whenever the shared Y.Doc shape changes.
-COLLAB_PROTOCOL = 4
+# `COLLAB_PROTOCOL` (yjs-provider.ts); bump both whenever the shared Y.Doc shape or the
+# socket's query contract changes.
+COLLAB_PROTOCOL = 5
 CLIENT_OUTDATED_CLOSE_CODE = 4010
 
 
@@ -89,10 +91,6 @@ async def _handle_join(
         }))
         return
 
-    # WHY: kept as a serial await after the entity fetch — NOT asyncio.gather'd with it.
-    # Concurrent RPCs on the single shared SurrealDB connection contend badly (measured
-    # ~10-20x SLOWER than serial, ~40ms stalls). Fix 3 of the perf audit was reverted
-    # for this reason; do not re-parallelize DB reads on the shared connection.
     doc_access = await get_document_access(entity_id, user)
     effective_access = doc_access if doc_access is not None else access_level
 
@@ -138,6 +136,24 @@ async def _handle_leave(
     await leave_collab_session(ws, session, user_id, entity_id=entity_id)
 
 
+async def _refuse_oversized(ws: WebSocket, data: bytes, *, user_id: str, project_id: str) -> None:
+    """Tell the client its frame over MAX_WS_MESSAGE_SIZE was not applied.
+
+    INVARIANT(data-loss): the refusal goes out before any later flush_ack or heartbeat_ack.
+    Why: the browser takes those as proof of delivery and deletes its only copy of the edit.
+    """
+    unwrapped = unwrap_binary(data)
+    if unwrapped is None or not is_mutation(unwrapped[1], unwrapped[2]):
+        logger.warning("Request refused: collab frame of %d bytes (project %s, user %s)", len(data), project_id, user_id)
+        return
+    entity_id, _msg_type, payload = unwrapped
+    await ws.send_text(json.dumps({"type": "edit_refused", "entity_id": entity_id}))
+    await record_dropped_update(
+        "server-drop-oversized", ws_id=id(ws), user_id=user_id,
+        project_id=project_id, entity_id=entity_id, message=payload,
+    )
+
+
 async def _route_binary_message(
     ws: WebSocket,
     data: bytes,
@@ -147,8 +163,6 @@ async def _route_binary_message(
     project_id: str,
 ) -> None:
     """Route a binary frame to the correct entity session."""
-    from collab.sync import unwrap_binary
-
     unwrapped = unwrap_binary(data)
     if unwrapped is None:
         return
@@ -180,13 +194,17 @@ async def collab_project_ws(ws: WebSocket, project_id: str):
     set_site("ws:collab")  # query_stats label for this socket's task
     # WHY: accept before the close — a close sent before accept surfaces in the browser
     # as a failed handshake (1006), and the client could not tell "reload" from a blip.
-    if ws.query_params.get("proto") != str(COLLAB_PROTOCOL):
+    # A missing `uid` is a client that cannot say who opened it — refused the same way.
+    tab_user_id = ws.query_params.get("uid")
+    if ws.query_params.get("proto") != str(COLLAB_PROTOCOL) or not tab_user_id:
+        logger.warning("Request refused: outdated collab client of project %s (proto=%r, uid %s)",
+                       project_id, ws.query_params.get("proto"), "sent" if tab_user_id else "missing")
         await ws.accept()
         await ws.close(code=CLIENT_OUTDATED_CLOSE_CODE, reason="Client outdated")
         return
 
     # Auth prologue shared with the notification socket (ws_utils).
-    auth = await authenticate_project_ws(ws, project_id)
+    auth = await authenticate_project_ws(ws, project_id, expected_user_id=tab_user_id)
     if auth is None:
         return
 
@@ -250,9 +268,10 @@ async def collab_project_ws(ws: WebSocket, project_id: str):
                     # channel-level, not per-entity, so the ack carries no entity_id.
                     # A missing `t` (legacy client) still gets a bare ack. last_activity
                     # is bumped on every recv above — no state mutated here.
+                    # INVARIANT(data-loss): `seq` comes back only from this read loop, in order.
+                    # Why: the browser takes it as proof that every edit it sent earlier arrived.
                     ack: dict = {"type": "heartbeat_ack"}
-                    if "t" in msg:
-                        ack["t"] = msg["t"]
+                    ack.update({k: msg[k] for k in ("t", "seq") if k in msg})
                     await ws.send_text(json.dumps(ack))
 
                 elif msg_type == "flush":
@@ -261,7 +280,8 @@ async def collab_project_ws(ws: WebSocket, project_id: str):
                     if entry:
                         session, _client = entry
                         await session._flush_if_needed(force=True)
-                        await ws.send_text(json.dumps({"type": "flush_ack", "entity_id": entity_id}))
+                        await ws.send_text(json.dumps(
+                            {"type": "flush_ack", "entity_id": entity_id, "seq": msg.get("seq")}))
 
                 elif msg_type == "selection":
                     # Advisory region-lock registry — same handler the
@@ -282,6 +302,7 @@ async def collab_project_ws(ws: WebSocket, project_id: str):
             elif "bytes" in raw:
                 binary_data = raw["bytes"]
                 if len(binary_data) > MAX_WS_MESSAGE_SIZE:
+                    await _refuse_oversized(ws, binary_data, user_id=user_id, project_id=project_id)
                     continue
                 await _route_binary_message(ws, binary_data, joined, user_id=user_id, project_id=project_id)
 

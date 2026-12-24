@@ -218,7 +218,7 @@ async def test_artifact_url_mint_access(client, test_db, admin_user, regular_use
 
     await create_record("users", "ha-stranger-001", {
         "name": "stranger", "email": "stranger@test.com",
-        "password_hash": "x", "role": "user", "user_facts": "",
+        "password_hash": "x", "role": "user",
     })
     stranger = make_token("ha-stranger-001", "stranger", "user", "s@test.com")
     resp = await client.get(

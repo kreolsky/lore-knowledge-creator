@@ -9,10 +9,14 @@ import { useDeletedRefIds } from '../store/deleted-ref-ids';
 import { apiClient } from '../api/client';
 import { useEvent } from './useEvent';
 import { useTranslation } from '../i18n';
-import { invalidateRefPreview } from './useReferencePreview';
+import { clearRefPreviewCache, invalidateRefPreview } from './useReferencePreview';
+import { clearPreviewCache, invalidatePreviewCache } from './useDocumentPreview';
 import { projectRefIds, missingRefIds } from '../components/editor/live-preview/link-validity';
+import { transcludeMap } from '../components/editor/live-preview/effects';
+import { markEmbedsStale } from '../editor/embed-refresh';
+import { clearDroppedBodies } from '../store/app-store/references-slice';
 import { emit } from '../events';
-import type { Reference } from '../types';
+import type { Document, Reference } from '../types';
 
 function _cleanupReferenceDeletion(referenceId: string): void {
   useAppStore.getState().removeReference(referenceId);
@@ -26,8 +30,36 @@ function _cleanupReferenceDeletion(referenceId: string): void {
   // Backend confirmed deletion — safe to drop from deletedRefIds. Any subsequent
   // fetch of /references will not include this ID (deleted_at IS NOT NONE).
   useAppStore.getState().removeRefFromDeleting(referenceId);
-  if (useAppStore.getState().currentReference?.reference_id === referenceId) {
-    useChatStore.getState().reset();
+  // INVARIANT(data-loss): only the chats scoped to this reference leave.
+  // Why: every other chat, a running answer, the draft and the attachments
+  // belong to the person, not to the reference someone deleted.
+  useChatStore.getState().dropReferenceChats(referenceId);
+}
+
+/** A document's list row without its text. */
+function withoutBody(doc: Document): Document {
+  // The list already carries body-less rows (Sidebar's optimistic create), hence the cast.
+  const { content: _stale, ...bodyless } = doc;
+  return bodyless as Document;
+}
+
+/** Drop every text held in the browser except the open item's. */
+// WHY: the save events sent while the project socket was down are lost for this client, so
+// nothing else would ever tell it that a text is outdated. The open item syncs by itself; an
+// open reference reads currentReference, so its list row goes too, or an embed of it in the
+// other column would be redrawn from that row.
+function dropHeldTexts(): void {
+  clearPreviewCache();
+  clearRefPreviewCache();
+  clearDroppedBodies();
+  markEmbedsStale(transcludeMap.keys());
+  const { references, documents, currentDocument, setReferences, setDocuments } = useAppStore.getState();
+  if (references.some(r => r.content !== undefined)) {
+    setReferences(references.map(r => ({ ...r, content: undefined })));
+  }
+  const openDocId = currentDocument?.document_id;
+  if (documents.some(d => d.document_id !== openDocId && d.content !== undefined)) {
+    setDocuments(documents.map(d => d.document_id === openDocId ? d : withoutBody(d)));
   }
 }
 
@@ -131,8 +163,8 @@ export function useReferenceEvents() {
 
   // Cross-project subtree move, SOURCE side: the references that traveled with
   // the subtree (leaves under moved docs) are unreachable from THIS project's
-  // panels — the same cleanup as batch-delete (drop + preview evict + chat
-  // reset when the moved ref was open). The ref is not deleted, it lives in
+  // panels — the same cleanup as batch-delete (drop + preview evict + its
+  // chats leave the list, they moved too). The ref is not deleted, it lives in
   // the target project now; this client's project-A context cannot serve it.
   useEvent('ws:documents_moved_out', useCallback(({ reference_ids: referenceIds }) => {
     for (const refId of referenceIds) {
@@ -171,12 +203,15 @@ export function useReferenceEvents() {
     }
   }, [updateReference, setCurrentReference, fetchRef]));
 
-  // WHY: every content flush evicts that id's cached reference body — not only
-  // reference_updated, which the REST paths emit but a collab edit never does. The cache is the hover-preview source, so an edited reference kept showing the
-  // body fetched when the tab opened. Unconditional on is_reference: not every emitter
-  // states it, and evicting an id the cache does not hold is a no-op.
+  // WHY: every content flush evicts that id's cached body — not only
+  // reference_updated, which the REST paths emit but a collab edit never does. The caches are the
+  // hover-preview source, so an edited item would keep showing the body fetched when the tab
+  // opened. Both caches, unconditional on is_reference: not every emitter states it, and evicting
+  // an id a cache does not hold is a no-op.
   useEvent('ws:content_flushed', useCallback(({ entity_id: entityId }) => {
+    invalidatePreviewCache(entityId);
     invalidateRefPreview(entityId);
+    markEmbedsStale([entityId]);
     // WHY: the list entry's hydrated body goes stale too. hydrateReference skips the GET for a
     // ref whose content is already set, so a re-open painted the pre-edit body until collab sync
     // replaced it. Dropping it makes the next open re-fetch. Only the list entry: the open editor
@@ -190,14 +225,11 @@ export function useReferenceEvents() {
     // the current document: its live editor (or the split's left pane) is authoritative.
     if (entityId === currentDocument?.document_id) return;
     if (documents.some(d => d.document_id === entityId && d.content !== undefined)) {
-      // The list already carries body-less rows (Sidebar's optimistic create), hence the cast.
-      setDocuments(documents.map((d) => {
-        if (d.document_id !== entityId) return d;
-        const { content: _stale, ...bodyless } = d;
-        return bodyless as typeof d;
-      }));
+      setDocuments(documents.map(d => d.document_id === entityId ? withoutBody(d) : d));
     }
   }, [updateReference]));
+
+  useEvent('project-ws-resync', dropHeldTexts);
 
   useEvent('ws:reference_status_changed',useCallback(async ({ reference_id: referenceId, status }) => {
     updateReference(referenceId, { processing_status: status } as Partial<Reference>);

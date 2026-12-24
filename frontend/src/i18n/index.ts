@@ -35,7 +35,7 @@ function interpolate(template: unknown, vars?: Record<string, string | number>):
 }
 
 /** Reactive hook — re-renders component on language change.
- *  `t` is memoized on `[language]` so consumers can safely list it in effect/useCallback
+ *  `t` is memoized per language dictionary so consumers can safely list it in effect/useCallback
  *  dep arrays without triggering a refire on every render (fixed the /s/:token loop). */
 export function useTranslation() {
   const language = useUIStore(s => s.language);
@@ -44,7 +44,7 @@ export function useTranslation() {
   const t = useCallback((key: TranslationKey, vars?: Record<string, string | number>): string => {
     const template = dict[key] ?? en[key] ?? key;
     return interpolate(template, vars);
-  }, [language]); // dict derives from language; rebuilt together — no separate dep needed
+  }, [dict]);
 
   return { t, language };
 }

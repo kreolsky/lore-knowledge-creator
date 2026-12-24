@@ -47,10 +47,10 @@ vi.mock('./app-store', () => {
   };
 });
 
-// Partial mock: real ui-store exports (showsBothPanes, readRefOpenMode, …) stay
+// Partial mock: real ui-store exports (DEFAULT_DOC_STATE, ORPHAN_KEY, …) stay
 // live, so a new export used by prod code cannot break this mock again — only the
 // store instance is replaced. getRefOpenMode must return a RefOpenMode, not a
-// boolean: the real showsBothPanes('center') === false is the "not split" case.
+// boolean: documents-slice showsBothPanes('center') === false is the "not split" case.
 vi.mock('./ui-store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./ui-store')>();
   return {
@@ -340,6 +340,7 @@ describe('loadModels', () => {
     const { useAppStore } = await import('./app-store');
     appSpy = vi.fn();
     (useAppStore.getState as ReturnType<typeof vi.fn>).mockReturnValue({
+      currentUser: { user_id: 'u-1' },
       currentDocument: null,
       currentProject: null,
       maxAttachmentMb: 5,

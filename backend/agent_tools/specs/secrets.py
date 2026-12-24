@@ -1,4 +1,5 @@
-"""Personal-secrets agent tool CONSTANTS: list_secrets + http_request.
+"""Personal-secrets agent tool CONSTANTS: list_secrets, http_request,
+connect_page_data.
 Pure data — imports nothing (leaf), mirroring specs/skills.py.
 
 # ARCH: the pack is agent-only (surfaces agent + tool_api, never mcp) and
@@ -161,6 +162,75 @@ HTTP_REQUEST_TOOL: dict = {
                 },
             },
             "required": ["secret", "url"],
+        },
+    },
+}
+
+CONNECT_PAGE_DATA_TOOL: dict = {
+    "type": "function",
+    "mutating": True,
+    "function": {
+        "name": "connect_page_data",
+        "description": (
+            "Let an html page load live data from an external API with the "
+            "user's personal keys. Call it once, after the page is written, "
+            "with every address the page's declared queries use. The user "
+            "approves one card that names the page, the addresses and the "
+            "keys; from then on everyone who can open the page sees the data, "
+            "by public link too, and the key itself never reaches the page. "
+            "An address is the fixed start of a query url: same host, the same "
+            "path or a longer one, and every query parameter written in the "
+            "address stays fixed; all other parameters are free, so new charts "
+            "over the same address need no new approval. The answer is "
+            "`already_connected`, with no card, when the page can already load "
+            "all the addresses. The page's queries only read (GET)."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "document_id": {
+                    "type": "string",
+                    "description": "The html page's document id.",
+                },
+                "sources": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 10,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "secret": {
+                                "type": "string",
+                                "description": (
+                                    "The personal key's name, exactly as "
+                                    "list_secrets shows it."
+                                ),
+                            },
+                            "address": {
+                                "type": "string",
+                                "description": (
+                                    "The fixed start of the query url, without "
+                                    "variables, on one of the key's bound "
+                                    "hosts. Keep in it the parameter that names "
+                                    "WHOSE data it is, e.g. "
+                                    "`https://api.example.com/stat/v1/data?ids=123`."
+                                ),
+                            },
+                        },
+                        "required": ["secret", "address"],
+                    },
+                },
+                "apply": {
+                    "type": "string",
+                    "enum": ["confirm", "auto"],
+                    "default": "confirm",
+                    "description": (
+                        "Set by Lore; this tool always asks the user, "
+                        "whatever you pass."
+                    ),
+                },
+            },
+            "required": ["document_id", "sources"],
         },
     },
 }

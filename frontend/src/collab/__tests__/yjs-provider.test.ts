@@ -71,6 +71,7 @@ function makeCallbacks(): DocCollabCallbacks {
     onStatusChange: vi.fn(),
     onSynced: vi.fn(),
     onError: vi.fn(),
+    onEditRefused: vi.fn(),
     onBacklinksChanged: vi.fn(),
     onCheckpointCreated: vi.fn(),
     onDocumentHistoryAdded: vi.fn(),
@@ -401,27 +402,6 @@ describe('YjsProjectProvider', () => {
 
       await expect(p1).resolves.toBeUndefined();
       await expect(p2).resolves.toBeUndefined();
-
-      provider.disconnect();
-    });
-
-    it('no leaked waiter entry after both resolve (flushWaiters cleared)', async () => {
-      const provider = new YjsProjectProvider('proj1', 'user1');
-      provider.connect();
-      const ws = MockWebSocket.latest()!;
-      ws.simulateOpen();
-
-      provider.joinEntity('doc', 'e4', makeCallbacks(), localUser);
-      const p1 = provider.flushAndWait('e4', 5000);
-      const p2 = provider.flushAndWait('e4', 5000);
-
-      ws.simulateMessage({ type: 'flush_ack', entity_id: 'e4' });
-      await Promise.all([p1, p2]);
-
-      // Access private map via cast for the leak assertion.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const waiters = (provider as any).flushWaiters as Map<string, unknown>;
-      expect(waiters.has('e4')).toBe(false);
 
       provider.disconnect();
     });

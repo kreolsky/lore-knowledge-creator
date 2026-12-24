@@ -32,4 +32,4 @@ Links plus the hierarchy form the project graph. A document should link to the m
 
 Outgoing links (to documents and external addresses) and incoming ones (documents that link here), each split into sections by kind: mentions (ordinary links) and embeds. Hovering a row shows a preview. Links written inside [table](help:tables) cells count too. A document that was deleted stays in the lists of documents that linked to it, as a broken link, so you can see what to fix. Use the tab to check how a document is fitted into the project and to find everything that depends on it.
 
-Whether notes and your chats are listed in the tab is a project setting: "Settings" tab, "Interface" section.
+Whether notes are listed in the tab is a project setting: "Settings" tab, "Interface" section.

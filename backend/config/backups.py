@@ -7,12 +7,7 @@ BACKUP_MIN_CONTENT = 200  # Don't backup documents shorter than this
 BACKUP_DANGEROUS_RATIO = 0.30  # 30% of baseline content lost
 BACKUP_DANGEROUS_ABSOLUTE = 500  # OR 500+ chars lost
 HANDOFF_MIN_CONTENT = 50  # Minimum content length for editor-handoff backup
-BACKUP_DIFF_CAP = (
-    50_000  # Max chars for difflib; above this, fall back to span heuristic
-)
-# WHY: difflib is O(n*m) and runs inline on the web event loop
-# via the REST PATCH path — blocking the loop for seconds is
-# unacceptable on large docs. 50K covers typical prose documents.
+BACKUP_DIFF_CAP = 50_000  # Max chars of version-diff text an agent reads; the rest is truncated
 
 _section("storage", "Auto-backup thresholds")
 THIN_RECENT_HOURS = setting(

@@ -1,5 +1,6 @@
 """Auth routes — login, logout, current user."""
 
+import asyncio
 import logging
 
 import settings
@@ -70,7 +71,7 @@ async def login(body: LoginRequest, request: Request, response: Response, db: As
     if not user or not user.get("password_hash"):
         log_security("login_failed", ip=client_ip, reason="unknown_email")
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    if not verify_secret(body.password, user["password_hash"]):
+    if not await asyncio.to_thread(verify_secret, body.password, user["password_hash"]):
         log_security("login_failed", user_id=extract_id(user["id"]), ip=client_ip, reason="wrong_password")
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
@@ -114,11 +115,13 @@ async def logout(request: Request, response: Response):
         try:
             user = await get_current_user(request=request, lore_session=cookie)
             await bump_token_version(user["user_id"])
-        except HTTPException:
+        except HTTPException as exc:
             # Expired/invalid cookie — nothing to invalidate, still clear client-side.
-            pass
-        except Exception:
-            logger.warning("Failed to bump token version on logout", exc_info=True)
+            if exc.status_code != 401:
+                raise
+        except Exception as exc:
+            logger.error("Request refused: logout could not bump the token version", exc_info=True)
+            raise HTTPException(status_code=503, detail="Logout failed, the session is still active") from exc
     # WHY the device cookie stays: it marks a device, not a session.
     response.delete_cookie(key="lore_session", samesite="lax")
     return {"success": True}

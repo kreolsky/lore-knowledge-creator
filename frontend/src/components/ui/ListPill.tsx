@@ -15,7 +15,7 @@ import { memo } from 'react';
 import type React from 'react';
 import styles from './ListPill.module.css';
 
-type ListPillVariant = 'plain' | 'anchored' | 'highlight' | 'anchorless' | 'backlink';
+type ListPillVariant = 'plain' | 'anchored' | 'anchorless' | 'backlink';
 export type ListPillActiveColor = 'accent' | 'blue' | 'tree';
 
 interface ListPillProps {
@@ -31,9 +31,7 @@ interface ListPillProps {
   unread?: boolean;
   id?: string;
   clickable?: boolean;
-  tabIndex?: number;
   className?: string;
-  style?: React.CSSProperties;
   onClick?: (e: React.MouseEvent) => void;
   onMouseEnter?: (e: React.MouseEvent) => void;
   onMouseLeave?: (e: React.MouseEvent) => void;
@@ -57,9 +55,7 @@ export const ListPill = memo(function ListPill({
   unread = false,
   id,
   clickable = true,
-  tabIndex,
   className,
-  style,
   onClick,
   onMouseEnter,
   onMouseLeave,
@@ -85,9 +81,8 @@ export const ListPill = memo(function ListPill({
     <div
       id={id}
       role="button"
-      tabIndex={tabIndex ?? 0}
+      tabIndex={0}
       className={cls}
-      style={style}
       onClick={onClick}
       onKeyDown={e => {
         // Only activate when the key event originates on the pill itself — inner

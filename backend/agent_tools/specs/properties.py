@@ -151,7 +151,7 @@ NEXT_TASK_TOOL: dict = {
             "next_task may already be re-claimed by "
             "the time you call claim_task — the 409 already_claimed answer "
             "tells you to call next_task again. Before the first task, read "
-            "the `tasks` skill (MCP: `init` → `shipped_skills`) and the "
+            "the `tasks` skill (MCP without skills: `get_skill`) and the "
             "schema document (`schema_id`)."
         ),
         "parameters": {
@@ -202,7 +202,7 @@ CLAIM_TASK_TOOL: dict = {
             "access control: finish by writing the work log under the "
             "heading the schema body names and calling set_task_status with "
             "a review status — close only when the person asks. Before the first "
-            "task, read the `tasks` skill (MCP: `init` → `shipped_skills`) "
+            "task, read the `tasks` skill (MCP without skills: `get_skill`) "
             "and the schema document."
         ),
         "parameters": {

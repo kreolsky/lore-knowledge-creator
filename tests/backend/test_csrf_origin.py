@@ -85,6 +85,6 @@ class TestCollabProjectWsOrigin:
         pid, _, _ = project_with_doc
         _, token = admin_user
         with pytest.raises(WebSocketDisconnect):
-            with _ws_connect(sync_app, project_collab_url(pid), token, "https://evil.example") as ws:
+            with _ws_connect(sync_app, project_collab_url(pid, token), token, "https://evil.example") as ws:
                 ws.send_text(json.dumps({"type": "heartbeat"}))
                 ws.receive_text()

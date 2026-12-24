@@ -188,6 +188,8 @@ export function SearchPanel() {
       setLoading(true);
       doSearch(query);
     }
+    // WHY: mount-only — re-runs the query left in the store; typing and toggles schedule their own search.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleQueryChange = (value: string) => {

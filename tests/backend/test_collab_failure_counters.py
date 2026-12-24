@@ -58,7 +58,7 @@ class TestFlushPipelineCounters:
         with patch("ydoc_store.maybe_compact", side_effect=RuntimeError("compact boom")):
             with EmitRecorder.active():
                 before = fp.flush_pipeline_failures()
-                await session._flush_pipeline._handle_flush_success("hello")
+                await session._flush_pipeline._handle_flush_success("hello", "{}")
         assert fp.flush_pipeline_failures() == before + 1
 
     async def test_content_flushed_listener_failure_increments_counter(self):
@@ -75,7 +75,7 @@ class TestFlushPipelineCounters:
             side_effect=RuntimeError("listener exploded"),
         ):
             before = fp.flush_pipeline_failures()
-            await session._flush_pipeline._handle_flush_success("hello")
+            await session._flush_pipeline._handle_flush_success("hello", "{}")
         assert fp.flush_pipeline_failures() == before + 1
 
     async def test_degraded_marker_write_failure_increments_counter(self):

@@ -5,7 +5,7 @@
  * create panel above the list. The auth shape is picked from client presets
  * that map onto the three stored fields (header_name, header_template,
  * query_param); a row's preset is derived from those fields, never stored.
- * The value field is write-only.
+ * The value field is write-only. Under each key: the html pages that use it.
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -14,6 +14,7 @@ import { cabinetFetch } from '../../api/cabinet';
 import { createArmedAction, type ArmedActionCore } from '../../hooks/useArmedAction';
 import { Button, CenterHeading, FieldCheckbox, FieldInput, IconButton, SegmentedControl } from '../ui';
 import { useTranslation } from '../../i18n';
+import { KeyPageConnections, usePageConnections } from './KeyPageConnections';
 
 /** One personal key row from GET /api/cabinet/secrets — metadata only.
  * INVARIANT(security): the value and the base path never reach the client;
@@ -286,15 +287,8 @@ function SecretForm({ initial, disabled, error, onSave, onCancel }: {
   );
 }
 
-export function PersonalKeysSection() {
-  const { t } = useTranslation();
-  const [secrets, setSecrets] = useState<SecretRow[] | null>(null);
-  const [loadError, setLoadError] = useState('');
-  // NEW_PANEL = the create panel; otherwise the expanded row's name.
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ id: string; text: string } | null>(null);
-  const [deletedFlash, setDeletedFlash] = useState(false);
+/** The armed row's name and the core that arms it. */
+function useArmedDelete(): [string | null, ArmedActionCore<string>] {
   // INVARIANT(security): delete-arming is keyed by the secret's NAME — one
   // armed row at a time. Why: a shared boolean flag (the single-button hook)
   // lights every row's delete at once, and since the sole key 'on' matches any
@@ -308,6 +302,20 @@ export function PersonalKeysSection() {
   }
   const deleteArmed = deleteArmedRef.current;
   useEffect(() => () => deleteArmed.dispose(), [deleteArmed]);
+  return [armedDelete, deleteArmed];
+}
+
+export function PersonalKeysSection() {
+  const { t } = useTranslation();
+  const [secrets, setSecrets] = useState<SecretRow[] | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const pages = usePageConnections();
+  // NEW_PANEL = the create panel; otherwise the expanded row's name.
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ id: string; text: string } | null>(null);
+  const [deletedFlash, setDeletedFlash] = useState(false);
+  const [armedDelete, deleteArmed] = useArmedDelete();
 
   useEffect(() => {
     let alive = true;
@@ -360,6 +368,7 @@ export function PersonalKeysSection() {
     setBusy(null);
     if (err) { setMsg({ id: row.name, text: err }); return; }
     setSecrets(prev => (prev ?? []).filter(s => s.name !== row.name));
+    pages.forgetKey(row.name);
     if (expanded === row.name) setExpanded(null);
     setDeletedFlash(true);
     setTimeout(() => setDeletedFlash(false), 2000);
@@ -393,6 +402,9 @@ export function PersonalKeysSection() {
             </Button>
           )}
 
+          {pages.loadError && (
+            <p className="text-xs text-red mt-3">{t('pageConnectionsLoadFailed')} {pages.loadError}</p>
+          )}
           <div className="flex flex-col gap-0.5 mt-3">
             {secrets.length === 0 && <p className="text-sm text-text-dim">{t('noSecretsYet')}</p>}
             {secrets.map(row => {
@@ -448,6 +460,7 @@ export function PersonalKeysSection() {
                   {!row.is_set && !open && (
                     <p className="text-xs text-red truncate pl-12 pr-3.5 pb-2 -mt-1">{t('secretReenter')}</p>
                   )}
+                  <KeyPageConnections pages={pages} secretName={row.name} />
                   {msg?.id === row.name && !open && <p className="text-xs px-3.5 pb-2 text-red">{msg.text}</p>}
                 </section>
               );

@@ -38,7 +38,7 @@ async def _mk_user(test_db, uid: str, name: str, email: str, role: str = "user")
     await create_record("users", uid, {
         "name": name, "email": email,
         "password_hash": hash_secret("pw"),
-        "role": role, "user_facts": "",
+        "role": role,
     })
     return uid, make_token(uid, name, role, email)
 

@@ -8,7 +8,6 @@ import type { AppState } from '../app-store';
 
 export type SnapshotSlice = Pick<
   AppState,
-  | 'snapshotPreview'
   | 'snapshotModalOpen'
   | 'snapshotPendingContent'
   | 'snapshotPendingTablesJson'
@@ -23,7 +22,6 @@ type AppSet = (
 
 export function createSnapshotSlice(set: AppSet): SnapshotSlice {
   return {
-    snapshotPreview: null,
     snapshotModalOpen: false,
     snapshotPendingContent: null,
     snapshotPendingTablesJson: null,

@@ -135,9 +135,9 @@ class TestHandoffE2E:
 
         with EnqueueRecorder.active() as mock_enqueue:
             with sync_app.websocket_connect(
-                project_collab_url(pid), cookies={"lore_session": admin_token}
+                project_collab_url(pid, admin_token), cookies={"lore_session": admin_token}
             ) as red, sync_app.websocket_connect(
-                project_collab_url(pid), cookies={"lore_session": user_token}
+                project_collab_url(pid, user_token), cookies={"lore_session": user_token}
             ) as black:
                 _join(red, doc_id)
                 _recv_until(red, want_type="init")

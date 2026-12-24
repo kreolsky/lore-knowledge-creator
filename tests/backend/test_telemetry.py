@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from telemetry_store import flush_telemetry
+
 
 async def _count(db, **where) -> int:
     clause = " AND ".join(f"{k} = ${k}" for k in where)
@@ -32,6 +34,7 @@ async def test_valid_batch_inserts_rows(client, admin_user, test_db):
     assert resp.status_code == 200
     assert resp.json()["accepted"] == 2
 
+    await flush_telemetry()
     rows = await test_db.query(
         "SELECT category, kind, user_id, detail FROM telemetry_event "
         "WHERE kind = 'close' AND detail.code = 4008",

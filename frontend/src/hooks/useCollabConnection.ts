@@ -78,7 +78,6 @@ export function useCollabConnection({
   onCollabInitDone,
   onStatusChange,
 }: UseCollabConnectionOpts) {
-  const previewDocument = useAppStore(s => s.previewDocument);
   const navigate = useNavigate();
   const { projectId } = useDocumentRoute();
   const projectCollab = useProjectCollab();
@@ -89,9 +88,7 @@ export function useCollabConnection({
   // connection arrives after their first run (projectCollab landing post-mount) —
   // the publish ran once against a null connection and the slot stayed empty.
   const [connEpoch, setConnEpoch] = useState(0);
-  const previewRef = useRef(previewDocument);
   const warnedDegradedRef = useRef<string | null>(null);
-  previewRef.current = previewDocument;
   // The entity identity at callback time: the opts bag handed to joinEntity is a
   // stable closure, so a sync arriving from a PREVIOUS join must be attributable.
   const entityIdRef = useRef(entityId);
@@ -102,15 +99,6 @@ export function useCollabConnection({
 
     // Presence resets on every entity switch — no leftover chips from the prior doc.
     useAppStore.getState().setCollabUsers([]);
-
-    if (previewRef.current) {
-      if (handleRef.current) {
-        projectCollab.leaveEntity(entityId!);
-      }
-      handleRef.current = null;
-      setConnEpoch(e => e + 1);
-      return;
-    }
 
     const entityType = DOC;
     if (!entityId) {
@@ -165,6 +153,7 @@ export function useCollabConnection({
         }
       },
       onError: (msg) => useAppStore.getState().showToast(msg, 'error'),
+      onEditRefused: () => useAppStore.getState().showToast(t('collabEditTooLarge'), 'error', { persistent: true }),
       onBacklinksChanged: () => {
         emit('collab-backlinks-changed');
       },
@@ -210,9 +199,16 @@ export function useCollabConnection({
       onStatusChange?.('connected');
       onCollabInitDone?.(false);
     }
+    // WHY: a refused provider never dials again, so a document opened after the refusal
+    // would get no status event and show "Connecting…" for ever.
+    const { status } = projectCollab;
+    if (status === 'outdated' || status === 'user_changed') onStatusChange?.(status);
 
     return () => {};
-  }, [entityId, isReference, projectCollab, previewDocument]);
+    // WHY: re-runs on an entity change only — `navigate` changes identity on every route change
+    // and a re-run is a re-join; the callbacks are stable per mounted editor.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entityId, isReference, projectCollab]);
 
   return { handleRef, connEpoch };
 }

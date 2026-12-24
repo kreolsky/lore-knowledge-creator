@@ -37,7 +37,7 @@ function makeHandle(opts: { synced?: boolean } = {}): EntityYjsState {
     callbackBundles: [],
     local: null,
     localLoaded: true,
-    hasUnsyncedLocalEdits: false,
+    hasUnsyncedLocalEdits: false, pushAwaitingAck: false,
     unsentReported: false,
     synced: opts.synced ?? true,
     refCount: 1,

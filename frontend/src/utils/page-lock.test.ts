@@ -33,7 +33,6 @@ function makeUser(overrides: Partial<User> = {}): User {
     email: 'u1@example.com',
     role: 'user',
     has_pin: true,
-    user_facts: '',
     ...overrides,
   };
 }

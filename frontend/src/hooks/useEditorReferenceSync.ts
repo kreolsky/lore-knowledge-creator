@@ -11,16 +11,13 @@ import { useEvent } from './useEvent';
 import { useTranslation } from '../i18n';
 import { apiClient } from '../api/client';
 import { isArtifactDoc } from '../utils/artifact';
-import { fetchContentBatch } from '../api/content-batch';
 import { Reference } from '../types';
 import { fetchReferences } from '../editor/editor-utils';
 import { transcludeMap, linkContextChanged, validDocIds, validRefIds, projectRefIds, missingRefIds, type TransclusionEntry } from '../components/editor/live-preview';
-import { parseTarget } from '../components/editor/live-preview/transclusion-grammar';
 import { collectRefIdsFromText } from '../editor/ref-ids';
 import { setsEqual, entriesEqual, transcludeMapsEqual } from '../components/editor/live-preview/set-equality';
-import { fetchDocumentContent, invalidatePreviewCache, seedDocPreview } from './useDocumentPreview';
-import { fetchRefPreview, seedRefPreview } from './useReferencePreview';
 import { entityYdoc } from '../editor/active-editor';
+import { embeddedTextIds, loadEmbedTexts } from '../editor/embed-refresh';
 import { readModelText } from '../components/editor/live-preview/table-serialize';
 
 // SYSTEM: transclusion — single source of truth for the image-ref URL. Used by both the
@@ -51,9 +48,11 @@ function carryContent(
 
 interface UseEditorReferenceSyncParams {
   editorViewRef: React.RefObject<import('@codemirror/view').EditorView | null>;
+  /** The item this editor shows: a document or a reference. */
+  activeItemId: string | null | undefined;
 }
 
-export function useEditorReferenceSync({ editorViewRef }: UseEditorReferenceSyncParams) {
+export function useEditorReferenceSync({ editorViewRef, activeItemId }: UseEditorReferenceSyncParams) {
   const storeReferences = useAppStore(s => s.references);
   const storeDocuments = useAppStore(s => s.documents);
   const currentDocId = useAppStore(s => s.currentDocument?.document_id);
@@ -102,7 +101,7 @@ export function useEditorReferenceSync({ editorViewRef }: UseEditorReferenceSync
   }, []);
 
   // i18n read via a ref — `t` is a NEW function every render and must never enter
-  // a dep array (the resolver + content_flushed listeners read it at fire time).
+  // a dep array (the resolver reads it at fire time).
   const { t } = useTranslation();
   const tRef = useRef(t);
   tRef.current = t;
@@ -323,93 +322,39 @@ export function useEditorReferenceSync({ editorViewRef }: UseEditorReferenceSync
 
   // see SYSTEM: transclusion — lazily fetch content for documents AND references that
   // are transcluded but whose entry is still in the loading state (content undefined).
-  // Runs debounced after store/link-context changes. Bounded to ids actually present in
-  // the editor text, so it never fetches the whole project. All cold ids
-  // (docs + text-refs) resolve through ONE POST /documents/batch (fetchContentBatch),
-  // whose response also seeds the shared hover-preview caches so a later hover of a
-  // batched id is a free cache hit. Resolves both the sibling-doc and content-less-ref
-  // cases.
-  const docFetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    const view = editorViewRef.current;
-    if (!view) return;
-    let cancelled = false;
-    if (docFetchTimerRef.current) clearTimeout(docFetchTimerRef.current);
-    docFetchTimerRef.current = setTimeout(() => {
-      if (cancelled) return;
-      const text = readModelText(view, entityYdoc(view));
-      // see SYSTEM: transclusion — id extraction uses the shared `parseTarget` grammar.
-      const re = /!\[[^\]]*\]\(([^)]+)\)/g;
-      const docIds = new Set<string>();
-      const refIds = new Set<string>();
-      let m;
-      while ((m = re.exec(text)) !== null) {
-        const parsed = parseTarget(m[1]);
-        if (!parsed) continue;
-        const id = parsed.id;
-        const entry = transcludeMap.get(id);
-        if (!entry || entry.content !== undefined) continue; // already loaded
-        if (parsed.scheme === 'ref') {
-          // ref: target still loading → fetch its body via the preview cache.
-          if (entry.kind === 'ref-text') refIds.add(id);
-        } else {
-          // doc:/bare-doc id still loading — only docs known to the project resolve.
-          if (entry.kind === 'doc' && validDocIds.has(id)) docIds.add(id);
-        }
-      }
-      const applyContent = (id: string, content: string | undefined, kind: 'doc' | 'ref-text') => {
-        if (cancelled) return;
-        if (!content || !content.trim()) return; // leave loading rather than seeding empty
-        const existing = transcludeMap.get(id);
-        if (!existing || existing.kind !== kind) return;
-        // Content-mutating writer: UPDATE in place, preserving the entry's source so the
-        // next rebuild (which owns `doc`/`ancestor-ref`) still recognizes it.
-        transcludeMap.set(id, { ...existing, content });
-        const v = editorViewRef.current;
-        if (v) v.dispatch({ effects: linkContextChanged.of(null) });
-      };
-      // Collapse the two per-id
-      // GET loops (N x /documents/{id} + N x /references/{id}, each ~5 serial DB
-      // round-trips) into ONE POST /documents/batch. Seeds the per-id preview
-      // caches from the response so a later hover-preview of a batched id is a
-      // free hit. Best-effort: on failure leave the entries loading.
-      const allIds = [...docIds, ...refIds];
-      if (allIds.length === 0) return;
-      fetchContentBatch(allIds).then((batch) => {
-        if (cancelled) return;
-        for (const id of allIds) {
-          const entry = transcludeMap.get(id);
-          if (!entry) continue;
-          const isRefText = entry.kind === 'ref-text';
-          const preview = batch[id];
-          if (preview) {
-            if (isRefText) seedRefPreview(id, preview);
-            else if (preview.content) seedDocPreview(id, preview.content);
-          }
-          applyContent(id, preview?.content, isRefText ? 'ref-text' : 'doc');
-        }
-      }).catch(() => {
-        // Fallback to per-id isolation: a single batch failure (rare — network/500,
-        // since 404 all-missing is mapped to {} by fetchContentBatch and doesn't
-        // reach here) must NOT strand the whole transclusion set. Per-id GETs
-        // restore the old granularity and benefit from the in-flight dedup +
-        // preview caches. Best-effort: leave loading on per-id failure too.
-        if (cancelled) return;
-        for (const id of docIds) {
-          fetchDocumentContent(id).then((content) => applyContent(id, content, 'doc'))
-            .catch(() => { /* leave loading on failure */ });
-        }
-        for (const id of refIds) {
-          fetchRefPreview(id).then((preview) => applyContent(id, preview.content, 'ref-text'))
-            .catch(() => { /* leave loading on failure */ });
-        }
-      });
+  // Runs debounced after store/link-context changes, on every opened item and on edits (an
+  // undone deletion brings back an embed whose text was dropped meanwhile). Bounded to ids
+  // actually present in the editor text, so it never fetches the whole project. A failure
+  // leaves the entries loading.
+  const embeddedBeforeRef = useRef<ReadonlySet<string>>(new Set());
+  const fullPassDueRef = useRef(false);
+  const lazyLoadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleLazyLoad = useCallback((onlyNew: boolean) => {
+    // An edit landing inside the delay must not narrow a full pass that is already due.
+    if (!onlyNew) fullPassDueRef.current = true;
+    if (lazyLoadTimerRef.current) clearTimeout(lazyLoadTimerRef.current);
+    lazyLoadTimerRef.current = setTimeout(() => {
+      // Read at fire time: a reopened reference mounts its view after the effect ran.
+      const view = editorViewRef.current;
+      if (!view) return;
+      const all = fullPassDueRef.current;
+      fullPassDueRef.current = false;
+      const embedded = embeddedTextIds(view);
+      const before = embeddedBeforeRef.current;
+      embeddedBeforeRef.current = embedded;
+      void loadEmbedTexts([...embedded].filter(id =>
+        transcludeMap.get(id)?.content === undefined && (all || !before.has(id))));
     }, 300);
+  }, [editorViewRef]);
+  useEffect(() => {
+    scheduleLazyLoad(false);
     return () => {
-      cancelled = true;
-      if (docFetchTimerRef.current) clearTimeout(docFetchTimerRef.current);
+      if (lazyLoadTimerRef.current) clearTimeout(lazyLoadTimerRef.current);
     };
-  }, [storeDocuments, storeReferences, currentDocId, editorViewRef]);
+  }, [storeDocuments, storeReferences, activeItemId, scheduleLazyLoad]);
+  // WHY only new ids on an edit: an embed of an empty item never gets a text, so asking for
+  // every missing text would send a request at each typing pause.
+  useEvent('editor-doc-changed', useCallback(() => scheduleLazyLoad(true), [scheduleLazyLoad]));
 
   // Re-fetch references when document contains unresolved ref: image IDs
   const unresolvedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -417,54 +362,6 @@ export function useEditorReferenceSync({ editorViewRef }: UseEditorReferenceSync
     if (unresolvedTimerRef.current) clearTimeout(unresolvedTimerRef.current);
     unresolvedTimerRef.current = setTimeout(fetchReferences, 500);
   }, []));
-
-  // see SYSTEM: transclusion — Bug D: a sibling doc edited in another tab emits content_flushed,
-  // which reaches us over the project WS. If that doc is currently shown as a transclusion band
-  // (a kind:'doc' entry in transcludeMap), invalidate its preview cache + reload the content so
-  // the band stays live. Otherwise early-return (chattiness guard).
-  //
-  // INVARIANT: content_flushed fires on EVERY debounce flush from many emit sites, so this listener
-  // MUST early-return unless entity_id is already in transcludeMap AS A kind:'doc' entry — never
-  // fetch on an unrelated flush. Why: avoid N wasted re-fetches per keystroke across all project-WS
-  // clients. A transcluded reference lives as kind:'ref-text'/'ref-image', so the kind:'doc' gate
-  // skips reference flushes (the payload's is_reference, when the emitter states it, is not
-  // consulted — the local map kind is the gate).
-  const contentFlushTimerRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
-  useEvent('ws:content_flushed', useCallback(({ entity_id: entityId, entity_type: entityType }) => {
-    if (entityType !== 'doc') return;
-    const existing = transcludeMap.get(entityId);
-    if (!existing || existing.kind !== 'doc') return; // chattiness guard
-    // INVARIANT: never reload the document currently open in THIS editor. Why: the live
-    // editor buffer is authoritative and may carry unsaved edits newer than the flushed
-    // (saved) snapshot; a server reload would overwrite the band with stale content. The
-    // open doc reaches its own band only via a self-transclusion at depth >= 1, which the
-    // cycle cap already degrades to a link — so skipping the reload has no visible cost.
-    if (entityId === currentDocId) return;
-    // Per-entity debounce: a single shared timer would let a later doc's flush cancel an
-    // earlier doc's pending reload, leaving that band stale. Key the timer by entity id so
-    // coalescing stays per-doc (≤1 reload per doc per 300ms) without starving siblings.
-    const timers = contentFlushTimerRef.current;
-    const prev = timers.get(entityId);
-    if (prev) clearTimeout(prev);
-    timers.set(entityId, setTimeout(() => {
-      timers.delete(entityId);
-      invalidatePreviewCache(entityId);
-      fetchDocumentContent(entityId).then((content) => {
-        if (!content || !content.trim()) return; // leave the entry rather than seeding empty
-        const cur = transcludeMap.get(entityId);
-        if (!cur || cur.kind !== 'doc') return;
-        // Content-mutating writer: UPDATE in place, preserving the entry's identity/source.
-        transcludeMap.set(entityId, { ...cur, content });
-        const v = editorViewRef.current;
-        if (v) v.dispatch({ effects: linkContextChanged.of(null) });
-      }).catch(() => {
-        // WHY: no silent degradation. content_flushed fired because the source doc
-        // genuinely changed, but the reload failed (network/403). Notify explicitly rather
-        // than leaving the band silently showing stale pre-edit content.  Why: the source changed (content_flushed) but the reload failed; silently keeping the stale band would hide the failure, so the user is notified explicitly.
-        useAppStore.getState().showToast(tRef.current('transclusionReloadFailed'), 'error');
-      });
-    }, 300));
-  }, [editorViewRef, currentDocId]));
 }
 
 import type React from 'react';

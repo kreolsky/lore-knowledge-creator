@@ -3,14 +3,14 @@
  * Shows note session list grouped by reference; clicking opens NoteChatView.
  * When a note thread is open, the panel acts as a drop zone for images.
  *
- * Custom events consumed: 'highlight-note', 'create-note-from-editor', 'document-deleted',
+ * Custom events consumed: 'document-deleted',
  *   'collab-note-created' (full session OR minimal {session_id} → list refresh),
  *   'collab-note-updated' (payload: {action: added|edited|deleted, session_id, ...}),
  *   'collab-note-deleted' (payload: {sessionId}).
  * Store slices: note-chat-store (sessions, messages), note-store (activeNoteThreadId).
  */
 
-import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
+import { useState, useCallback, useEffect, useMemo } from 'react';
 import { ArrowLeft, Trash2, FileText, Plus, MessageSquare, Paperclip, Link2 } from 'lucide-react';
 import { EditorView } from '@codemirror/view';
 import { DEFAULT_HOTKEYS } from './editor/hotkey-config';
@@ -116,7 +116,6 @@ function attachNoteToSelection(session: ChatSession, noSelectionMessage: string)
 function NoteSessionCard({
   session,
   anchor,
-  isHighlighted,
   onClick,
   onDelete,
   onHover,
@@ -125,7 +124,6 @@ function NoteSessionCard({
 }: {
   session: ChatSession;
   anchor: CardAnchor;
-  isHighlighted: boolean;
   onClick: () => void;
   onDelete: () => void;
   onHover: (e: React.MouseEvent) => void;
@@ -140,11 +138,7 @@ function NoteSessionCard({
   const canDelete = accessLevel === 'full' || accessLevel === 'commentator';
   const { t } = useTranslation();
 
-  const variant = anchor !== 'anchored'
-    ? 'anchorless' as const
-    : isHighlighted
-      ? 'highlight' as const
-      : 'anchored' as const;
+  const variant = anchor === 'anchored' ? 'anchored' as const : 'anchorless' as const;
 
   // WHY: the pill layout mirrors
   // the chat list row (ChatRow) — a single-line truncated title (first message text,
@@ -251,23 +245,13 @@ export function NotesPanel() {
   const headerDelete = useArmedAction();
   const { t } = useTranslation();
 
-  const [highlightedNoteId, setHighlightedNoteId] = useState<string | null>(null);
-  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const highlightNote = useCallback((noteId: string) => {
-    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
-    setHighlightedNoteId(noteId);
-    setTimeout(() => {
-      const el = document.getElementById(`note-${noteId}`);
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 100);
-    highlightTimerRef.current = setTimeout(() => setHighlightedNoteId(null), 3000);
-  }, []);
-
-  const crud = useNoteCrud({ highlightNote });
+  const crud = useNoteCrud();
   const isRefMode = crud.isRefMode;
   const isSplitMode = crud.isSplitMode;
-  const isThreadView = !!activeNoteThreadId && !!crud.activeNoteSessionId;
+  // INVARIANT: the thread view shows only when the loaded session IS the chosen thread.
+  // Why: while the chosen thread's session is still loading, the store holds the previous
+  // note's messages, and a reply typed there would land in the wrong note.
+  const isThreadView = !!activeNoteThreadId && activeNoteThreadId === crud.activeNoteSessionId;
 
   const noteGroups = useNoteGroups(crud.noteItems, references, isRefMode);
 
@@ -357,6 +341,7 @@ export function NotesPanel() {
     && (hoverContent !== '' || !!hoverImageUrl || hoverRefLoading || hoverRefError);
 
 
+  const openRefId = currentReference?.reference_id;
   const handleNoteClick = useCallback((session: ChatSession) => {
     // see SYSTEM: inbox — read = OPENED: any path that opens the note (thread
     // open here, or the pendingNoteNavigation that opens it after the reference
@@ -371,9 +356,9 @@ export function NotesPanel() {
     // column to the anchor inline. The shared scroll-to-note-in-editor event
     // stays primary-only (useEditorEvents disabled on secondary) so write/navigate
     // paths are NOT enabled on the secondary editor.
-    if (isSplitMode && currentReference) {
+    if (isSplitMode && openRefId) {
       const owningRole: EditorRole =
-        session.reference_id === currentReference.reference_id ? 'secondary' : 'primary';
+        session.reference_id === openRefId ? 'secondary' : 'primary';
       const view = getRoleView(owningRole);
       view?.focus();
       useNoteStore.getState().setActiveNoteThreadId(session.session_id, currentDocument?.document_id);
@@ -382,9 +367,6 @@ export function NotesPanel() {
       if (view) {
         const pos = findNoteAnchorRange(view.state, session.session_id)?.from;
         if (pos != null) view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
-      }
-      if (session.anchor_rel_start != null) {
-        useNoteStore.getState().setConnectedNoteId(session.session_id);
       }
       return;
     }
@@ -397,17 +379,14 @@ export function NotesPanel() {
     useNoteChatStore.getState().setActiveSession(session.session_id);
     useNoteChatStore.getState().setPendingInputFocus(true);
     emit('scroll-to-note-in-editor', { noteId: session.session_id });
-    if (session.anchor_rel_start != null) {
-      useNoteStore.getState().setConnectedNoteId(session.session_id);
-    }
-  }, [isSplitMode, isRefMode, currentReference?.reference_id, currentDocument?.document_id]);
+  }, [isSplitMode, isRefMode, openRefId, currentDocument?.document_id]);
 
   // see SYSTEM: inbox — opening the notes tab while flagged notes exist opens
   // the EARLIEST flagged one (created_at ASC). Waits for the list to settle
   // (loading gate + sessionsScope identity: doc-switch commits render before
   // DocumentPage's loadSessions drops the previous doc's rows — without the
   // scope check the effect would open the OLD doc's note under the new one),
-  // skips a thread already open (no intrusion into an open read) and fires
+  // skips a thread already open or opening (no intrusion into an open read) and fires
   // once per arrival (claimAutoOpen, see its INVARIANT in inbox-store).
   const sessionsScope = useNoteChatStore(s => s.sessionsScope);
   useEffect(() => {
@@ -420,6 +399,10 @@ export function NotesPanel() {
       !docId || isThreadView || crud.sessionsLoading
       || sessionsScope !== expectedScope
     ) return;
+    // Read live: a chosen thread whose session arrived with this very list was opened by
+    // useNoteCrud's effect a moment ago, after this render's isThreadView was computed.
+    const chosen = useNoteStore.getState().activeNoteThreadId;
+    if (chosen && useNoteChatStore.getState().activeSessionId === chosen) return;
     const earliest = crud.noteItems
       .filter(s => s.unread === true)
       .sort((a, b) => (a.created_at ?? '').localeCompare(b.created_at ?? ''))[0];
@@ -529,7 +512,6 @@ export function NotesPanel() {
                     // attached to a reference must stay gray — reference_id is
                     // orthogonal to color; it is still used for navigation.
                     anchor={cardAnchors.get(session.session_id) ?? 'none'}
-                    isHighlighted={highlightedNoteId === session.session_id}
                     // WHY: material marker shown only
                     // in split view, where the merged list mixes doc + reference notes.
                     materialIcon={isSplitMode && currentReference

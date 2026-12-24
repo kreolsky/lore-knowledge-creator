@@ -52,7 +52,7 @@ export function activityIn(start: number, duration: number): { endpoint?: string
   return { endpoint: endpoints.lastIn(start, end), action: actions.lastIn(start, end) };
 }
 
-// WHY skipped: getters (getDocState, isShown) run inside selectors on every render, so they
+// WHY skipped: getters (getActiveDocState, isShown) run inside selectors on every render, so they
 // would always be the "last action" and hide the write that caused the render.
 const READER = /^(get|is|has)[A-Z]/;
 

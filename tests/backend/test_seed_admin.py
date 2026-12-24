@@ -45,7 +45,6 @@ async def test_seed_admin_skips_renamed_admin(test_db, monkeypatch):
         "email": "admin@lore.app",
         "password_hash": hash_secret("x"),
         "role": "admin",
-        "user_facts": "",
     })
     try:
         await seed_admin()  # must not raise, must not create a second row
@@ -80,7 +79,6 @@ async def test_seed_admin_does_not_resurrect_deleted_admin(test_db, monkeypatch)
         "email": "other-admin@lore.app",
         "password_hash": hash_secret("y"),
         "role": "admin",
-        "user_facts": "",
     })
     try:
         await seed_admin()
@@ -101,7 +99,6 @@ async def test_seed_admin_ignores_soft_deleted_admin(test_db, monkeypatch):
         "email": "dead-admin@lore.app",
         "password_hash": hash_secret("y"),
         "role": "admin",
-        "user_facts": "",
     })
     await db.query("UPDATE users:`dead-admin` SET deleted_at = time::now()")
     try:

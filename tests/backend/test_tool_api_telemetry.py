@@ -18,6 +18,8 @@ import secrets
 
 import pytest
 
+from telemetry_store import flush_telemetry
+
 # ─── Test helpers (mirror test_tool_api.py) ──────────────────────────────────
 
 
@@ -63,6 +65,7 @@ async def _fetch_tool_telemetry(test_db, call_id: str) -> list[dict]:
     from routes.tool_api_telemetry import _pending_telemetry
     if _pending_telemetry:
         await asyncio.gather(*list(_pending_telemetry), return_exceptions=True)
+    await flush_telemetry()
     return await test_db.query(
         "SELECT * FROM telemetry_event WHERE category = 'agent_tool' "
         "AND kind = 'call' AND detail.call_id = $cid",

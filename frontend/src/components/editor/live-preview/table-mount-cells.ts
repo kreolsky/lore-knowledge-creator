@@ -140,7 +140,7 @@ function buildLiveCell(
   // Why: building N×M EditorViews upfront is the dominant cost of opening a table (each is
   // a CM6 state + compiled extensions + DOM); a viewed-but-unedited dataset (imported CSV)
   // mounts ~1 editor instead of N×M. The placeholder shows formatted markdown (matching the
-  // "unfocused cell renders formatted" invariant), refreshed when its cell is rebuilt.
+  // "unfocused cell renders formatted" invariant), repainted when its text changes.
   const editorHost = document.createElement('div');
   editorHost.className = 'cm-table-block-cell-editor cm-table-block-cell-lazy';
   // Past the eager budget a markdown cell shows its raw text until its deferred render.
@@ -158,10 +158,11 @@ function buildLiveCell(
  * Lazily mount a cell's nested CM6 editor, replacing its static placeholder. Returns the
  * existing view if already mounted, or null if the cell/host is gone (structural patch).
  *
- * INVARIANT: focusing a cell binds its editor to the LIVE Y.Text (stale placeholder snaps to current).
- * Why: per-cell Y.Text observers on every placeholder would reintroduce O(cells) wiring; instead the
- * stale-display window is peer edits to an unfocused cell, refreshed when the cell is
- * rebuilt or when it gains focus.
+ * INVARIANT: a placeholder always shows its cell's current text, and focusing the cell binds
+ * its editor to the LIVE Y.Text.
+ * Why: a peer's or an agent's edit to an unfocused cell must be seen without a click or a
+ * reload. Per-cell Y.Text observers would reintroduce O(cells) wiring; the table's ONE
+ * observer (`attachDoc` in `table-mount.ts`) names the changed cells and repaints only them.
  */
 export function ensureCellEditor(m: TableMount, rowId: RowId, colId: ColId): EditorView | null {
   // INVARIANT(security): a host that is not editable never mounts a cell editor.

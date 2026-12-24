@@ -11,6 +11,8 @@ from collab.sync import (
 )
 from routes.collab_project_ws import _route_binary_message
 
+from telemetry_store import flush_telemetry
+
 
 class _FakeWs:
     pass
@@ -36,6 +38,7 @@ def uid():
 
 
 async def _rows(db, user_id: str) -> list[dict]:
+    await flush_telemetry()
     return await db.query(
         "SELECT kind, user_id, project_id, entity_id, detail FROM telemetry_event WHERE user_id = $u",
         {"u": user_id},

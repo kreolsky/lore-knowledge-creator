@@ -5,6 +5,10 @@
 #       existing $2b$ hashes passlib produced, so no data migration is needed.
 #       Named hash_secret/verify_secret (not *_password) because cabinet.py hashes
 #       the 4-digit PIN with the same functions.
+# ARCH: both functions burn 0.2-0.35 s of CPU, so async code calls them through
+#       asyncio.to_thread (bcrypt releases the GIL). A direct call in a route
+#       freezes every other user's requests for that long; only boot seeding and
+#       scripts, where nothing else is being served, call them directly.
 """
 from __future__ import annotations
 

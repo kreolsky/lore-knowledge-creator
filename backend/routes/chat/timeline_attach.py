@@ -77,9 +77,8 @@ def _turn_at_halt_anchor(row: dict, turns: list[dict], claimed: set[int]) -> dic
     """The replayed turn a halted unstamped row died in: the one carrying a
     frame at the halt's `anchor_seq` (the last seq the live projection relayed
     for that turn). None for a row with no halt/anchor or no unclaimed match."""
-    halt = row.get("halt")
-    anchor = halt.get("anchor_seq") if isinstance(halt, dict) else None
-    if not isinstance(anchor, int) or isinstance(anchor, bool):
+    anchor = _halt_anchor(row)
+    if anchor is None:
         return None
     for t in turns:
         if id(t) in claimed:
@@ -199,9 +198,19 @@ def log_lineage(session: dict, session_id: str) -> tuple[str, int | None]:
     return str(lineage), None
 
 
-async def _fetch_session_turns(session: dict, session_id: str) -> dict:
+def _halt_anchor(row: dict) -> int | None:
+    """The last seq relayed for the turn a halted row died in, None without one."""
+    halt = row.get("halt")
+    anchor = halt.get("anchor_seq") if isinstance(halt, dict) else None
+    return anchor if isinstance(anchor, int) and not isinstance(anchor, bool) else None
+
+
+async def _fetch_session_turns(
+    session: dict, session_id: str, assistants: list[dict],
+) -> dict:
     """The driver's replayed session for this thread's log — the plugin's
-    ReplayedSession `{turns, tail_seq}`.
+    ReplayedSession `{turns, tail_seq, tool_lists}` (light), narrowed to the turns `assistants` can pair
+    with (_assign_frames_by_stamp: a row's stamp, or its halt's anchor) plus the open one.
 
     The turns of a compaction continuation run under the SOURCE session's log
     (`completions.py`: `compacted_from or session_id`), so the read names the
@@ -213,7 +222,12 @@ async def _fetch_session_turns(session: dict, session_id: str) -> dict:
     from driver.timeline import DriverTimelineUnavailable, fetch_session_entries
     lineage, seed_seq = log_lineage(session, session_id)
     try:
-        replay = await fetch_session_entries(lineage)
+        replay = await fetch_session_entries(
+            lineage,
+            end_seqs=[r["driver_seq"] for r in assistants if r.get("driver_seq") is not None],
+            anchor_seqs=[a for r in assistants if (a := _halt_anchor(r)) is not None],
+            light=True,
+        )
     except DriverTimelineUnavailable as exc:
         # No silent degradation: an unreadable transcript is an explicit
         # failure, never an empty thread (DriverTimelineUnavailable's
@@ -285,9 +299,10 @@ async def _attach_timeline(
     session: dict, session_id: str, out: list[dict], *, offset: int,
 ) -> dict:
     """Stamp each assistant row with the driver's frames for its turn, then
-    mint the reload-side lore events onto the rows. Returns the chat's queue
-    — `{queue, queue_seq, running}` from the live dsh agent (`_inbox_snapshot`),
-    read also for a chat with no rows yet (a first message may be queued).
+    mint the reload-side lore events onto the rows. Returns the reply's
+    chat-level fields: the queue — `{queue, queue_seq, running}` from the live dsh
+    agent (`_inbox_snapshot`), read also for a chat with no rows yet (a first message
+    may be queued) — and, when frames were read, `tool_lists`.
 
     A note thread never runs a turn — no driver read. A thread with no
     assistant row reads only the status (its first message may be queued).
@@ -313,7 +328,7 @@ async def _attach_timeline(
     if not assistants:
         status = await _read_session_status(session, session_id)
         return _inbox_snapshot(status)
-    replay = await _fetch_session_turns(session, session_id)
+    replay = await _fetch_session_turns(session, session_id, assistants)
     turns = replay.get("turns") or []
     tail_seq = replay.get("tail_seq")
     logged = bool(turns) or tail_seq is not None
@@ -328,4 +343,5 @@ async def _attach_timeline(
         await attach_reload_lore_mints(
             assistants, tail_seq=tail_seq,
         )
-    return _inbox_snapshot(status)
+    # The lists the frames' `request/header` entries name by `tools_ref`.
+    return {**_inbox_snapshot(status), "tool_lists": replay.get("tool_lists") or {}}

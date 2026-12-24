@@ -11,10 +11,11 @@
 # emission order, the two advertised-schema projections, the output schemas,
 # and the preview_extractor visibility gate.
 
-# INVARIANT: the advertised set IS the routed set. Why: both read the same
-# registry mcp entries, so the advertised-vs-routed guard of the pre-registry
-# era (two hand-kept tables drifting apart) cannot drift by construction —
-# test_mcp_gateway_readonly still pins it, now against the registry.
+# INVARIANT: the advertised set is a SUBSET of the routed set; the only difference
+# is what the key may not call (a read-only key's mutating tools, still a 403).
+# Why: both read the same registry mcp entries, so the two cannot drift by
+# construction; a tool shown to a key that may not call it costs the agent a
+# refused turn, and a hidden one that answered 404 would hide the reason.
 """
 from __future__ import annotations
 
@@ -294,12 +295,25 @@ _GATEWAY_OUTPUT_SCHEMAS: dict[str, dict] = {
             "instructions": {"type": "string"},
             "rules": {"type": "string"},
             "persona": {"type": ["string", "null"]},
-            "skills_index": {"type": "array"},
-            # The shipped skills this gateway surfaces RAW (name → markdown):
-            # no name/description fields — producing them would parse skill
-            # frontmatter in Lore, and that grammar belongs to the dsh plugin.
-            "shipped_skills": {"type": "object"},
+            "skills": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"}, "description": {"type": "string"},
+                    },
+                },
+            },
             "capabilities": {"type": "object"},
+        },
+    },
+    "get_skill": {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string"},
+            "file": {"type": "string"},
+            "content": {"type": "string"},
+            "files": {"type": "array", "items": {"type": "string"}},
         },
     },
     "preview_extractor": {
@@ -464,12 +478,12 @@ assert not _second_name_defects(), (
 
 
 # Advertised tools/list order, curated for a weak model reading top-to-bottom:
-# init → reads → text → file → tree → tables → gated extractor. Any advertised
+# init → skills → reads → text → file → tree → tables → gated extractor. Any advertised
 # tool not named here is appended after (guarded: a missing/extra name is caught
 # by the assembly below). Grouping follows the PART-of-a-node decomposition:
 # text part tools, then file part tools, then tree part tools.
 _TOOL_LIST_ORDER: tuple[str, ...] = (
-    "init",
+    "init", "get_skill",
     # reads (incl. read_document — addresses the text part but grouped as a read)
     "search_materials", "read_document", "get_project_structure", "get_links",
     "export_subtree_md", "list_document_versions", "diff_document_versions",
@@ -538,18 +552,20 @@ def _served_mcp_names(preview_visible: bool | None = None) -> set[str]:
 
 
 def build_tool_list(*, scope_root: str = "", root_title: str = "",
-                    preview_visible: bool | None = None) -> list[types.Tool]:
-    """The full MCP tool surface: the registry's mcp entries, emitted in the
+                    preview_visible: bool | None = None,
+                    writable: bool = True) -> list[types.Tool]:
+    """The MCP tool surface: the registry's mcp entries, emitted in the
     curated _TOOL_LIST_ORDER (init → reads → text → file → tree → tables) so a
     weak model reads the surface in a logical sequence. Any tool not listed
-    there is appended (defensive — keeps a newly added tool visible even before
-    it is ordered).
+    there is appended.
 
     preview_extractor is dropped from the advertised surface unless
     MCP_RUN_EXTRACTOR is set (a ~50s dev/benchmark tool has no place on every
     external client's tools/list by default). Request-time callers pass the
     awaited `preview_extractor_visible()`; None (the default) resolves the
     sync env leg and is only for import-time seams.
+
+    `writable=False` (a read-only key) leaves the mutating tools out.
 
     # ARCH ({{ROOT}} render): the surface is RENDERED for the caller's root —
     # `scope_root`/`root_title` (registry.root_fill fills the sentinel texts with
@@ -581,9 +597,8 @@ def build_tool_list(*, scope_root: str = "", root_title: str = "",
         return _entry_to_mcp(entry, fill)
 
     ordered = list(_TOOL_LIST_ORDER)
-    known = set(by_name) & served
-    # preview_extractor is in _TOOL_LIST_ORDER but gated out of `served`
-    # above; the `n in known` filter drops it from the ordered emission when off.
+    known = {n for n in by_name if n in served and (writable or not by_name[n].mutating)}
+    # `n in known` drops a gated-off preview_extractor from the ordered emission.
     leftover = [n for n in by_name if n not in ordered and n in known]
     return [_build(n) for n in ordered if n in known] + [_build(n) for n in leftover]
 

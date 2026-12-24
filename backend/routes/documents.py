@@ -183,8 +183,7 @@ async def get_documents_batch(
 
     Eliminates the N x ~5-round-trip waterfall that opening a doc with many
     `![...](target)` embeds triggered (each per-id GET ran a full-row fetch incl.
-    ydoc_state + repeated project lookups + a markdown parse, all serializing on
-    the single shared SurrealDB WS — collab/__init__.py:115). References are
+    ydoc_state + repeated project lookups + a markdown parse). References are
     documents with is_reference=true, so one endpoint covers both transclusion
     branches (docs + text-refs).
 

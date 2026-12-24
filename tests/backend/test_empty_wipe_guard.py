@@ -12,6 +12,8 @@ from unittest.mock import patch
 
 import pytest
 
+from telemetry_store import flush_telemetry
+
 FULL = "Full document body that must survive an empty-wipe PATCH."
 
 
@@ -49,6 +51,7 @@ async def _content(test_db, entity_id: str) -> str:
 
 
 async def _wipe_telemetry(test_db, entity_id: str) -> list:
+    await flush_telemetry()
     return await test_db.query(
         "SELECT * FROM telemetry_event WHERE kind = 'empty_wipe_rejected' "
         "AND entity_id = $e",

@@ -11,13 +11,13 @@ async def test_list_users_non_admin(client, regular_user):
 
 
 @pytest.mark.asyncio
-async def test_update_user_facts_other_user(client, admin_user, regular_user):
-    """Cannot update another user's facts — IDOR protection."""
+async def test_update_other_user_refused(client, admin_user, regular_user):
+    """Cannot update another user's profile — IDOR protection."""
     admin_uid, _ = admin_user
     _, user_token = regular_user
     resp = await client.put(
         f"/api/users/{admin_uid}",
-        json={"user_facts": "hacked"},
+        json={"timezone": "Europe/Moscow"},
         cookies={"lore_session": user_token},
     )
     assert resp.status_code == 403

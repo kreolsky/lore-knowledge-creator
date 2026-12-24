@@ -88,6 +88,27 @@ async def test_fix2_logout_invalidates_token(client, regular_user):
     assert resp.status_code == 401
 
 
+# TEST-WHY: cross-process-contract — the client signs out only on success, so a logout that revoked nothing must answer 503.
+@pytest.mark.asyncio
+async def test_logout_answers_503_and_keeps_cookie_when_the_bump_fails(client, regular_user, test_db):
+    """The user is cached but the row is gone, so the bump raises after a valid cookie check."""
+    import auth as auth_module
+    auth_module._token_version_cache.clear()
+    uid, token = regular_user
+    resp = await client.get("/api/auth/me", cookies={"lore_session": token})
+    assert resp.status_code == 200
+    await test_db.query("DELETE type::record('users', $id)", {"id": uid})
+
+    resp = await client.post("/api/auth/logout", json={}, cookies={"lore_session": token})
+    assert resp.status_code == 503
+    assert "lore_session" not in resp.headers.get("set-cookie", "")
+
+    # The cache miss turns the same cookie into a 401: nothing to revoke, so logout succeeds.
+    auth_module._token_version_cache.clear()
+    resp = await client.post("/api/auth/logout", json={}, cookies={"lore_session": token})
+    assert resp.status_code == 200
+
+
 @pytest.mark.asyncio
 async def test_fix2_admin_password_reset_invalidates_target(client, admin_user, regular_user):
     """Admin resetting a user's password bumps that user's token_version → old cookie 401."""

@@ -452,7 +452,7 @@ describe('Inbox arrival toggles (SYSTEM: inbox)', () => {
     expect(inboxCheckbox('inboxToggleNotes').checked).toBe(true);
     expect(inboxCheckbox('inboxToggleRefs').checked).toBe(false);
     const { useInboxStore } = await import('../store/inbox-store');
-    expect(useInboxStore.getState().getToggles('p1', 'doc-1')).toEqual({ notes: true, refs: false });
+    expect(useInboxStore.getState().toggles['p1:doc-1']).toEqual({ notes: true, refs: false });
   });
 
   it('a flip is optimistic and PUTs the partial patch', async () => {
@@ -464,7 +464,7 @@ describe('Inbox arrival toggles (SYSTEM: inbox)', () => {
     // Optimistic paint + resolved pair in the store.
     expect(inboxCheckbox('inboxToggleRefs').checked).toBe(true);
     const { useInboxStore } = await import('../store/inbox-store');
-    expect(useInboxStore.getState().getToggles('p1', 'doc-1')).toEqual({ notes: true, refs: true });
+    expect(useInboxStore.getState().toggles['p1:doc-1']).toEqual({ notes: true, refs: true });
   });
 
   it('a failed PUT reverts to the prior pair and toasts (no silent degradation)', async () => {
@@ -476,7 +476,7 @@ describe('Inbox arrival toggles (SYSTEM: inbox)', () => {
     // Reverted: refs back to OFF, store holds the pre-click pair.
     expect(inboxCheckbox('inboxToggleRefs').checked).toBe(false);
     const { useInboxStore } = await import('../store/inbox-store');
-    expect(useInboxStore.getState().getToggles('p1', 'doc-1')).toEqual({ notes: true, refs: false });
+    expect(useInboxStore.getState().toggles['p1:doc-1']).toEqual({ notes: true, refs: false });
     expect(showToast).toHaveBeenCalledWith('inboxToggleSaveFailed', 'error');
   });
 

@@ -654,7 +654,7 @@
         "type": "object"
       },
       "CreateApiKey": {
-        "description": "Mint ONE key row for a document.\n\ncapabilities: non-empty subset of {widget, agent}. widget = audio widget on\nthis doc; agent = MCP/Tool-API sandboxed to this doc's subtree (document_id\nis the universal scope root — the issuing doc). auto_apply is meaningful\nonly with the agent capability (the MCP gateway's per-key write ceiling,\nread as a CEILING by the effective-apply computation).",
+        "description": "Mint ONE key row for a document.\n\ncapabilities: non-empty subset of {widget, agent}. widget = audio widget on\nthis doc; agent = MCP/Tool-API sandboxed to this doc's subtree (document_id\nis the universal scope root — the issuing doc). auto_apply is meaningful\nonly with the agent capability (the MCP gateway's per-key write ceiling,\nread as a CEILING by the effective-apply computation). project_skills, agent\ncapability only too, serves the project's own skills to the key over MCP.",
         "properties": {
           "auto_apply": {
             "default": false,
@@ -692,6 +692,11 @@
             "default": "",
             "title": "Label",
             "type": "string"
+          },
+          "project_skills": {
+            "default": false,
+            "title": "Project Skills",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1818,6 +1823,48 @@
         "title": "NoteAnchorUpdate",
         "type": "object"
       },
+      "PageDataSource": {
+        "description": "One address an html page may load, and the caller's key it uses.",
+        "properties": {
+          "address": {
+            "maxLength": 2048,
+            "minLength": 8,
+            "title": "Address",
+            "type": "string"
+          },
+          "secret": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Secret",
+            "type": "string"
+          }
+        },
+        "required": [
+          "secret",
+          "address"
+        ],
+        "title": "PageDataSource",
+        "type": "object"
+      },
+      "PageQueryRequest": {
+        "description": "POST …/documents/{id}/data body — a query the page declares, by name,\nand the values of its variables. No url: the server reads that from the\npage. The values are checked where they are used, so that a bad one is a\nrefusal with a code (backend/page_connections.fill_variables).",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "vars": {
+            "additionalProperties": true,
+            "title": "Vars",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "PageQueryRequest",
+        "type": "object"
+      },
       "PatchCheckpoint": {
         "properties": {
           "comment": {
@@ -2501,21 +2548,6 @@
           "password"
         ],
         "title": "RegisterRequest",
-        "type": "object"
-      },
-      "RenameApiKey": {
-        "properties": {
-          "label": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Label",
-            "type": "string"
-          }
-        },
-        "required": [
-          "label"
-        ],
-        "title": "RenameApiKey",
         "type": "object"
       },
       "ReorderDocument": {
@@ -3254,6 +3286,34 @@
           "agent_name"
         ],
         "title": "ToolClaimTask",
+        "type": "object"
+      },
+      "ToolConnectPageData": {
+        "description": "`connect_page_data` body. `apply` is the chat's auto mode, injected by\nthe driver; the handler ignores it: the card is always shown.",
+        "properties": {
+          "apply": {
+            "$ref": "#/components/schemas/ToolApply",
+            "default": "confirm"
+          },
+          "document_id": {
+            "title": "Document Id",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/PageDataSource"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "document_id",
+          "sources"
+        ],
+        "title": "ToolConnectPageData",
         "type": "object"
       },
       "ToolConsolidateMemory": {
@@ -5165,6 +5225,37 @@
         "title": "TransferProjectOwner",
         "type": "object"
       },
+      "UpdateApiKey": {
+        "description": "PATCH body: each field is optional, an absent one stays as it is.",
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "project_skills": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Skills"
+          }
+        },
+        "title": "UpdateApiKey",
+        "type": "object"
+      },
       "UpdateProfileEmail": {
         "properties": {
           "current_password": {
@@ -5395,17 +5486,6 @@
               }
             ],
             "title": "Timezone"
-          },
-          "user_facts": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "User Facts"
           }
         },
         "title": "UpdateUser",
@@ -5788,53 +5868,6 @@
         ]
       }
     },
-    "/api/admin/embeddings/reset-docs": {
-      "post": {
-        "operationId": "reset_docs_api_admin_embeddings_reset_docs_post",
-        "parameters": [
-          {
-            "in": "cookie",
-            "name": "lore_session",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Lore Session"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Reset Docs",
-        "tags": [
-          "admin-embeddings"
-        ]
-      }
-    },
     "/api/admin/embeddings/stats": {
       "get": {
         "operationId": "get_stats_api_admin_embeddings_stats_get",
@@ -5877,53 +5910,6 @@
           }
         },
         "summary": "Get Stats",
-        "tags": [
-          "admin-embeddings"
-        ]
-      }
-    },
-    "/api/admin/embeddings/status": {
-      "get": {
-        "operationId": "get_status_api_admin_embeddings_status_get",
-        "parameters": [
-          {
-            "in": "cookie",
-            "name": "lore_session",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Lore Session"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Status",
         "tags": [
           "admin-embeddings"
         ]
@@ -8401,8 +8387,8 @@
         "summary": "Delete Api Key"
       },
       "patch": {
-        "description": "Rename an API key (own keys only).",
-        "operationId": "rename_api_key_api_api_keys__key_id__patch",
+        "description": "Rename a key or switch its project skills (own keys only).",
+        "operationId": "update_api_key_api_api_keys__key_id__patch",
         "parameters": [
           {
             "in": "path",
@@ -8434,7 +8420,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RenameApiKey"
+                "$ref": "#/components/schemas/UpdateApiKey"
               }
             }
           },
@@ -8460,7 +8446,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Rename Api Key"
+        "summary": "Update Api Key"
       }
     },
     "/api/auth/login": {
@@ -9182,6 +9168,105 @@
           }
         },
         "summary": "Change Name"
+      }
+    },
+    "/api/cabinet/page-connections": {
+      "get": {
+        "description": "The html pages that load data with the caller's keys (SYSTEM:\npage-live-data).",
+        "operationId": "list_page_connections_api_cabinet_page_connections_get",
+        "parameters": [
+          {
+            "in": "cookie",
+            "name": "lore_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lore Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Page Connections"
+      }
+    },
+    "/api/cabinet/page-connections/{connection_id}": {
+      "delete": {
+        "description": "Disconnect one page from the caller's key; it stops at the next query.",
+        "operationId": "delete_page_connection_api_cabinet_page_connections__connection_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "lore_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lore Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Page Connection"
       }
     },
     "/api/cabinet/password": {
@@ -10728,7 +10813,7 @@
     },
     "/api/chat/sessions/{session_id}/messages": {
       "get": {
-        "description": "Return a chat session's messages (paginated) and its queue —\n`{messages, queue, queue_seq}`: the live dsh agent's next-turn inbox and\nthe seq that snapshot includes (empty/None for a note chat).\n\nPagination anchors differ by kind: AI chats are front-anchored (oldest\nfirst, offset>0 refused — the timeline cannot resolve mid-thread); note\nthreads are TAIL-anchored (offset=0 serves the newest page, offset pages\ntoward the head) so a long note never hides its newest rows.",
+        "description": "Return a chat session's messages (paginated) and its queue —\n`{messages, queue, queue_seq}`: the live dsh agent's next-turn inbox and\nthe seq that snapshot includes (empty/None for a note chat).\n\nAn AI chat returns every row, oldest first (`limit` does not apply, offset>0 is\nrefused — the timeline cannot resolve mid-thread); note\nthreads are TAIL-anchored (offset=0 serves the newest page, offset pages\ntoward the head) so a long note never hides its newest rows.",
         "operationId": "list_messages_api_chat_sessions__session_id__messages_get",
         "parameters": [
           {
@@ -11582,7 +11667,7 @@
     },
     "/api/documents/batch": {
       "post": {
-        "description": "Batch-fetch content for N document/reference ids in ONE projected SELECT.\n\nEliminates the N x ~5-round-trip waterfall that opening a doc with many\n`![...](target)` embeds triggered (each per-id GET ran a full-row fetch incl.\nydoc_state + repeated project lookups + a markdown parse, all serializing on\nthe single shared SurrealDB WS — collab/__init__.py:115). References are\ndocuments with is_reference=true, so one endpoint covers both transclusion\nbranches (docs + text-refs).\n\nCross-project ids are filtered out (not 404'd) so a stray id never fails the\nwhole batch.",
+        "description": "Batch-fetch content for N document/reference ids in ONE projected SELECT.\n\nEliminates the N x ~5-round-trip waterfall that opening a doc with many\n`![...](target)` embeds triggered (each per-id GET ran a full-row fetch incl.\nydoc_state + repeated project lookups + a markdown parse). References are\ndocuments with is_reference=true, so one endpoint covers both transclusion\nbranches (docs + text-refs).\n\nCross-project ids are filtered out (not 404'd) so a stray id never fails the\nwhole batch.",
         "operationId": "get_documents_batch_api_documents_batch_post",
         "parameters": [
           {
@@ -12039,6 +12124,70 @@
           }
         },
         "summary": "Document Artifact Url"
+      }
+    },
+    "/api/documents/{document_id}/data": {
+      "post": {
+        "description": "Run one of the page's declared queries (any project read access).",
+        "operationId": "document_page_data_api_documents__document_id__data_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "lore_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lore Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageQueryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Document Page Data"
       }
     },
     "/api/documents/{document_id}/edges": {
@@ -15034,6 +15183,54 @@
         "summary": "Public Document Artifact Url"
       }
     },
+    "/api/public/documents/{document_id}/data": {
+      "post": {
+        "description": "Run one of a published page's declared queries for a guest, through the\nONLY public funnel (`_require_doc`).",
+        "operationId": "public_document_page_data_api_public_documents__document_id__data_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageQueryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Public Document Page Data"
+      }
+    },
     "/api/public/documents/{document_id}/files/{reference_id}/thumb": {
       "get": {
         "operationId": "public_file_thumbnail_api_public_documents__document_id__files__reference_id__thumb_get",
@@ -16842,7 +17039,7 @@
     },
     "/api/telemetry": {
       "post": {
-        "description": "Accept a bounded batch of client telemetry events; insert them append-only.",
+        "description": "Accept a bounded batch of client telemetry events; buffer them append-only.",
         "operationId": "ingest_telemetry_api_telemetry_post",
         "parameters": [
           {
@@ -17676,6 +17873,137 @@
           }
         },
         "summary": "Tool Claim Task",
+        "tags": [
+          "tool-api"
+        ]
+      }
+    },
+    "/api/tool/connect_page_data": {
+      "post": {
+        "description": "Let an html page load data from outside addresses with the caller's OWN\nkeys. One approval card carries every new source; none new, no card.",
+        "operationId": "tool_connect_page_data_api_tool_connect_page_data_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Call-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Call-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Session-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Message-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Message-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Verdict",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Verdict"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Driver-Secret",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Driver-Secret"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolConnectPageData"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Tool Connect Page Data",
         "tags": [
           "tool-api"
         ]
@@ -24477,7 +24805,7 @@
     },
     "/api/users/{user_id}": {
       "put": {
-        "description": "Update user's personal facts and/or auto-detected timezone. Users can only edit their own.",
+        "description": "Update the user's auto-detected timezone. Users can only edit their own.",
         "operationId": "update_user_api_users__user_id__put",
         "parameters": [
           {

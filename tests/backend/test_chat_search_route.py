@@ -128,7 +128,7 @@ async def stranger(test_db):
     uid = "test-stranger-001"
     await create_record("users", uid, {
         "name": "stranger", "email": "stranger@test.com", "password_hash": "x",
-        "role": "user", "user_facts": "",
+        "role": "user",
     })
     yield make_token(uid, "stranger", "user", "stranger@test.com")
     await test_db.query("DELETE type::record('users', $id)", {"id": uid})

@@ -12,7 +12,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { buildForkSeed, interruptedTurnClosers, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 
 import { isPerCallAsk } from './approvals.ts'
-import { projectSessionEntries } from './entries.ts'
+import { lightenReplay, projectSessionEntries, selectTurns } from './entries.ts'
 import { PROVIDER } from './ensure.ts'
 import { restoreActivatedSkills, type ResolvedSkill } from './skills.ts'
 import { authorized, readBody } from './http.ts'
@@ -178,7 +178,10 @@ async function readSessionEvents(
 // not a failure, it is a thread with no dsh history (a pre-dsh thread, or one
 // whose first turn has not run). `since_seq` (optional) is the resync
 // boundary: the last frame seq the caller holds, mints included — see
-// entries.ts for the filtering contract.
+// entries.ts for the filtering contract. `end_seqs` / `anchor_seqs` (optional
+// number lists) narrow the reply to the turns the caller has rows for
+// (selectTurns); with neither, every turn is returned. `light: true` drops the
+// repeated weight (lightenReplay); without it the frames are verbatim.
 export async function sessionEntries(
   ctx: Context, map: SessionMap, baselines: SessionStreamBaselines,
   req: http.IncomingMessage, res: http.ServerResponse,
@@ -187,7 +190,10 @@ export async function sessionEntries(
     res.writeHead(401).end('unauthorized')
     return
   }
-  const body = JSON.parse(await readBody(req)) as { session_id?: unknown; since_seq?: unknown }
+  const body = JSON.parse(await readBody(req)) as {
+    session_id?: unknown; since_seq?: unknown; end_seqs?: unknown; anchor_seqs?: unknown
+    light?: unknown
+  }
   const loreId = typeof body.session_id === 'string' ? body.session_id : ''
   if (!loreId) {
     res.writeHead(422).end('session_id is required')
@@ -202,6 +208,15 @@ export async function sessionEntries(
     return
   }
   const sinceSeq = body.since_seq === undefined ? undefined : body.since_seq as number
+  const seqLists = [body.end_seqs, body.anchor_seqs]
+  if (!seqLists.every((l) => l === undefined || (Array.isArray(l) && l.every(Number.isFinite)))) {
+    res.writeHead(422).end('end_seqs and anchor_seqs must be lists of finite numbers')
+    return
+  }
+  const want = seqLists.every((l) => l === undefined) ? null : {
+    endSeqs: new Set((body.end_seqs ?? []) as number[]),
+    anchorSeqs: new Set((body.anchor_seqs ?? []) as number[]),
+  }
   const dshId = map.get(loreId) as string
   let events: unknown[] = []
   try {
@@ -221,10 +236,11 @@ export async function sessionEntries(
   // The open turn's streamed-text baseline: the live-stream fold of the
   // session's CURRENT dsh id (stream-baselines.ts) — attached to the open
   // turn only, and only while an attempt is active (entries.ts's gate).
-  const turns = projectSessionEntries(
+  const replay = projectSessionEntries(
     events as any[], sinceSeq, baselines.snapshot(dshId), terminals, isPerCallAsk)
   res.writeHead(200, { 'Content-Type': 'application/json' })
-  res.end(JSON.stringify(turns))
+  const selected = want ? selectTurns(replay, want) : replay
+  res.end(JSON.stringify(body.light === true ? lightenReplay(selected) : selected))
 }
 
 /** Does a `subagent/catalog` fact in this log name `childId` as a LOCAL

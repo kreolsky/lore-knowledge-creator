@@ -13,7 +13,10 @@ flush content through the session object — they do not reconstruct binary fram
 import json
 
 import pytest
+from collab.sync import MSG_SYNC, MSG_SYNC_STEP2, wrap_binary
 from helpers import project_collab_url
+
+from deps import MAX_WS_MESSAGE_SIZE
 
 # ─── 1. Connection & Auth ─────────────────────────────────────────────────────
 
@@ -26,12 +29,13 @@ class TestProjectWsConnection:
         # left the `rtt` telemetry kind permanently empty.
         pid, _, admin_token, *_ = collab_project
         with sync_app.websocket_connect(
-            project_collab_url(pid), cookies={"lore_session": admin_token}
+            project_collab_url(pid, admin_token), cookies={"lore_session": admin_token}
         ) as ws:
-            ws.send_text(json.dumps({"type": "heartbeat", "t": 123456}))
+            ws.send_text(json.dumps({"type": "heartbeat", "t": 123456, "seq": 7}))
             reply = json.loads(ws.receive_text())
         assert reply["type"] == "heartbeat_ack"
         assert reply["t"] == 123456
+        assert reply["seq"] == 7  # the browser's proof that its earlier edits arrived
 
 
 # ─── 2. Join / Leave Protocol ─────────────────────────────────────────────────
@@ -43,7 +47,7 @@ class TestJoinLeave:
     def test_rejoin_after_leave(self, sync_app, collab_project):
         pid, doc_id, admin_token, *_ = collab_project
         with sync_app.websocket_connect(
-            project_collab_url(pid), cookies={"lore_session": admin_token}
+            project_collab_url(pid, admin_token), cookies={"lore_session": admin_token}
         ) as ws:
             ws.send_text(json.dumps({"type": "join", "entity_type": "doc", "entity_id": doc_id}))
             assert json.loads(ws.receive_text())["type"] == "init"
@@ -65,7 +69,7 @@ class TestAuthPerJoin:
         _, _, ref_id, *_ = collab_ref_project
 
         with sync_app.websocket_connect(
-            project_collab_url(pid1), cookies={"lore_session": admin_token}
+            project_collab_url(pid1, admin_token), cookies={"lore_session": admin_token}
         ) as ws:
             ws.send_text(json.dumps({"type": "join", "entity_type": "doc", "entity_id": ref_id}))
             msg = json.loads(ws.receive_text())
@@ -76,7 +80,7 @@ class TestAuthPerJoin:
 
 
 # TEST-WHY: cross-process-contract — a tab running pre-deploy code must be shut out before sync, with the code the new client turns into a reload notice.
-@pytest.mark.parametrize("query", ["", "?proto=1", "?proto="])
+@pytest.mark.parametrize("query", ["", "?proto=1", "?proto=", "?proto=5"])
 def test_outdated_client_closed_4010_before_sync(sync_app, collab_project, query):
     from routes.collab_project_ws import CLIENT_OUTDATED_CLOSE_CODE
     from starlette.websockets import WebSocketDisconnect
@@ -89,3 +93,21 @@ def test_outdated_client_closed_4010_before_sync(sync_app, collab_project, query
             ws.send_text(json.dumps({"type": "join", "entity_type": "doc", "entity_id": doc_id}))
             ws.receive_text()
     assert exc.value.code == CLIENT_OUTDATED_CLOSE_CODE == 4010
+
+
+# ─── Frame size limit ─────────────────────────────────────────────────────────
+
+
+# TEST-WHY: data-loss — the browser deletes its only copy of an edit once the flush behind it is answered.
+def test_oversized_edit_is_refused_before_the_flush_is_answered(sync_app, collab_project):
+    pid, doc_id, admin_token, *_ = collab_project
+    edit = bytes([MSG_SYNC, MSG_SYNC_STEP2]) + bytes(MAX_WS_MESSAGE_SIZE)
+    with sync_app.websocket_connect(
+        project_collab_url(pid, admin_token), cookies={"lore_session": admin_token}
+    ) as ws:
+        ws.send_text(json.dumps({"type": "join", "entity_type": "doc", "entity_id": doc_id}))
+        assert json.loads(ws.receive_text())["type"] == "init"
+        ws.send_bytes(wrap_binary(doc_id, MSG_SYNC, edit))
+        ws.send_text(json.dumps({"type": "flush", "entity_id": doc_id, "seq": 1}))
+        replies = [json.loads(ws.receive_text()) for _ in range(2)]
+    assert [(r["type"], r["entity_id"]) for r in replies] == [("edit_refused", doc_id), ("flush_ack", doc_id)]

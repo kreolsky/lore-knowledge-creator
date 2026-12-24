@@ -37,7 +37,7 @@ async def _mk_user(test_db, uid: str, role: str = "user", moderator_id: str | No
     await test_db.query("DELETE type::record('users', $id)", {"id": uid})
     await create_record("users", uid, {
         "name": uid, "email": f"{uid}@t.st", "password_hash": "x",
-        "role": role, "user_facts": "", "moderator_id": moderator_id,
+        "role": role, "moderator_id": moderator_id,
     })
     return uid
 

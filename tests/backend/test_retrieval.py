@@ -28,18 +28,18 @@ class TestRetrieveContext:
         mock_embed.return_value = [[0.5] * 128]
         doc_chunks = [
             {"id": "c1", "document_id": "d1", "heading": None, "content": "doc text",
-             "offset_start": 0, "offset_end": 8, "score": 0.85},
+             "offset_start": 0, "offset_end": 8, "score": 0.85, "content_version": 0},
         ]
         ref_chunks = [
             {"id": "r1", "document_id": "ref1", "heading": None, "content": "ref text",
-             "offset_start": 0, "offset_end": 8, "score": 0.55},
+             "offset_start": 0, "offset_end": 8, "score": 0.55, "content_version": 0},
             {"id": "r2", "document_id": "ref2", "heading": None, "content": "ref text 2",
-             "offset_start": 0, "offset_end": 10, "score": 0.20},
+             "offset_start": 0, "offset_end": 10, "score": 0.20, "content_version": 0},
         ]
         parent_meta = [
-            {"id": "d1", "title": "Doc", "is_reference": False},
-            {"id": "ref1", "title": "Ref1", "is_reference": True},
-            {"id": "ref2", "title": "Ref2", "is_reference": True},
+            {"id": "d1", "title": "Doc", "is_reference": False, "content_version": 0},
+            {"id": "ref1", "title": "Ref1", "is_reference": True, "content_version": 0},
+            {"id": "ref2", "title": "Ref2", "is_reference": True, "content_version": 0},
         ]
         mock_db = AsyncMock()
         mock_db.query = AsyncMock(side_effect=[doc_chunks, ref_chunks, parent_meta])

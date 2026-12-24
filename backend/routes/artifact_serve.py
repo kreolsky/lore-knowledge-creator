@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import logging
 import mimetypes
+from pathlib import Path
 
 import artifacts
 from artifacts import (
     ARTIFACT_LIB_ROOT,
     ARTIFACT_URL_TTL_S,
+    LORE_JS_LIB,
+    LORE_JS_PATH,
     artifact_enabled,
     frame_ancestors,
     is_artifact_path,
@@ -174,6 +177,8 @@ async def _serve_artifact(document_id: str, request: Request) -> Response:
 
 
 async def _serve_lib(name_version: str, file_path: str) -> Response:
+    if (name_version, file_path) == LORE_JS_LIB:
+        return _lib_file(LORE_JS_PATH, "text/javascript")
     # `<name>@<version>` and the file must BOTH be present in the manifest —
     # the filesystem is reachable only through the pinned list, so no path
     # traversal reaches it (defense in depth: the resolved path is also
@@ -185,7 +190,12 @@ async def _serve_lib(name_version: str, file_path: str) -> Response:
     target = (root / file_path).resolve()
     if not target.is_relative_to(root) or not target.is_file():
         raise HTTPException(status_code=404, detail="Not Found")
-    media_type = mimetypes.guess_type(file_path)[0] or "application/octet-stream"
+    return _lib_file(
+        target, mimetypes.guess_type(file_path)[0] or "application/octet-stream",
+    )
+
+
+def _lib_file(target: Path, media_type: str) -> Response:
     return FileResponse(
         target,
         media_type=media_type,

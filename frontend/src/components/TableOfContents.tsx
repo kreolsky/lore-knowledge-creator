@@ -140,13 +140,15 @@ export function TableOfContents() {
 
   const activeEntityId = currentReference?.reference_id ?? currentDocument?.document_id;
 
+  const isReferenceScope = currentReference !== null;
+  const referenceHeadings = currentReference?.headings;
   const headings = useMemo<HeadingItem[]>(() => {
     if (liveHeadings && liveHeadings.entityId === activeEntityId) {
       return liveHeadings.items;
     }
-    if (currentReference) return currentReference.headings || [];
+    if (isReferenceScope) return referenceHeadings || [];
     return currentDocument?.headings || [];
-  }, [currentDocument?.headings, currentReference?.headings, liveHeadings, activeEntityId]);
+  }, [currentDocument?.headings, isReferenceScope, referenceHeadings, liveHeadings, activeEntityId]);
 
   const tree = useMemo(() => buildTocTree(headings), [headings]);
 

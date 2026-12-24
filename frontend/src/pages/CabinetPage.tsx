@@ -191,7 +191,6 @@ export function CabinetPage() {
 
   return (
     <SectionShell
-      tabs={[]}
       renderAside={renderAside}
       initialAsideWidth={initialAsideWidth}
       onAsideWidthChange={onAsideWidthChange}

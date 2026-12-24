@@ -117,7 +117,7 @@ from agent_config_seed import (
 )
 from agent_skills import (
     build_skill_docs,
-    project_embed_schemes,
+    chat_skill_docs,
     shipped_skill_docs,
 )
 from persona_settings import PersonaSettings, parse_persona, resolve_agent_settings
@@ -375,9 +375,9 @@ async def build_prompt_and_skill_docs(
     # ledger). The overlay itself runs PLUGIN-side post-parse, together with
     # the served gate and the admin off-switch.
     return prompt, {
-        "project": project_embed_schemes(build_skill_docs(docs.get("skills_children", []))),
-        "instance": project_embed_schemes(await load_instance_skill_docs()),
-        "shipped": project_embed_schemes(shipped_skill_docs()),
+        "project": chat_skill_docs(build_skill_docs(docs.get("skills_children", []))),
+        "instance": chat_skill_docs(await load_instance_skill_docs()),
+        "shipped": chat_skill_docs(shipped_skill_docs()),
         "instance_tombstones": await load_instance_skill_tombstones(),
     }, persona
 

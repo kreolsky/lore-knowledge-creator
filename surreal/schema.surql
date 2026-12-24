@@ -41,7 +41,6 @@ DEFINE FIELD IF NOT EXISTS pin_hash      ON users TYPE option<string>;
 -- consumer reads NONE as "no locks".
 DEFINE FIELD IF NOT EXISTS locked_doc_ids ON users TYPE option<array<string>>;
 DEFINE FIELD IF NOT EXISTS locked_doc_ids[*] ON users TYPE string;
-DEFINE FIELD IF NOT EXISTS user_facts    ON users TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS timezone      ON users TYPE option<string>;
 -- agent_defaults: the user's PROFILE layer of the agent settings cascade (see
 -- ARCH in backend/persona_settings.py) — one for all of the user's projects.
@@ -687,6 +686,10 @@ DEFINE FIELD IF NOT EXISTS internal ON api_keys TYPE bool DEFAULT false;
 -- missing-config: do NOT null-coalesce over an option in code — that hides a
 -- migration that did not take. Live-verified: a pre-migration key reads `false`.
 DEFINE FIELD IF NOT EXISTS auto_apply   ON api_keys TYPE bool DEFAULT false;
+-- project_skills: the key's holder is served the project's own skills over MCP
+-- (mcp_gateway/skills.py). Only an explicit true grants.
+DEFINE FIELD IF NOT EXISTS project_skills ON api_keys TYPE bool DEFAULT false
+  MIGRATE EXISTING ROWS AS api_keys_project_skills USING $value ?? false FALLBACK false;
 -- chat_session_id: the discriminator of the per-chat-session STANDING agent
 -- key (the driver's tool credential) — one api_keys row per chat session,
 -- minted on first use, revoked on session delete and on access-level change.
@@ -1561,6 +1564,20 @@ DEFINE INDEX IF NOT EXISTS idx_user_secrets_user_name ON user_secrets FIELDS use
 DEFINE FIELD IF NOT EXISTS server_id       ON user_secrets TYPE option<string>;
 DEFINE INDEX IF NOT EXISTS idx_user_secrets_server
     ON user_secrets FIELDS user_id, server_id UNIQUE;
+
+-- ─── Page connections (SYSTEM: page-live-data) ──────────────────────────────
+-- One row: this html page may ask this address for data with this user's key.
+-- `address` is a url prefix (backend/page_connections.covers); a row lives until
+-- its user disconnects it, deletes the key, or is deleted.
+DEFINE TABLE IF NOT EXISTS page_connections SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS document_id ON page_connections TYPE string;
+DEFINE FIELD IF NOT EXISTS user_id     ON page_connections TYPE string;
+DEFINE FIELD IF NOT EXISTS secret_name ON page_connections TYPE string;
+DEFINE FIELD IF NOT EXISTS address     ON page_connections TYPE string;
+DEFINE FIELD IF NOT EXISTS created_at  ON page_connections TYPE datetime DEFAULT time::now();
+DEFINE INDEX IF NOT EXISTS idx_page_connections_doc_address
+    ON page_connections FIELDS document_id, address UNIQUE;
+DEFINE INDEX IF NOT EXISTS idx_page_connections_user ON page_connections FIELDS user_id;
 
 -- ─── Personal MCP servers (SYSTEM: mcp-servers) ─────────────────────────────
 -- An admin/moderator-defined external MCP server that each user authenticates

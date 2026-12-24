@@ -260,8 +260,7 @@ async def start_query_embedding(pieces: list[str]) -> asyncio.Task:
     and hands it to build_recall_block, then settle_query_embedding on every exit.
 
     WHY the settings read before the task: `settings.get` loads the process cache on
-    first use, and that load is a Surreal read — the task must stay HTTP-only, never a
-    second reader on the shared connection (backend.md: no gather on it)."""
+    first use, and that load is a Surreal read — the task stays HTTP-only."""
     instruction = await settings.get("RETRIEVAL_QUERY_INSTRUCTION")
     return asyncio.create_task(embeddings.embed_texts(pieces, instruction=instruction))
 

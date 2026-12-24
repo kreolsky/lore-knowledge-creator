@@ -6,19 +6,22 @@ The agent acts on your behalf: it sees and changes only what you can see and cha
 
 ## Chats are project-wide and personal
 
-All your chats in a project are visible from any document; other members never see them, and you never see theirs. Every chat has a parent — the document or reference it was started from — which affects sorting and where facts saved from the chat belong (see [Memory](help:memory)). The parent is changed with the change-parent icon in the chat header, for all branches of the chat at once. A chat can be moved to any document or to project level, never onto a reference; a reference's chat moved this way becomes an ordinary document chat.
+All your chats in a project are visible from any document; other members never see them, and you never see theirs. To work with the chat in the center of the screen and the list of chats beside it, switch to chat mode (see [Interface](help:interface)). Every chat has a parent — the document it was started from; a chat started on an open reference belongs to the reference's document, and one started in chat mode with nothing open belongs to the project. The parent affects sorting and where facts saved from the chat belong (see [Memory](help:memory)). The parent is changed with the change-parent icon in the chat header, for all branches of the chat at once. A chat can be moved to any document or to project level, never onto a reference; a reference's chat moved this way becomes an ordinary document chat.
 
 - **Sort**: by recent activity (default) or by proximity to the open document (its recent chats first, then chats of nearby documents in the tree).
 - **Find a chat**: the "Search" tab in "Chats" mode, by title or by content (see [Search](help:search)).
-- Rename (double click), export to Markdown or JSON, delete.
+- Rename (double click), export to Markdown or JSON, delete. A new chat is titled from your first message, and the title is refined once after the first answer; a title you set yourself stays.
 - A chat where the agent is working right now is marked with a live indicator in the list.
-- **Analyse in a new chat** (the sparkles button in the row above the chat input) opens a new chat with a request to read this chat whole; the agent can list your chats and read any of them in full. Not available for an unindexed chat.
+- **Continue in a new chat** (the button in the row above the chat input) opens a new chat with a ready request: read this chat and sum up where it left off. Send it and carry on there. Not available for an unindexed chat.
+- The agent can list your chats, read any of them in full, switch a chat to another persona, and save a chat as a JSON file in its sandbox to process it with code.
 
 ## Context
 
 With every message the agent receives links (not content) to the open documents and to the documents they link to directly, and reads what it needs itself. "Add content" adds or removes documents and references by hand; switch off what is not needed if the agent reads too much.
 
 The indicator next to the input shows how full the context window is. On overflow the older part of the conversation is compressed; if that is not enough, start a new chat.
+
+In a long chat a strip above the input suggests moving to a new one: it answers better and costs less. "Continue in a new chat" does what the button above does (for an unindexed chat the strip offers an empty "New chat" instead); "Stay here" dismisses the strip, and Lore remembers the answer. By default it appears when the chat fills 20, 25 and 30% of the model's window, but never below 150,000 tokens, so with a smaller window it may not appear at all. The administrator can change these numbers.
 
 ## Model and reasoning
 
@@ -29,7 +32,9 @@ Model and reasoning mode are picked next to the input. "default" leaves the reas
 - **"Auto" unchecked** (default) — every change is shown first: allow once, allow for this chat, or reject. The card shows the proposed change: "before / after" for text and cell edits, the call's arguments for other actions. A rejection with an explanation makes the agent try another way.
 - **"Auto" checked** — changes apply at once. A snapshot is taken before every agent edit, so it can be rolled back (see [Snapshots and history](help:history)).
 
-Some actions ask every time, even with "Auto" checked: a change to the agent's own configuration (personas, rules and skills — everything in the agent's system folder except Memory; "allow for this chat" never covers it), a request with your personal key that sends data (anything but reading), and a call to an external MCP server's tool that the server does not mark as read-only — unless the administrator (or your group's moderator) set that server to "Run without confirmation"; then all its tools run at once.
+Some actions ask every time, even with "Auto" checked: a change to the agent's own configuration (personas, rules and skills — everything in the agent's system folder except Memory; "allow for this chat" never covers it), connecting your personal key to an [HTML page](help:html-pages) that shows live data (everyone who can open the page will see the data), and a call to an external MCP server's tool that the server does not mark as read-only — unless the administrator (or your group's moderator) set that server to "Run without confirmation"; then all its tools run at once.
+
+A request with your personal key that sends data asks too, unless "Auto" is checked, you allowed that key for this chat, or the key has "Writes without asking" on (see [Profile settings](help:profile)). Reading requests run at once.
 
 ## Branches
 
@@ -41,6 +46,10 @@ Some actions ask every time, even with "Auto" checked: a change to the agent's o
 ## The agent's plan
 
 When the agent splits a task into steps, a collapsible "Plan" checklist appears above the chat input: "N/M done", the step in progress and the status of each step. It follows the agent live, stays after the turn ends and after a page reload, and clears with your next message.
+
+## What the agent is doing now
+
+While the agent works, a line at the bottom of the chat says what it is busy with: thinking, writing the answer, running a tool, waiting for your decision or for a subagent (a helper agent it started for a subtask). "Open run" on a subagent, or its name in that line, shows the subagent's own work, read-only; "Back to chat" returns.
 
 ## Sending while the agent works
 
@@ -58,9 +67,10 @@ To hide all chats of a document and its subtree at once, use "Hide this document
 - **Clarify** — select part of the agent's answer and ask a follow-up about it.
 - **Continue** — an interrupted turn (step limit, error, lost connection) leaves a card with the reason and a "Continue" button. A reply cut off by an error stays on screen, also after a reload.
 - **Create document from response** — the answer becomes a new document.
-- **Voice input** — the microphone next to the input.
-- **Pictures** — drag or paste them into the chat, if the model can see images. Each picture is compressed once when attached, and that version is exactly what the model receives: the chip shows its size ("…, compressed from …"), and a click on the chip opens it at full size, so you can check whether small text is still readable. Screenshots need no shrinking by hand. A generated picture opens in a preview with "Download" and "Delete image"; drag it into a document to insert it. The agent can also look at pictures from your other chats and save any chat picture as a reference.
-- **Files** — any other file (up to 100 MB, not RAR) dropped on the chat uploads into your sandbox workspace, and the agent is told its path and works on it in the console. This needs full access to the project and a configured sandbox; in a note's chat only pictures can be attached. A file that cannot be attached shows a message.
+- **Link to a document** — ⌘/Ctrl + K in the input inserts a link to a document you pick.
+- **Voice input** — the microphone next to the input. On a phone it is a round button floating over the chat; drag it where it suits you. "Send" pressed while recording stops the recording, transcribes it and sends the text.
+- **Pictures** — drag them into the chat, paste them or pick them with the paperclip button ("Attach file"), if the model can see images. Each picture is compressed once when attached, and that version is exactly what the model receives: the chip shows its size ("…, compressed from …"), and a click on the chip opens it at full size, so you can check whether small text is still readable. Screenshots need no shrinking by hand. A generated picture opens in a preview with "Download" and "Delete image"; drag it into a document to insert it. The agent can also look at pictures from your other chats and save any chat picture as a reference.
+- **Files** — any other file (up to 100 MB, not RAR) dropped on the chat, pasted or picked with the paperclip uploads into your sandbox workspace, and the agent is told its path and works on it in the console. This needs full access to the project and a configured sandbox; in a note's chat only pictures can be attached. A file that cannot be attached shows a message.
 - **Persona** — the list at the left of the row above the chat input; «Default» means no persona. A brain marks personas with conversation memory, and the persona you pick also decides whose memory the chat belongs to (see [Personas and rules](help:personas-rules-knowledge)).
 - **Prompt rail** — the ticks on the right edge of the chat, one per your message. Hovering (or tapping) opens a list of your prompts with the start of each answer; a click jumps to that prompt.
 - **Scroll to bottom** — the arrow button that appears when the chat is scrolled up.

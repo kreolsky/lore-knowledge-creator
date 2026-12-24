@@ -4,10 +4,10 @@
  */
 
 import { forwardRef } from 'react';
-import { accentFill, dangerFill, highlightFill } from './fills';
+import { accentFill, dangerFill } from './fills';
 
 interface ButtonProps {
-  variant?: 'primary' | 'ghost' | 'yellow' | 'yellow-strong' | 'dashed' | 'danger' | 'subtle' | 'highlight' | 'composer' | 'panel';
+  variant?: 'primary' | 'ghost' | 'yellow' | 'yellow-strong' | 'dashed' | 'danger' | 'subtle' | 'composer' | 'panel';
   size?: 'sm' | 'md' | 'md-square';
   danger?: boolean;
   fullWidth?: boolean;
@@ -42,7 +42,6 @@ const variants: Record<string, string> = {
   composer: 'bg-[var(--composer-control-bg)] text-text-muted hover:bg-surface3 hover:text-text',
   // A control resting on a surface2 panel: one tone darker at rest, two on hover.
   panel: 'bg-surface3 text-text-muted hover:bg-surface4 hover:text-text',
-  highlight: highlightFill,
   dashed:
     // text-ui-base = the document-row font (13px, index.css .doc-item): the
     // dashed button is a tree row action ("Add document", section-shell back

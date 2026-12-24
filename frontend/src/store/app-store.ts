@@ -21,6 +21,7 @@ import { clearLastMessagePreviewCache } from '../hooks/useLastMessagePreview';
 import { resetEditorHost } from '../components/editor/editor-host';
 import { registerLogoutHandler } from './logout-handlers';
 import { createCollabUsersSlice } from './app-store/collab-users-slice';
+import { PROJECT_SCOPED_STATE } from './app-store/project-scoped-state';
 import { createSnapshotSlice } from './app-store/snapshot-slice';
 import { createDocumentTreeSlice } from './app-store/document-tree-slice';
 import { applyRemoteScreenLock, createSessionSlice } from './app-store/session-slice';
@@ -142,11 +143,8 @@ export interface AppState {
   currentTable: CurrentTable | null;
   /** LIVE label for the focused table (resolved reactively, see `setCurrentTableLabel`). */
   currentTableLabel: string | null;
-  previewDocument: Document | null;
-  previewScrollOffset: number | null;
   pendingReference: Reference | null;
   referenceSourceDocId: string | null;
-  users: User[];
   projects: Project[];
   documents: Document[];
   documentTree: DocumentTreeNode[];
@@ -177,7 +175,6 @@ export interface AppState {
   // `pageLockLeftAt`, and the gate re-locks once the admin-set grace window lapses.
   unlockedDocIds: string[];
   addUnlockedDocId: (docId: string) => void;
-  setUnlockedDocIds: (docIds: string[]) => void;
   // Page-lock grace window (SYSTEM: page-lock): per doc id, the ms epoch when the tab
   // LEFT that page's subtree (away-ness began). In-memory only; presence deletes stamps.
   pageLockLeftAt: Record<string, number>;
@@ -227,7 +224,6 @@ export interface AppState {
   clearToast: () => void;
 
   // Data setters
-  setUsers: (users: User[]) => void;
   setProjects: (projects: Project[]) => void;
   setDocuments: (documents: Document[]) => void;
   setReferences: (refs: Reference[]) => void;
@@ -275,8 +271,6 @@ export interface AppState {
   /** Set the LIVE label for the focused table (written by the ReferencesPanel effect). */
   setCurrentTableLabel: (label: string | null) => void;
   setPendingReference: (ref: Reference | null) => void;
-  setPreviewDocument: (doc: Document | null, scrollOffset?: number | null) => void;
-  clearPreviewDocument: () => void;
 
   /**
    * GET the full Reference (content + headings) for a list-sourced ref and commit it
@@ -324,14 +318,7 @@ export interface AppState {
 export const useAppStore = create<AppState>((set, get) => ({
   ...createSessionSlice(set, get),
   currentProject: null,
-  currentDocument: null,
-  currentReference: null,
-  currentTable: null,
-  currentTableLabel: null,
-  previewDocument: null,
-  previewScrollOffset: null,
-  pendingReference: null,
-  referenceSourceDocId: null,
+  ...PROJECT_SCOPED_STATE,
   ...createDocumentTreeSlice(set, get),
   ...createReferencesSlice(set, get),
   ...createCollabUsersSlice(set),
@@ -365,13 +352,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     if (!project) {
       resetSiblingStores(true);
-      return set({
-        currentProject: null, accessLevel: 'readonly',
-        currentDocument: null, currentReference: null, currentTable: null, currentTableLabel: null, pendingReference: null, referenceSourceDocId: null,
-        previewDocument: null, previewScrollOffset: null,
-        documents: [], documentTree: [], references: [], referencesReloadKey: 0,
-        recording: null, snapshotPreview: null,
-      });
+      return set({ currentProject: null, accessLevel: 'readonly', recording: null, ...PROJECT_SCOPED_STATE });
     }
 
     if (prev.currentProject?.project_id === project.project_id) {
@@ -383,22 +364,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     set({
       currentProject: project,
-      ...(isProjectSwitch ? {
-        accessLevel: 'readonly',
-        currentDocument: null,
-        currentReference: null,
-        currentTable: null,
-        currentTableLabel: null,
-        pendingReference: null,
-        referenceSourceDocId: null,
-        previewDocument: null,
-        previewScrollOffset: null,
-        documents: [],
-        documentTree: [],
-        references: [],
-        referencesReloadKey: 0,
-        snapshotPreview: null,
-      } : {}),
+      ...(isProjectSwitch ? { accessLevel: 'readonly', ...PROJECT_SCOPED_STATE } : {}),
       recording: null,
     });
 
@@ -409,10 +375,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       useUIStore.getState().loadProjectPrefs(userId, project.project_id);
     }
   },
-  // WHY: setCurrentDocument/setCurrentReference reset snapshotPreview to null;
-  // setCurrentDocument to a DIFFERENT doc also resets previewDocument.
-  // Why: a preview must never survive navigation, but a same-doc metadata refresh
-  // must not dismiss an open preview.
+  // WHY: setCurrentDocument/setCurrentReference reset snapshotPreview to null.
+  // Why: a preview must never survive navigation.
   // Save paths must NOT use these — use content-sync::syncToStore instead.
   // WHY: a URL-driven document open commits the document TOGETHER with its
   // Why: a ref-less commit patched in later was a visible flicker (see detail below).
@@ -472,8 +436,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         snapshotPreview: null,
         liveHeadings: null,
         // currentTable is doc-scoped: clear only on a real doc CHANGE (a same-doc metadata
-        // refresh must keep an open table focused), mirroring previewDocument below.
-        ...(docChanged ? { previewDocument: null, previewScrollOffset: null, currentTable: null, currentTableLabel: null } : {}),
+        // refresh must keep an open table focused).
+        ...(docChanged ? { currentTable: null, currentTableLabel: null } : {}),
         ...(nextRefs ? { references: nextRefs } : {}),
       });
       if (docChanged) carryTabOverlay(doc?.document_id ?? null, applyRef?.reference_id ?? null);
@@ -550,8 +514,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // INVARIANT(doc-desync): drop this flow's commit when a newer setCurrentDocument
       // intent superseded this open AND the store does not already show this doc.
       // Why: identity alone is blind to A→B→A (cur equals the doc this flow started
-      // from); the identity escape keeps the legit late same-doc refresh alive — it
-      // must keep an open preview (see the previewDocument WHY note above).
+      // from); the identity escape keeps the legit late same-doc refresh alive.
       const superseded = () =>
         docOpenEpoch !== openEpoch && get().currentDocument?.document_id !== doc?.document_id;
 
@@ -639,8 +602,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   }),
   setCurrentTableLabel: (label) => set({ currentTableLabel: label }),
   setPendingReference: (ref) => set({ pendingReference: ref }),
-  setPreviewDocument: (doc, scrollOffset) => set({ previewDocument: doc, previewScrollOffset: scrollOffset ?? null }),
-  clearPreviewDocument: () => set({ previewDocument: null, previewScrollOffset: null }),
   setLiveHeadings: (entityId, items) => set({ liveHeadings: { entityId, items } }),
 
   setAccessLevel: (v) => set({ accessLevel: v }),

@@ -80,8 +80,6 @@ beforeEach(() => {
     documentTree: [],
     references: [],
     snapshotPreview: null,
-    previewDocument: null,
-    previewScrollOffset: null,
     liveHeadings: null,
   });
   useNoteStore.setState({
@@ -228,7 +226,7 @@ describe('setCurrentDocument', () => {
     useUIStore.setState({ searchHitTarget: { documentId: 'docB' } });
     switchToDocB();
     expect(useUIStore.getState().tabOverlay).toEqual({ docId: 'docB', tab: 'search' });
-    expect(useUIStore.getState().getDocState('docB').rightPanelOpen).toBe(true);
+    expect(useUIStore.getState().documents['docB'].rightPanelOpen).toBe(true);
     expect(useUIStore.getState().searchHitTarget).toBeNull();
   });
 
@@ -641,7 +639,6 @@ describe('setCurrentDocument — restoreFlow stale-commit guard (doc-switch desy
       makeDoc({ document_id: 'doc-beta' }),
       { references: [betaRefList], restoredReference: betaRefList },
     );
-    useAppStore.getState().setPreviewDocument(makeDoc({ document_id: 'doc-omega' }));
 
     // The flow resolves AFTER the newer same-doc commits — identity match, so it lands.
     resolveBeta([betaRefList]);
@@ -649,8 +646,6 @@ describe('setCurrentDocument — restoreFlow stale-commit guard (doc-switch desy
 
     expect(useAppStore.getState().currentDocument?.document_id).toBe('doc-beta');
     expect(useAppStore.getState().currentReference?.reference_id).toBe('ref-beta');
-    // Same-doc refresh semantics preserved: the open preview survives the late commit.
-    expect(useAppStore.getState().previewDocument?.document_id).toBe('doc-omega');
   });
 });
 
@@ -1268,7 +1263,6 @@ function makeUser(overrides: Partial<User> = {}): User {
     name: 'Test',
     role: 'user',
     has_pin: false,
-    user_facts: '',
     ...overrides,
   };
 }
@@ -1281,10 +1275,16 @@ describe('setCurrentUser', () => {
 
   it('clears user and pinLocked on null', () => {
     useAppStore.getState().setCurrentUser(makeUser());
-    useAppStore.setState({ pinLocked: true });
+    useAppStore.setState({
+      pinLocked: true,
+      projects: [{ project_id: 'pA', name: 'A secret' } as never],
+      sectionOrigin: { path: '/docs/dA', label: 'A secret', fromProject: true },
+    });
     useAppStore.getState().setCurrentUser(null);
     expect(useAppStore.getState().currentUser).toBeNull();
     expect(useAppStore.getState().pinLocked).toBe(false);
+    expect(useAppStore.getState().projects).toEqual([]);
+    expect(useAppStore.getState().sectionOrigin).toBeNull();
   });
 
   // INVARIANT: a soft logout (setCurrentUser(null), no page reload) MUST drop the
@@ -1330,6 +1330,8 @@ describe('setCurrentUser', () => {
       activeSessionId: 'A-secret',
       messages: [{ message_id: 'm1', content: 'secret' } as never],
       documentId: 'dA',
+      models: ['A-only'],
+      modelsLoaded: true,
     });
     useNoteChatStore.setState({
       sessions: [{ session_id: 'A-note', title: 'A note' } as never],
@@ -1343,6 +1345,8 @@ describe('setCurrentUser', () => {
     expect(useChatStore.getState().activeSessionId).toBeNull();
     expect(useChatStore.getState().messages).toEqual([]);
     expect(useChatStore.getState().documentId).toBeNull();
+    expect(useChatStore.getState().models).toEqual([]);
+    expect(useChatStore.getState().modelsLoaded).toBe(false);
     expect(useNoteChatStore.getState().sessions).toEqual([]);
     expect(useNoteChatStore.getState().activeSessionId).toBeNull();
     expect(useNoteChatStore.getState().messages).toEqual([]);
@@ -1462,36 +1466,6 @@ describe('loadGlobalPrefs', () => {
 
     expect(useUIStore.getState().globalPrefsLoaded).toBe(true);
     expect(useUIStore.getState().theme).toBe('light');
-  });
-});
-
-// ── previewDocument cleared on document navigation ──────────────────────────
-
-describe('previewDocument cleared on document switch', () => {
-  it('clears previewDocument when navigating to a different document', () => {
-    const docA = makeDoc({ document_id: 'doc-A' });
-    const docB = makeDoc({ document_id: 'doc-B' });
-    useAppStore.setState({
-      previewDocument: docA,
-      previewScrollOffset: 42,
-      currentDocument: null,
-    });
-    useAppStore.getState().setCurrentDocument(docB);
-    expect(useAppStore.getState().previewDocument).toBeNull();
-    expect(useAppStore.getState().previewScrollOffset).toBeNull();
-  });
-
-  it('preserves previewDocument when setCurrentDocument is called with same doc (metadata refresh)', () => {
-    const doc = makeDoc({ document_id: 'doc-A', title: 'Old' });
-    useAppStore.setState({
-      currentDocument: doc,
-      previewDocument: doc,
-      previewScrollOffset: 10,
-    });
-    useAppStore.getState().setCurrentDocument({ ...doc, title: 'Updated' });
-    expect(useAppStore.getState().previewDocument).not.toBeNull();
-    expect(useAppStore.getState().previewDocument?.title).toBe('Old');
-    expect(useAppStore.getState().previewScrollOffset).toBe(10);
   });
 });
 

@@ -70,23 +70,28 @@ beforeEach(async () => {
     apiClient: { get: getMock, upload: uploadMock },
   }));
 
+  const t = (k: string) => k;
   vi.doMock('../i18n', () => ({
-    useTranslation: () => ({ t: (k: string) => k }),
+    useTranslation: () => ({ t }),
   }));
 
   vi.doMock('../store/app-store', () => {
+    // Stable identities, as in the real store: the hook lists the actions in its deps.
+    const actions = {
+      addReference: () => {},
+      updateReference: () => {},
+      replaceReference: () => {},
+      addPendingUploadRefIds: () => {},
+      removePendingUploadRefIds: () => {},
+    };
     const useAppStore: any = (selector: (s: any) => any) =>
       selector({
         currentProject: __project,
         currentDocument: __document,
         references: __refs,
-        addReference: () => {},
-        updateReference: () => {},
-        replaceReference: () => {},
-        addPendingUploadRefIds: () => {},
-        removePendingUploadRefIds: () => {},
+        ...actions,
       });
-    useAppStore.getState = () => ({ showToast: toastMock });
+    useAppStore.getState = () => ({ references: __refs, showToast: toastMock });
     useAppStore.setState = () => {};
     return { useAppStore };
   });

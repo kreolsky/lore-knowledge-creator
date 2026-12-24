@@ -7,9 +7,11 @@ auth._invalidate_token_version_cache) and re-issue the caller's JWT cookie, so
 the current tab stays signed in without re-login while a stolen cookie dies.
 """
 
+import asyncio
 import re
 
 import mcp_servers
+import page_connections
 import user_secrets
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from password import hash_secret, verify_secret
@@ -17,6 +19,7 @@ from rate_limit import check_pin_rate_limit, check_rate_limit, reset_rate_limit
 from security_log import log_security
 from surrealdb import AsyncSurreal
 
+from access import get_document_access
 from auth import bump_token_version, get_current_user, set_session_cookie
 from db import extract_id, fetch_one, get_db, serialize_record
 from models import (
@@ -74,7 +77,7 @@ async def change_email(
     )
     if not rows or not rows[0]:
         raise HTTPException(status_code=404, detail="User not found")
-    if not verify_secret(body.current_password, rows[0]["password_hash"]):
+    if not await asyncio.to_thread(verify_secret, body.current_password, rows[0]["password_hash"]):
         raise HTTPException(status_code=403, detail="Wrong password")
     # Check email uniqueness
     existing = await db.query(
@@ -119,9 +122,9 @@ async def change_password(
     )
     if not rows or not rows[0]:
         raise HTTPException(status_code=404, detail="User not found")
-    if not verify_secret(body.current_password, rows[0]["password_hash"]):
+    if not await asyncio.to_thread(verify_secret, body.current_password, rows[0]["password_hash"]):
         raise HTTPException(status_code=403, detail="Wrong password")
-    new_hash = hash_secret(body.new_password)
+    new_hash = await asyncio.to_thread(hash_secret, body.new_password)
     await db.query(
         "UPDATE type::record('users', $id) SET password_hash = $ph, updated_at = time::now()",
         {"id": user["user_id"], "ph": new_hash},
@@ -146,7 +149,7 @@ async def change_pin(
     # person at an unlocked session.
     if body.pin is not None and not _PIN_RE.match(body.pin):
         raise HTTPException(status_code=422, detail="PIN must be exactly 4 digits")
-    pin_hash = hash_secret(body.pin) if body.pin else None
+    pin_hash = await asyncio.to_thread(hash_secret, body.pin) if body.pin else None
     await db.query(
         "UPDATE type::record('users', $id) SET pin_hash = $ph, updated_at = time::now()",
         {"id": user["user_id"], "ph": pin_hash},
@@ -171,7 +174,7 @@ async def verify_pin(
     )
     if not rows or not rows[0] or not rows[0].get("pin_hash"):
         return {"valid": False}
-    valid = verify_secret(body.pin, rows[0]["pin_hash"])
+    valid = await asyncio.to_thread(verify_secret, body.pin, rows[0]["pin_hash"])
     if valid:
         await reset_rate_limit(rate_key)
     else:
@@ -259,7 +262,7 @@ async def unlock_document(
     if not await check_pin_rate_limit(rate_key):
         raise HTTPException(status_code=429, detail="Too many attempts. Try again later.")
     pin_hash = await _load_pin_hash(db, user["user_id"])
-    if not pin_hash or not verify_secret(body.pin, pin_hash):
+    if not pin_hash or not await asyncio.to_thread(verify_secret, body.pin, pin_hash):
         log_security("pin_verify_failed", user_id=user["user_id"])
         raise HTTPException(status_code=403, detail="Wrong PIN")
     await reset_rate_limit(rate_key)
@@ -430,8 +433,61 @@ async def delete_secret(
 ):
     """Delete one personal key (the ciphertext row — there is no soft delete)."""
     row = await _plain_row(db, user["user_id"], name)
+    # The connections go first: one left behind would attach its pages to a
+    # new key saved under the same name.
+    await page_connections.delete_for_secret(db, user["user_id"], name)
     await user_secrets.delete_row(db, extract_id(row["id"]))
     log_security("user_secret_deleted", user_id=user["user_id"])
+    return {"success": True}
+
+
+async def _page_title(document_id: str, user: dict) -> str | None:
+    """The page's title, or None when the user can no longer read the page."""
+    page = await fetch_one("documents", document_id)
+    if not page or page.get("deleted_at"):
+        return None
+    if await get_document_access(document_id, user) is None:
+        return None
+    return page.get("title") or ""
+
+
+@router.get("/api/cabinet/page-connections")
+async def list_page_connections(
+    user: dict = Depends(get_current_user),
+    db: AsyncSurreal = Depends(get_db),
+):
+    """The html pages that load data with the caller's keys (SYSTEM:
+    page-live-data).
+
+    # INVARIANT(security): listed and disconnected by the key's owner alone,
+    # with no project-access check; a page they cannot read has no title or id.
+    # Why: a page keeps working on the key of someone who left the project, so
+    # that person must still be able to see it and stop it.
+    """
+    items = []
+    for row in await page_connections.list_for_user(db, user["user_id"]):
+        title = await _page_title(row["document_id"], user)
+        items.append({
+            "id": extract_id(row["id"]),
+            "secret_name": row["secret_name"],
+            "address": row["address"],
+            "document_id": row["document_id"] if title is not None else None,
+            "title": title,
+            "created_at": row["created_at"],
+        })
+    return {"connections": items}
+
+
+@router.delete("/api/cabinet/page-connections/{connection_id}")
+async def delete_page_connection(
+    connection_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncSurreal = Depends(get_db),
+):
+    """Disconnect one page from the caller's key; it stops at the next query."""
+    if not await page_connections.delete_own(db, user["user_id"], connection_id):
+        raise HTTPException(status_code=404, detail="Connection not found")
+    log_security("page_connection_deleted", user_id=user["user_id"])
     return {"success": True}
 
 

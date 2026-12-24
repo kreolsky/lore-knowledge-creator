@@ -46,7 +46,6 @@ beforeEach(() => {
     activeNoteThreadId: null,
     documentNoteThreads: {},
     pendingNoteNavigation: null,
-    connectedNoteId: null,
     previousRightTab: null,
   });
 });
@@ -72,7 +71,7 @@ describe('exitNoteThread — the shared exit path', () => {
     // The session is no longer active; the editor-side tab is restored once.
     expect(useNoteChatStore.getState().activeSessionId).toBeNull();
     expect(ns.previousRightTab).toBeNull();
-    expect(useUIStore.getState().getDocState('d1').rightPanelTab).toBe('chat');
+    expect(useUIStore.getState().documents['d1'].rightPanelTab).toBe('chat');
   });
 
   it('keeps a NON-empty thread (only the exit state changes)', () => {
@@ -91,7 +90,7 @@ describe('exitNoteThread — the shared exit path', () => {
     expect(apiClient.delete).not.toHaveBeenCalled();
     expect(useNoteChatStore.getState().activeSessionId).toBeNull();
     expect(useNoteStore.getState().activeNoteThreadId).toBeNull();
-    expect(useUIStore.getState().getDocState('d1').rightPanelTab).toBe('chat');
+    expect(useUIStore.getState().documents['d1'].rightPanelTab).toBe('chat');
   });
 
   it('never restores a null previousRightTab — the notes tab stays put', () => {
@@ -103,7 +102,7 @@ describe('exitNoteThread — the shared exit path', () => {
 
     // Panel tab untouched: restoring null would close the right panel and
     // leave a blank surface under the tab bar.
-    expect(useUIStore.getState().getDocState('d1').rightPanelTab).toBe('notes');
+    expect(useUIStore.getState().documents['d1'].rightPanelTab).toBe('notes');
     expect(useNoteChatStore.getState().activeSessionId).toBeNull();
   });
 });

@@ -45,12 +45,15 @@ the schema's own title). Two lists fit, or
 none does — ask which one, never guess. Create the task document inside that
 list's container (`container_id`; null = the top level) with that list's
 schema's `initial` status (read the schema: `schema_id`), unless the person
-sends it to work (see Authoring). When `current_chat` is set, add
+sends it to work (see Authoring).
+<!-- chat-only -->
+When `current_chat` is set, add
 `source_chat: <current_chat>` to the header: from ANOTHER chat,
 `read_my_chat(chat_id=…)` returns to the chat where the task was born (in
 that same chat, call it without `chat_id`). Only its author's agent can open
 it, and only while it is visible to chat search — a 404 is expected for a
 teammate, a deleted or an unindexed chat.
+<!-- /chat-only -->
 
 ## The loop
 

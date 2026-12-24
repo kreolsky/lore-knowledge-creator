@@ -7,7 +7,7 @@
  * 8px, so chat / ref / note glyph left-edges line up by construction.
  *
  * Variant colors migrated verbatim from the former NoteCard.module.css:
- * anchored/highlight = yellow (INVARIANT: yellow = anchored, neutral = anchorless,
+ * anchored = yellow (INVARIANT: yellow = anchored, neutral = anchorless,
  * no red in notes), anchorless = flat surface, backlink = green tint (border dropped,
  * background only, so alignment stays uniform).
  */
@@ -66,14 +66,6 @@
   background: var(--warm-tint);
 }
 
-/* Highlight — transient scroll/blink state layered on the yellow base. */
-.highlight {
-  background: var(--warm-strong);
-}
-:global(html.dark) .highlight {
-  background: var(--warm-strong);
-}
-
 /* Anchorless — flat neutral, blends with the panel background. NOT red. */
 .anchorless {
   background: var(--surface);
@@ -99,14 +91,6 @@
  * guard is owed. The token aliases the theme-aware sticky var — no dark rule. */
 .pill.unread {
   background: var(--inbox-mark);
-}
-
-/* ── Highlight variant overrides for inner note-time element ── */
-.highlight :global(.note-time) {
-  color: rgba(160, 120, 10, 0.75);
-}
-:global(html.dark) .highlight :global(.note-time) {
-  color: rgba(220, 180, 60, 0.55);
 }
 
 /* WHY: every hover fill is gated on (hover: hover) — on touch a tapped pill would keep a
@@ -135,12 +119,6 @@
     background: var(--warm-strong);
   }
   :global(html.dark) .anchored:hover {
-    background: var(--warm-strong);
-  }
-  .highlight:hover {
-    background: var(--warm-strong);
-  }
-  :global(html.dark) .highlight:hover {
     background: var(--warm-strong);
   }
   .anchorless:hover {

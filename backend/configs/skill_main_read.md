@@ -8,8 +8,10 @@ tools:
 ---
 
 WHAT YOU ALREADY HAVE, AND WHAT TO GO AND READ
+<!-- chat-only -->
 - The documents attached to this turn are in this prompt in full, as the live text on
   screen right now. Answer from those.
+<!-- /chat-only -->
 - A question you can answer from general knowledge, this conversation or the attached
   documents — a definition, advice, work on pasted text — gets its answer straight
   away, with no tool calls.

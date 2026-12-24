@@ -61,7 +61,7 @@ class TestProjectWideRecompute:
             await test_db.query("DELETE type::record('users', $id)", {"id": uid})
             await create_record("users", uid, {
                 "name": uid, "email": f"{uid}@wide.test",
-                "password_hash": "x", "role": "user", "user_facts": "",
+                "password_hash": "x", "role": "user",
             })
 
         for uid in ("u-a", "u-b", "u-c", "u-o"):

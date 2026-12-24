@@ -11,14 +11,12 @@ interface NoteState {
   activeNoteThreadId: string | null;
   documentNoteThreads: Record<string, string | null>;
   pendingNoteNavigation: { noteId: string; parentNoteId?: string | null } | null;
-  connectedNoteId: string | null;
   previousRightTab: RightTab | null;
 
   setActiveNoteThreadId: (id: string | null, docId?: string | null) => void;
   /** Forget a deleted thread everywhere: the open thread and every per-doc memory of it. */
   clearNoteThread: (id: string) => void;
   setPendingNoteNavigation: (nav: { noteId: string; parentNoteId?: string | null } | null) => void;
-  setConnectedNoteId: (id: string | null) => void;
   setPreviousRightTab: (tab: RightTab | null) => void;
   resetForProjectSwitch: () => void;
 }
@@ -29,7 +27,6 @@ export const useNoteStore = create<NoteState>((set) => ({
   documentNoteThreads: {},
   // WHY: transient produce-consume lifecycle; consumed once then cleared  Why: pendingNoteNavigation is a one-shot signal (produce on note open, consume on render, then clear) so it doesn't re-fire on re-render.
   pendingNoteNavigation: null,
-  connectedNoteId: null,
   previousRightTab: null,
 
   setActiveNoteThreadId: (id, docId) => set((prev) => ({
@@ -43,18 +40,16 @@ export const useNoteStore = create<NoteState>((set) => ({
     ),
   })),
   setPendingNoteNavigation: (nav) => set({ pendingNoteNavigation: nav }),
-  setConnectedNoteId: (id) => set({ connectedNoteId: id }),
   setPreviousRightTab: (tab) => set({ previousRightTab: tab }),
-  // WHY all five fields: a project switch must not carry note state across
+  // WHY all four fields: a project switch must not carry note state across
   // projects — the per-doc remembered thread is intentionally forgotten
   // (document ids are project-unique, so the map is pure stale memory after a
-  // switch), and a pending one-shot navigation or connector note left over
-  // would fire against the new project's documents.
+  // switch), and a pending one-shot navigation left over would fire
+  // against the new project's documents.
   resetForProjectSwitch: () => set({
     activeNoteThreadId: null,
     documentNoteThreads: {},
     pendingNoteNavigation: null,
-    connectedNoteId: null,
     previousRightTab: null,
   }),
 }));

@@ -1,6 +1,6 @@
 """The task loop (SYSTEM: task-convention): the pure selection edges (ordering, blocked dependencies, stale
 leases, invalid reports), the schema refusals, the claim outcomes on LIVE
-text, the concurrent-claim race, the MCP reach (init's shipped_skills, the
+text, the concurrent-claim race, the MCP reach (the tasks skill, the
 read-only key) and the refused principals (disabled skill, agent_name
 injection).
 """
@@ -887,7 +887,7 @@ async def test_task_tools_refused_principals(client, mcp_running, test_db,
     assert resp.json()["detail"]["code"] == "confirmation_required"
 
     # A read-only MCP key (no auto_apply): reads pass, the claim is a 403 at
-    # dispatch, and init surfaces the shipped tasks skill RAW.
+    # dispatch, and init names the shipped tasks skill get_skill serves.
     from db import create_record
 
     ro_token = "lore_" + secrets.token_hex(32)
@@ -913,9 +913,10 @@ async def test_task_tools_refused_principals(client, mcp_running, test_db,
     resp = await client.post("/mcp", json=_rpc("init", {}), headers=headers)
     assert resp.status_code == 200, resp.text
     init_payload = json.loads(resp.json()["result"]["content"][0]["text"])
-    from agent_skills import shipped_skill_docs
-    shipped = {d["location"]: d["content"] for d in shipped_skill_docs()}
-    assert init_payload["shipped_skills"]["tasks"] == shipped["shipped:skill_tasks"]
+    assert "tasks" in {s["name"] for s in init_payload["skills"]}
+    resp = await client.post("/mcp", json=_rpc("get_skill", {"name": "tasks"}), headers=headers)
+    skill = json.loads(resp.json()["result"]["content"][0]["text"])["content"]
+    assert "## The loop" in skill and "current_chat" not in skill
 
     # The admin tombstone (a real PUT now that the skill ships) closes all
     # three tools on every surface; DELETE resets it.

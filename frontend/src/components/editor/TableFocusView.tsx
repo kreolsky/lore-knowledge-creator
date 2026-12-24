@@ -73,8 +73,7 @@ export function TableFocusView({ table, hideBanner = false }: TableFocusViewProp
   const setCurrentTable = useAppStore(s => s.setCurrentTable);
   const currentTableLabel = useAppStore(s => s.currentTableLabel);
   const accessLevel = useAppStore(s => s.accessLevel);
-  const previewDocument = useAppStore(s => s.previewDocument);
-  const isReadonly = accessLevel !== 'full' || !!previewDocument;
+  const isReadonly = accessLevel !== 'full';
   const viewRef = useRef<EditorView | null>(null);
 
   // Local doc text = the single anchor. The label is resolved LIVE from the store's
@@ -96,15 +95,20 @@ export function TableFocusView({ table, hideBanner = false }: TableFocusViewProp
     // after interacting with the panel) so the toolbar/hotkeys target the table.
     EditorView.domEventHandlers({
       focus: (_e, view) => {
+        // The DOCUMENT's entity handle — the table model lives in the document's ydoc.
+        // INVARIANT: no slot fallback. Why: claimFocus WRITES the slot with this value —
+        // passing getActiveHandle() through would re-stamp a possibly-FOREIGN handle (the
+        // open reference's) as this view's, mis-parenting notes/markdown actions. Null is
+        // the honest claim when the entity entry is missing (conn race); readers tolerate it.
         claimFocus({
           role: 'primary',
           view,
-          handle: docHandle(),
+          handle: getEntityHandle(table.document_id),
         });
         return false;
       },
     }),
-  ], []);
+  ], [table.document_id]);
 
   // Gate editability on access level; cells read this facet (`canEdit` in the widget).
   // Unlike the document's editor this host stays editable while disconnected: Yjs re-syncs
@@ -130,17 +134,10 @@ export function TableFocusView({ table, hideBanner = false }: TableFocusViewProp
       claimFocus({
         role: 'primary',
         view: primary,
-        handle: docHandle(),
+        handle: getEntityHandle(table.document_id),
       });
     }
-  }, []);
-
-  // The DOCUMENT's entity handle — the table model lives in the document's ydoc.
-  // INVARIANT: no slot fallback. Why: claimFocus WRITES the slot with this value —
-  // passing getActiveHandle() through would re-stamp a possibly-FOREIGN handle (the
-  // open reference's) as this view's, mis-parenting notes/markdown actions. Null is
-  // the honest claim when the entity entry is missing (conn race); readers tolerate it.
-  const docHandle = () => getEntityHandle(table.document_id);
+  }, [table.document_id]);
 
   // No-silent-degradation guard: if the table MODEL is removed (local delete via the panel
   // badge, or a collaborative peer delete) the focus view has nothing left to render — close
@@ -160,7 +157,7 @@ export function TableFocusView({ table, hideBanner = false }: TableFocusViewProp
     claimFocus({
       role: 'primary',
       view,
-      handle: docHandle(),
+      handle: getEntityHandle(table.document_id),
     });
     if (!isReadonly) view.focus();
   };

@@ -1,4 +1,4 @@
-/** Session slice — the signed-in user, the directory lists (users/projects), and toasts.
+/** Session slice — the signed-in user, the project list, and toasts.
 
 # ARCH (debt-paydown W6): `toast` lives with the session rather than in its own slice
 # because `showToast` is the store's error channel — every other slice and the sibling-store
@@ -15,7 +15,6 @@ import type { AppState } from '../app-store';
 export type SessionSlice = Pick<
   AppState,
   | 'currentUser'
-  | 'users'
   | 'projects'
   | 'pinLocked'
   | 'unlockedDocIds'
@@ -23,12 +22,10 @@ export type SessionSlice = Pick<
   | 'stampPageLockLeft'
   | 'clearPageLockLeft'
   | 'toast'
-  | 'setUsers'
   | 'setProjects'
   | 'setCurrentUser'
   | 'setPinLocked'
   | 'addUnlockedDocId'
-  | 'setUnlockedDocIds'
   | 'showToast'
   | 'clearToast'
 >;
@@ -89,7 +86,6 @@ export function applyRemoteScreenLock(e: StorageEvent, getState: () => AppState)
 export function createSessionSlice(set: AppSet, get: () => AppState): SessionSlice {
   return {
     currentUser: null,
-    users: [],
     projects: [],
     // INVARIANT(security): must clear on logout. Why: a leftover pin lock would lock the next user out of the shared client.
     pinLocked: false,
@@ -103,7 +99,6 @@ export function createSessionSlice(set: AppSet, get: () => AppState): SessionSli
     pageLockLeftAt: {},
     toast: null,
 
-    setUsers: (users) => set({ users }),
     setProjects: (projects) => set({ projects }),
 
     // INVARIANT(security): setCurrentUser(null) is the SOFT-LOGOUT entry point — it must drop every
@@ -117,7 +112,11 @@ export function createSessionSlice(set: AppSet, get: () => AppState): SessionSli
         writeScreenLock(get().currentUser?.user_id, false);
         clearLastSavedBlobs();
         clearUserScopedCaches();
-        set({ currentUser: null, pinLocked: false, unlockedDocIds: [], pageLockLeftAt: {} });
+        set({
+          currentUser: null, pinLocked: false, unlockedDocIds: [], pageLockLeftAt: {},
+          // The /projects list and the way back from Admin / Cabinet name the user's projects.
+          projects: [], sectionOrigin: null,
+        });
         return;
       }
       const flagged = readScreenLock(user.user_id);
@@ -145,7 +144,6 @@ export function createSessionSlice(set: AppSet, get: () => AppState): SessionSli
       delete pageLockLeftAt[docId];
       return hasId ? { pageLockLeftAt } : { unlockedDocIds: [...s.unlockedDocIds, docId], pageLockLeftAt };
     }),
-    setUnlockedDocIds: (docIds) => set({ unlockedDocIds: docIds }),
     // Stamp-if-ABSENT (the guard lives here, not in callers): a later navigation must not
     // freshen an already-running window — the window counts from the FIRST leave.
     stampPageLockLeft: ids => set(s => {

@@ -72,8 +72,15 @@
     <label for="retention">Keep local recordings (days)</label>
     <input type="number" id="retention" min="1" max="30" value="2" style="width: 80px" />
   </div>
-  <div class="field" id="system-audio-row" hidden>
+  <div class="field">
     <label class="check"><input type="checkbox" id="system-audio" /> Record system audio (call participants)</label>
+  </div>
+  <div class="field" id="auto-record-row" hidden>
+    <label class="check"><input type="checkbox" id="auto-record" /> Record calls automatically</label>
+  </div>
+  <div class="field" id="auto-min-row" hidden>
+    <label for="auto-min">Do not upload automatic recordings shorter than (seconds)</label>
+    <input type="number" id="auto-min" min="0" max="3600" step="1" style="width: 80px" />
   </div>
   <button class="btn" id="save-btn">Save</button>
   <div class="status" id="status"></div>
@@ -82,7 +89,8 @@
 
     var apiKeyInput = document.getElementById("api-key");
     var retentionInput = document.getElementById("retention");
-    var systemAudioRow = document.getElementById("system-audio-row");
+    // Stays false when the setting could not be read: saving must not overwrite it then.
+    var systemAudioLoaded = false;
     var systemAudioInput = document.getElementById("system-audio");
     var saveBtn = document.getElementById("save-btn");
     var statusEl = document.getElementById("status");
@@ -98,11 +106,29 @@
     }).catch(function() {});
 
     invoke("get_record_system_audio").then(function(enabled) {
-      if (enabled === null) return;
       systemAudioInput.checked = enabled;
-      systemAudioRow.hidden = false;
+      systemAudioLoaded = true;
     }).catch(function(e) {
       statusEl.textContent = "Failed to load system audio setting: " + e;
+      statusEl.style.color = "#f44747";
+    });
+
+    var autoRecordRow = document.getElementById("auto-record-row");
+    var autoRecordInput = document.getElementById("auto-record");
+    var autoMinRow = document.getElementById("auto-min-row");
+    var autoMinInput = document.getElementById("auto-min");
+
+    function showAutoMin() { autoMinRow.hidden = !autoRecordInput.checked; }
+    autoRecordInput.addEventListener("change", showAutoMin);
+
+    invoke("get_auto_record").then(function(auto) {
+      if (auto === null) return;
+      autoRecordInput.checked = auto.enabled;
+      autoMinInput.value = auto.min_seconds;
+      autoRecordRow.hidden = false;
+      showAutoMin();
+    }).catch(function(e) {
+      statusEl.textContent = "Failed to load automatic recording settings: " + e;
       statusEl.style.color = "#f44747";
     });
 
@@ -116,12 +142,23 @@
         return;
       }
 
+      // Not `|| default`: 0 is a valid value and means "always upload".
+      var autoMin = Number(autoMinInput.value);
+      if (!autoRecordRow.hidden && (autoMinInput.value.trim() === "" || !Number.isInteger(autoMin) || autoMin < 0 || autoMin > 3600)) {
+        statusEl.textContent = "Shortest recording must be a whole number from 0 to 3600";
+        statusEl.style.color = "#f44747";
+        return;
+      }
+
       var saves = [
         invoke("set_api_key", { key: key }),
         invoke("set_retention_days", { days: days })
       ];
-      if (!systemAudioRow.hidden) {
+      if (systemAudioLoaded) {
         saves.push(invoke("set_record_system_audio", { enabled: systemAudioInput.checked }));
+      }
+      if (!autoRecordRow.hidden) {
+        saves.push(invoke("set_auto_record", { enabled: autoRecordInput.checked, minSeconds: autoMin }));
       }
       Promise.all(saves).then(function() {
         statusEl.textContent = "Saved!";

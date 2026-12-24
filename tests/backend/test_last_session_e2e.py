@@ -74,9 +74,9 @@ class TestLastSessionE2E:
         set_session_text(session, "Initial document body for the e2e handoff test here.")
 
         with sync_app.websocket_connect(
-            project_collab_url(pid), cookies={"lore_session": admin_token}
+            project_collab_url(pid, admin_token), cookies={"lore_session": admin_token}
         ) as ws_red, sync_app.websocket_connect(
-            project_collab_url(pid), cookies={"lore_session": user_token}
+            project_collab_url(pid, user_token), cookies={"lore_session": user_token}
         ) as ws_black:
             _join(ws_red, doc_id)
             _recv_until(ws_red, want_type="init")

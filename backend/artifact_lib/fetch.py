@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -28,6 +30,10 @@ DEST_ROOT = Path("/opt/artifact_lib")
 
 MANIFEST = Path(__file__).resolve().parent / "manifest.json"
 
+#: Pauses between download attempts. WHY: this runs inside the prod image build,
+#: where one DNS blip on the CI runner used to cancel the whole deploy.
+RETRY_DELAYS_S = (5, 15, 30)
+
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -35,6 +41,20 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def download(url: str, dest: Path) -> None:
+    """Download url to dest, retrying network failures; the last one propagates."""
+    for delay in (*RETRY_DELAYS_S, None):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as resp, dest.open("wb") as out:
+                shutil.copyfileobj(resp, out)
+            return
+        except Exception as exc:  # noqa: BLE001 — any failure is worth a retry
+            if delay is None:
+                raise
+            print(f"retry in {delay}s {url}: {exc}", file=sys.stderr)
+            time.sleep(delay)
 
 
 def main() -> int:
@@ -51,13 +71,7 @@ def main() -> int:
             tmp = dest.with_suffix(dest.suffix + ".part")
             try:
                 print(f"fetch {f['url']}")
-                with urllib.request.urlopen(f["url"], timeout=60) as resp, \
-                        tmp.open("wb") as out:
-                    while True:
-                        chunk = resp.read(1 << 20)
-                        if not chunk:
-                            break
-                        out.write(chunk)
+                download(f["url"], tmp)
             except Exception as exc:  # noqa: BLE001 — any fetch failure is fatal
                 print(f"FAIL fetch {slug}/{f['path']}: {exc}", file=sys.stderr)
                 failures += 1

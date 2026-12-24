@@ -106,7 +106,8 @@ class _ConnectionWorker:
         # are not pushed — which any later resync recovers through the same
         # projection (they live in the log).
         """
-        payload = await fetch_session_entries(lore_session_id)
+        payload = await fetch_session_entries(
+            lore_session_id, end_seqs=[], anchor_seqs=[])  # only tail_seq is read
         sub = _Subscription(lore_session_id=lore_session_id, connected=self._connected)
         sub.last_seq = payload.get("tail_seq")
         sub.anchored = True

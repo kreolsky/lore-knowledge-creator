@@ -26,7 +26,6 @@ from fastapi.exception_handlers import (
 )
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from http_clients import close_all as _close_http_clients
 from mcp_gateway.staging import sweep_staging
@@ -124,6 +123,7 @@ from routes import (
 # boot; the web process wires it HERE.
 import doc_properties  # noqa: F401 — load-bearing bus-subscription import (same contract as embeddings above: its module-level event_bus.on("content_flushed", …) projects the YAML header; without this import the web process never projects)
 import embeddings  # noqa: F401 — load-bearing bus-subscription import (see above)
+from telemetry_store import flush_telemetry
 
 # isort: split
 # The same class for the chat fan-out: its module-level
@@ -351,6 +351,8 @@ async def lifespan(_: FastAPI):
             pass
     # Graceful shutdown: flush all active collab sessions to DB
     await flush_all_sessions()
+    # After the collab flush: a failing one still records telemetry.
+    await flush_telemetry()
     await close_redis()  # the shared string client (SYSTEM: redis-pool)
     # Every pooled httpx client (see SYSTEM: http-clients) closes in ONE place.
     await _close_http_clients()
@@ -617,12 +619,7 @@ async def json_body_size_limit(request: Request, call_next):
     return await call_next(request)
 
 
-# WHY: gzip response compression. Registered LAST in source order so add_middleware's
-# insert(0) places it OUTERMOST — it wraps every response, including errors raised by
-# the inner middlewares. minimum_size=1024 skips tiny envelopes (errors, acks).
-app.add_middleware(GZipMiddleware, minimum_size=1024)
-
-
+from routes.artifact_data import router as artifact_data_router
 from routes.artifact_serve import ArtifactHostMiddleware
 from routes.artifact_serve import router as artifact_serve_router
 
@@ -653,6 +650,7 @@ app.include_router(references.router)
 app.include_router(public_notes.router)
 app.include_router(public_share.router)
 app.include_router(artifact_serve_router)
+app.include_router(artifact_data_router)
 app.include_router(public_preview.router)
 # Public change-ping WS — see routes/public_ws.py. Registered beside the other
 # WS routers; the module import itself subscribes its _bus_on handlers at
@@ -681,7 +679,7 @@ app.include_router(admin_token_usage.router)
 # Mount — a Mount would 307-redirect bare /mcp → /mcp/, which some MCP HTTP
 # clients do not follow. Starlette Route treats the non-function callable
 # (McpASGIApp instance) as an ASGI app and forwards it. The middleware chain
-# (request_id/csrf/json-body/gzip) wraps these routes. The gateway's session
+# (request_id/csrf/json-body) wraps these routes. The gateway's session
 # manager is entered from this app's lifespan via mcp_gateway.mcp_lifespan().
 from mcp_gateway.server import McpASGIApp as _McpASGIApp
 from starlette.routing import Route as _StarletteRoute

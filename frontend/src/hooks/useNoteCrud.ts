@@ -16,10 +16,6 @@ import { emit } from '../events';
 import { useEvent } from './useEvent';
 import type { ChatSession } from '../types';
 
-interface UseNoteCrudParams {
-  highlightNote: (noteId: string) => void;
-}
-
 /**
  * Pure predicate for the split-mode notes list (extracted for testability — the hook
  * memo itself is covered by manual testing per testing.md).
@@ -35,7 +31,7 @@ function selectSplitNoteItems(items: ChatSession[], openRefId: string): ChatSess
 // Mounted thread hosts (NotesPanel instances). Read only by the departure check below.
 let mountedNoteHosts = 0;
 
-export function useNoteCrud({ highlightNote }: UseNoteCrudParams) {
+export function useNoteCrud() {
   const currentDocument = useAppStore(s => s.currentDocument);
   const rawReference = useAppStore(s => s.currentReference);
   const currentProject = useAppStore(s => s.currentProject);
@@ -67,48 +63,33 @@ export function useNoteCrud({ highlightNote }: UseNoteCrudParams) {
     }
   }, [currentProject, currentDocument]);
 
+  // A thread chosen before the notes list has loaded opens once its session arrives.
+  // WHY a boolean dep, not the list: createNoteSession commits the new session while the
+  // previous thread is still the chosen one; a list dep would re-open the previous one.
+  const threadSessionLoaded = noteSessions.some(s => s.session_id === activeNoteThreadId);
   useEffect(() => {
-    if (activeNoteThreadId) {
-      const store = useNoteChatStore.getState();
-      const session = store.sessions.find(s => s.session_id === activeNoteThreadId);
-      if (session && store.activeSessionId !== activeNoteThreadId) {
-        store.setActiveSession(activeNoteThreadId);
-      }
-    }
-  }, [activeNoteThreadId]);
-
-  useEvent('highlight-note', useCallback(({ noteId }: { noteId: string }) => {
-    highlightNote(noteId);
-  }, [highlightNote]));
-
-  useEvent('create-note-from-editor', useCallback(({ noteId }: { noteId: string }) => {
+    if (!activeNoteThreadId || !threadSessionLoaded) return;
     const store = useNoteChatStore.getState();
-    const session = store.sessions.find(s => s.session_id === noteId);
-    if (session) {
-      useNoteStore.getState().setActiveNoteThreadId(noteId, currentDocument?.document_id);
-      store.setActiveSession(noteId);
-    }
-  }, [currentDocument?.document_id]));
+    if (store.activeSessionId !== activeNoteThreadId) store.setActiveSession(activeNoteThreadId);
+  }, [activeNoteThreadId, threadSessionLoaded]);
 
   useEffect(() => {
     if (!pendingNav) return;
     const store = useNoteChatStore.getState();
-    const session = store.sessions.find(s => s.session_id === pendingNav.noteId);
-    if (!session) return;
+    if (!store.sessions.some(s => s.session_id === pendingNav.noteId)) return;
     useNoteStore.getState().setPendingNoteNavigation(null);
     useNoteStore.getState().setActiveNoteThreadId(pendingNav.noteId, currentDocument?.document_id);
     store.setActiveSession(pendingNav.noteId);
     emit('scroll-to-note-in-editor', { noteId: pendingNav.noteId });
-    if (session.anchor_rel_start != null) {
-      useNoteStore.getState().setConnectedNoteId(pendingNav.noteId);
-    }
   }, [noteSessions, currentDocument?.document_id, pendingNav]);
 
+  const projectId = currentProject?.project_id;
+  const documentId = currentDocument?.document_id;
   useEvent('document-deleted', useCallback(() => {
-    if (currentProject && currentDocument) {
-      loadSessions(currentProject.project_id, currentDocument.document_id);
+    if (projectId && documentId) {
+      loadSessions(projectId, documentId);
     }
-  }, [currentProject?.project_id, currentDocument?.document_id, loadSessions]));
+  }, [projectId, documentId, loadSessions]));
 
   // See SYSTEM: note-realtime — apply best-effort remote
   // nudges idempotently. The actor's own client also receives the broadcast frame and
@@ -125,13 +106,13 @@ export function useNoteCrud({ highlightNote }: UseNoteCrudParams) {
       || session.created_at !== undefined
       || session.updated_at !== undefined;
     if (!isFullSession) {
-      if (currentProject && currentDocument) {
-        void store.loadSessions(currentProject.project_id, currentDocument.document_id);
+      if (projectId && documentId) {
+        void store.loadSessions(projectId, documentId);
       }
       return;
     }
     store.upsertSession(session as unknown as Parameters<typeof store.upsertSession>[0]);
-  }, [currentProject?.project_id, currentDocument?.document_id]));
+  }, [projectId, documentId]));
 
   useEvent('collab-note-updated', useCallback((payload: { action: string; session_id: string; [k: string]: unknown }) => {
     type ApplyMsg = Parameters<ReturnType<typeof useNoteChatStore.getState>['applyMessageChange']>[0];

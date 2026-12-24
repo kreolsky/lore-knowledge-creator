@@ -72,7 +72,7 @@ async def _make_ref(test_db, project_id, host_id, slug, *, created_at, content="
     return ref_id
 
 
-async def _make_agent_key(test_db, user_id, project_id, *, auto_apply=False):
+async def _make_agent_key(test_db, user_id, project_id, *, auto_apply=False, internal=True):
     from db import create_record
 
     token = "lore_" + secrets.token_hex(32)
@@ -81,7 +81,7 @@ async def _make_agent_key(test_db, user_id, project_id, *, auto_apply=False):
     await create_record("api_keys", key_id, {
         "user_id": user_id, "project_id": project_id, "document_id": "",
         "token_hash": token_hash, "label": "agent", "capabilities": ["agent"],
-        "auto_apply": auto_apply,
+        "auto_apply": auto_apply, "internal": internal,
     })
     return token
 
@@ -270,3 +270,39 @@ async def test_tool_cross_project_target_is_uniform_404(
 # ════════════════════════════════════════════════════════════════════════════
 # Pack membership — served by agent_toolset AND in the skill a project serves
 # ════════════════════════════════════════════════════════════════════════════
+
+
+# TEST-WHY: refused-principal — a subtree-walled external key must get 403 from every memory tool, and a commentator's assistant from every one that writes.
+@pytest.mark.asyncio
+async def test_memory_tools_refuse_external_keys_and_commentators(
+    client, test_db, admin_user, project_with_doc,
+):
+    from db import create_record
+
+    pid, host, admin_uid = project_with_doc
+    comm_uid = f"comm-{secrets.token_hex(4)}"
+    await create_record("users", comm_uid, {
+        "email": f"{comm_uid}@x.test", "name": comm_uid, "role": "user", "password_hash": "x",
+    })
+    await create_record("project_members", f"pm-{secrets.token_hex(4)}", {
+        "project_id": pid, "user_id": comm_uid, "access_level": "commentator",
+    })
+    external = await _make_agent_key(test_db, admin_uid, pid, internal=False)
+    commentator = await _make_agent_key(test_db, comm_uid, pid)
+    writes = {
+        "consolidate_memory": {"target_doc_id": host},
+        "next_reference": {"run_id": "r", "completed_reference_id": "x"},
+        "apply_memory_verdicts": {
+            "run_id": "r", "reference_id": "x",
+            "verdicts": [{"action": "new", "title": "T", "text": "a fact"}],
+        },
+        "reopen_consolidation": {"target_doc_id": host, "apply": "auto"},
+    }
+    reads = {"get_memory_facts": {"fact_ids": ["x"]}, "get_fact_history": {"fact_id": "x"}}
+
+    async def status(tool: str, body: dict, token: str) -> int:
+        return (await client.post(f"/api/tool/{tool}", json=body, headers=_hdr(token))).status_code
+
+    assert {t: await status(t, b, external) for t, b in {**writes, **reads}.items()} == dict.fromkeys(
+        [*writes, *reads], 403)
+    assert {t: await status(t, b, commentator) for t, b in writes.items()} == dict.fromkeys(writes, 403)

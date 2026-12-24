@@ -37,6 +37,8 @@ from models.tools.read import (
     ToolSearch,
 )
 from models.tools.sandbox import (
+    PageDataSource,
+    ToolConnectPageData,
     ToolHttpRequest,
     ToolListSecrets,
     ToolSandboxBash,
@@ -68,6 +70,8 @@ from models.tools.tasks import (
 )
 
 __all__ = [
+    "PageDataSource",
+    "ToolConnectPageData",
     "RunId",
     "SKILL_FILE_MAX_BYTES",
     "SKILL_FILE_PATH_RE",

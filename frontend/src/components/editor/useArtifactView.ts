@@ -21,6 +21,7 @@ import { isArtifactDoc } from '../../utils/artifact';
 import type { Document, Reference } from '../../types';
 import type { EntityYjsState } from '../../collab/yjs-provider';
 import { useYtextChangeSeq, type ArtifactUrl } from './ArtifactFrame';
+import type { RunPageQuery } from './usePageLiveData';
 import { buildArtifactSourceExtensions } from './artifact-source-extensions';
 
 type ActiveItem = Document | Reference | null;
@@ -51,6 +52,7 @@ export interface UseArtifactViewResult {
   artifactCmExtensions: ReturnType<typeof buildArtifactSourceExtensions>;
   artifactChangeSeq: number;
   fetchArtifactUrl: () => Promise<ArtifactUrl>;
+  runArtifactQuery: RunPageQuery;
   toggleArtifactSource: () => void;
 }
 
@@ -86,6 +88,11 @@ export function useArtifactView({
     [activeItemId],
   );
 
+  const runArtifactQuery = useCallback<RunPageQuery>(
+    (query, signal) => apiClient.post(`/documents/${activeItemId}/data`, query, { signal }),
+    [activeItemId],
+  );
+
   const toggleArtifactSource = useCallback(() => {
     if (artifactSource) {
       // The Source view unmounts with the toggle; drop it from every registry so the
@@ -100,6 +107,6 @@ export function useArtifactView({
 
   return {
     isArtifact, artifactSource, artifactCmExtensions, artifactChangeSeq,
-    fetchArtifactUrl, toggleArtifactSource,
+    fetchArtifactUrl, runArtifactQuery, toggleArtifactSource,
   };
 }

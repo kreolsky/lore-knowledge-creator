@@ -5,12 +5,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** The tab title shared by History and Settings, so both screens open the same way. */
+/** The tab title shared by Record, History and Settings, so all screens open the same way. */
 @Composable
-fun ScreenTitle(text: String, modifier: Modifier = Modifier) {
+fun ScreenTitle(
+    text: String,
+    modifier: Modifier = Modifier,
+    bottomPadding: Dp = 14.dp,
+    maxLines: Int = Int.MAX_VALUE,
+) {
     Text(
         text = text,
         fontSize = 26.sp,
@@ -18,6 +25,8 @@ fun ScreenTitle(text: String, modifier: Modifier = Modifier) {
         fontWeight = FontWeight.SemiBold,
         letterSpacing = (-0.2).sp,
         color = LoreStrong,
-        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 14.dp),
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = bottomPadding),
     )
 }

@@ -44,6 +44,7 @@ from tiers import require_tier, require_voice_for_audio_ref
 from access import require_full_project_access
 from mcp_gateway.dispatch import _require_writable
 from mcp_gateway.download import mint_artifact_source_token
+from mcp_gateway.skills import SKILL_FILE, resolve_mcp_skills
 from mcp_gateway.upload import MCP_UPLOAD_ROUTE_PREFIX, mint_artifact_upload_token
 from models import is_ref_row
 from scope import (
@@ -93,6 +94,19 @@ async def tool_init(_args: dict, ctx: dict) -> dict:
     from mcp_gateway.bootstrap import build_init_package
 
     return await build_init_package(ctx)
+
+
+async def tool_get_skill(args: dict, ctx: dict) -> dict:
+    """Registry handler for `get_skill` — the bytes `resources/read` serves, for a
+    client without skill support. One 404 for "no such" and "not for this key"."""
+    skill = (await resolve_mcp_skills(ctx)).get(str(args.get("name") or ""))
+    path = str(args.get("file") or SKILL_FILE)
+    if skill is None or path not in skill.files:
+        raise HTTPException(status_code=404, detail="Unknown skill or file; `init` lists the skills")
+    return {
+        "name": skill.name, "file": path, "content": skill.files[path],
+        "files": [p for p in skill.files if p != SKILL_FILE],
+    }
 
 
 async def _authorize_upload_mint(document_id: str, ctx: dict) -> None:

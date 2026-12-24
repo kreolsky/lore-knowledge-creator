@@ -26,7 +26,7 @@ async def test_auto_backup_skips_small_edits(client, admin_user, project_with_do
     _, token = admin_user
     cookies = {"lore_session": token}
 
-    content = "A" * 2000
+    content = "word " * 400
     resp = await client.post("/api/documents", json={
         "project_id": pid, "title": "Big Doc", "content": content,
     }, cookies=cookies)

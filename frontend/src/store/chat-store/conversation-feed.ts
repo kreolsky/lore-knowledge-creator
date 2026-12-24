@@ -239,13 +239,11 @@ export interface ConversationFeed {
    */
   replaceWindowFromRows(rows: ReadonlyArray<object>, sessionId: string | null, set: FeedSet): void;
   /**
-   * Forget the session (the next call rebuilds the engine for its session). A
+   * Forget the session and drop the pending publication — the chat is gone for
+   * good (the chat reset: project switch / logout). On a session switch a
    * pending publication stays: it publishes whatever the next session fed by
    * the time it fires, so a switch inside one frame loses no publication.
    */
-  clear(): void;
-  /** `clear()` and drop the pending publication — the chat is gone for good
-   * (the chat reset: project switch / logout). */
   reset(): void;
   /** Test-only: schedule one pending publication immediately (a jsdom test has
    * no frame loop worth waiting for). */
@@ -856,7 +854,7 @@ export function createFeed(): ConversationFeed {
 
   return {
     feedFrame, beginTurn, endTurn, rewindToLineage, replaceWindowFromRows,
-    adoptStreamBaseline, clear, reset, flushForTest,
+    adoptStreamBaseline, reset, flushForTest,
   };
 }
 
@@ -906,12 +904,6 @@ export function stripFrames<T extends {
  */
 export function publishTimelineReset(set: FeedSet): void {
   set({ conversation: [], turnRows: {}, sessionRows: {}, turnStartSeq: null, todos: null, subagentCatalog: [] });
-}
-
-/** Clear the feed's render state (session switch to a ghost / chat reset). */
-export function clearFeed(set: FeedSet): void {
-  parentFeed.clear();
-  publishTimelineReset(set);
 }
 
 /** Test-only: schedule one pending publication immediately (a jsdom test has

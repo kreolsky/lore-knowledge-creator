@@ -5,7 +5,7 @@
  * `table-mount-structure.ts`, `table-mount-cells.ts`, `table-mount-handles.ts`.
  */
 import type { EditorView } from '@codemirror/view';
-import type * as Y from 'yjs';
+import * as Y from 'yjs';
 import { subscribeEntityHandle } from '../../../collab/active-handle-registry';
 import { getActiveHandle, getViewEntity } from '../../../editor/active-editor';
 import { registerCellCaretHost } from './table-cell-undo';
@@ -101,7 +101,6 @@ export function mountTable(view: EditorView, tableId: string, label: string): HT
     focusedCaret: (changed) => focusedCaret(m, changed),
     restoreCaret: (caret) => restoreCaret(m, caret),
     isVisible: () => !!m.wrap?.isConnected && m.wrap.getClientRects().length > 0,
-    repaintChanged: (changed) => m.painter.repaintChanged(changed),
   });
   wireWrap(m, wrap);
   bindDoc(m);
@@ -262,13 +261,29 @@ export function rerenderLazyCells(m: TableMount): void {
   m.painter.requeueMarkdown();
 }
 
+/** The `cells` keys of `tableId` whose text was edited, created, replaced or removed. */
+function changedCellKeys(events: readonly Y.YEvent<Y.AbstractType<unknown>>[], tableId: string): string[] {
+  const keys = new Set<string>();
+  for (const event of events) {
+    const [id, part, key] = event.path;
+    if (id !== tableId || part !== 'cells') continue;
+    if (key !== undefined) keys.add(String(key));
+    else event.changes.keys.forEach((_, changed) => keys.add(changed));
+  }
+  return [...keys];
+}
+
 /** Bind the live ydoc: attach the whole-map observer, then render. */
 function attachDoc(m: TableMount, doc: Y.Doc): void {
   m.doc = doc;
   // Watch the WHOLE tables map: the anchor and the model can sync in separate ticks,
   // and structural ops (add/remove/move row/col) must patch the cells.
   const tables = getTablesMap(doc);
-  const cb = () => render(m);
+  // WHY render first: it rebuilds what moved; the repaint then covers the cells it kept.
+  const cb = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
+    render(m);
+    m.painter.repaintLazy(changedCellKeys(events, m.tableId));
+  };
   tables.observeDeep(cb);
   m.unobserve = () => tables.unobserveDeep(cb);
   m.unsubNotes ??= useNoteChatStore.subscribe((next, prev) => {
@@ -306,7 +321,8 @@ function render(m: TableMount): void {
     return;
   }
 
-  // Same arrays → a cell-text edit: yCollab already patched it in place. The order cache
+  // Same arrays → a cell-text edit: yCollab patches a mounted cell, the observer in
+  // `attachDoc` repaints an unmounted one. The order cache
   // hands back new arrays on any axis write (a width drag included), so this is exact.
   // Merged areas resolve over the order; a merge/unmerge changes no axis, so its
   // signature is checked beside the arrays.

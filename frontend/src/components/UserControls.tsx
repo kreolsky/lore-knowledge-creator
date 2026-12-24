@@ -5,14 +5,13 @@
 
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAppStore } from '../store/app-store';
+import { logout } from '../store/logout';
 import { useShallow } from 'zustand/react/shallow';
-import { apiClient } from '../api/client';
 import { Moon, Sun, LogOut, Settings, Lock, User } from 'lucide-react';
 import { IconButton } from './ui';
 import { useTheme } from '../hooks/useTheme';
 import { useLanguage } from '../hooks/useLanguage';
 import { useTranslation } from '../i18n';
-import { resetEditorHost } from './editor/editor-host';
 import { isEditorShell } from '../utils/routing';
 
 export function UserControls({
@@ -27,7 +26,7 @@ export function UserControls({
   const { toggleTheme } = useTheme();
   const { language, toggleLanguage } = useLanguage();
   const { t } = useTranslation();
-  const { currentUser, setCurrentUser, setPinLocked, setSectionOrigin, currentDocument, currentProject } = useAppStore(useShallow(s => ({ currentUser: s.currentUser, setCurrentUser: s.setCurrentUser, setPinLocked: s.setPinLocked, setSectionOrigin: s.setSectionOrigin, currentDocument: s.currentDocument, currentProject: s.currentProject })));
+  const { currentUser, showToast, setPinLocked, setSectionOrigin, currentDocument, currentProject } = useAppStore(useShallow(s => ({ currentUser: s.currentUser, showToast: s.showToast, setPinLocked: s.setPinLocked, setSectionOrigin: s.setSectionOrigin, currentDocument: s.currentDocument, currentProject: s.currentProject })));
 
   // Every navigation INTO a section records where the user came from — the
   // SectionShell back button's target + label. Editor shell → the open document
@@ -49,16 +48,8 @@ export function UserControls({
   };
 
   const handleLogout = async () => {
-    try {
-      await apiClient.post('/auth/logout', {});
-    } catch {
-      // Ignore errors — cookie will be invalid anyway
-    }
-    resetEditorHost({ scope: 'user' });
-    // setCurrentUser(null) keeps its internal clearLastSavedBlobs() as an idempotent
-    // safety net for direct callers that bypass this logout path.
-    setCurrentUser(null);
-    navigate('/');
+    if (await logout()) navigate('/');
+    else showToast(t('logoutFailed'), 'error');
   };
 
   const vertical = layout === 'vertical';

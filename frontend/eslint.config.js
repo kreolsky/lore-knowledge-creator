@@ -41,7 +41,8 @@ export default tseslint.config(
     rules: {
       // --- Hooks safety ---
       'react-hooks/rules-of-hooks': 'error',
-      'react-hooks/exhaustive-deps': 'warn',
+      // WHY error: a deliberate omission carries a WHY and a disable line, so every report is a real one.
+      'react-hooks/exhaustive-deps': 'error',
       // --- Agent safety: enforce UI component library ---
       'react/forbid-elements': ['error', {
         forbid: [

@@ -24,11 +24,12 @@ Voice recorders. Recordings from an app land as references of the document its k
 Lore Voice for Android:
 
 - holds several keys, one per document, shown as tabs on the recording screen; recording also works without a key, and the files wait on the phone;
+- names the document and the project the recording goes to at the top of the recording screen;
 - records the microphone, the system audio, or both at once;
 - uploads through a queue that retries on failure; long uploads continue in the background;
 - keeps a history of recordings: swipe to delete (with undo), play back, open a recording's card;
 - shows the transcript once the server has it;
-- in Settings: the app version and an "Upload journal" with the server's answer to every upload, which can be copied when something fails.
+- in Settings: the app's accent color, the app version and an "Upload journal" with the server's answer to every upload, which can be copied when something fails.
 
 Lore Recorder for Windows and macOS sits in the tray: start a recording from its icon, and when it stops the recording is uploaded and its transcript copied to the clipboard. On Windows it records the microphone together with the computer's sound, so the other participants of a call are in the recording; "Record system audio (call participants)" in its settings turns that off. On macOS it records the microphone only. If the microphone is lost mid-recording, the recording stops with an error naming the saved partial file instead of uploading it as complete.
 

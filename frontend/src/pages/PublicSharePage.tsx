@@ -47,12 +47,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertCircle, FileText, List, StickyNote, Paperclip } from 'lucide-react';
 import {
-  publicTreeByDoc, publicDocumentByDoc, publicReferencesByDoc, publicArtifactUrlByDoc,
+  publicTreeByDoc, publicDocumentByDoc, publicReferencesByDoc, publicArtifactUrlByDoc, publicPageDataByDoc,
   type PublicTreeNode,
 } from '../api/public-share';
 import { ProjectShell, type ProjectShellHandle, type LeftTabEntry, type RightTabEntry } from '../components/ProjectShell';
 import { PublicEditor } from '../components/PublicEditor';
 import { ArtifactFrame } from '../components/editor/ArtifactFrame';
+import type { RunPageQuery } from '../components/editor/usePageLiveData';
 import { EditorLinkPreview } from '../components/editor/EditorLinkPreview';
 import { ImagePreviewHost } from '../components/editor/ImagePreviewHost';
 import { Sidebar } from '../components/Sidebar';
@@ -94,6 +95,15 @@ function treeNodesToDocuments(nodes: PublicTreeNode[]): Document[] {
     created_at: now,
     updated_at: now,
   }));
+}
+
+/** The guest's calls behind an html page's frame. */
+function usePublicArtifact(documentId: string) {
+  const fetchArtifactUrl = useCallback(() => publicArtifactUrlByDoc(documentId), [documentId]);
+  const runArtifactQuery = useCallback<RunPageQuery>(
+    (query, signal) => publicPageDataByDoc(documentId, query, signal), [documentId],
+  );
+  return { fetchArtifactUrl, runArtifactQuery };
 }
 
 /** `onTreeIds` is the authed-fallback seam: a signed-in visitor reaches this page
@@ -290,7 +300,7 @@ export function PublicSharePage(
   const [artifactChangeSeq, setArtifactChangeSeq] = useState(0);
   const bumpArtifact = useCallback(() => setArtifactChangeSeq(n => n + 1), []);
   usePublicDocSocket(documentId, bumpArtifact);
-  const fetchArtifactUrl = useCallback(() => publicArtifactUrlByDoc(documentId), [documentId]);
+  const { fetchArtifactUrl, runArtifactQuery } = usePublicArtifact(documentId);
 
   // An artifact that declares its own scheme is shown in it; leaving the page (or
   // this surface) restores the viewer's theme. WHY no persistence concern:
@@ -387,7 +397,7 @@ export function PublicSharePage(
           </div>
         </div>
       ) : isArtifact
-        ? <ArtifactFrame key={documentId} fetchUrl={fetchArtifactUrl} changeSeq={artifactChangeSeq} />
+        ? <ArtifactFrame key={documentId} fetchUrl={fetchArtifactUrl} runQuery={runArtifactQuery} changeSeq={artifactChangeSeq} />
         : <PublicEditor />}
       </>)}
       userControlsVariant="minimal"

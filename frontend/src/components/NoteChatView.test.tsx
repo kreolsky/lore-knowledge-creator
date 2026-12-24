@@ -115,7 +115,6 @@ beforeEach(() => {
     activeNoteThreadId: null,
     documentNoteThreads: {},
     pendingNoteNavigation: null,
-    connectedNoteId: null,
     previousRightTab: null,
   });
 });

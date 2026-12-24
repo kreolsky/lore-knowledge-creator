@@ -36,6 +36,67 @@ interface FreshKey {
   capabilities: string[];
 }
 
+/** Copy-time packaging for the external widget app: base64 {url, token}. */
+const buildWidgetEnvelope = (token: string): string =>
+  btoa(JSON.stringify({ url: window.location.origin, token }));
+
+const formatDateTime = (iso: string) => {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleDateString('ru-RU', {
+      day: '2-digit', month: '2-digit', year: '2-digit',
+      hour: '2-digit', minute: '2-digit',
+    });
+  } catch { return iso; }
+};
+
+interface AgentKeyOptionsProps {
+  autoApply: boolean;
+  onAutoApply: (on: boolean) => void;
+  projectSkills: boolean;
+  onProjectSkills: (on: boolean) => void;
+}
+
+/** The create form's options that only an agent key has. */
+function AgentKeyOptions({ autoApply, onAutoApply, projectSkills, onProjectSkills }: AgentKeyOptionsProps) {
+  const { t } = useTranslation();
+  return (
+    <div className="pl-5 flex flex-col gap-2">
+      <FieldCheckbox checked={autoApply} onChange={onAutoApply} label={t('agentKeyAutoApply')} />
+      <div>
+        <FieldCheckbox checked={projectSkills} onChange={onProjectSkills} label={t('agentKeyProjectSkills')} />
+        <div className="pl-5 text-ui-xs text-text-dim">{t('agentKeyProjectSkillsHint')}</div>
+      </div>
+    </div>
+  );
+}
+
+/** The project-skills switch of an existing agent key; a refused change is put back with a message. */
+function ProjectSkillsSwitch({ apiKey, onChange }: { apiKey: ApiKey; onChange: (updated: ApiKey) => void }) {
+  const { t } = useTranslation();
+  const [saving, setSaving] = useState(false);
+  const handleSwitch = async (on: boolean) => {
+    setSaving(true);
+    await withOptimistic(
+      { ...apiKey, project_skills: on },
+      apiKey,
+      onChange,
+      () => apiClient.patch(`/api-keys/${apiKey.key_id}`, { project_skills: on }),
+    );
+    setSaving(false);
+  };
+  return (
+    <FieldCheckbox
+      className="mt-2 text-ui-xs"
+      checked={apiKey.project_skills}
+      onChange={on => { void handleSwitch(on); }}
+      disabled={saving}
+      label={t('agentKeyProjectSkills')}
+      title={t('agentKeyProjectSkillsHint')}
+    />
+  );
+}
+
 export default function ApiKeyManager({ documentId, canCreate = true }: Props) {
   const { t } = useTranslation();
   // WHY: a ref, not a dep — the load runs on mount/route change, never on a language switch.
@@ -56,6 +117,7 @@ export default function ApiKeyManager({ documentId, canCreate = true }: Props) {
   const [capWidget, setCapWidget] = useState(true);
   const [capAgent, setCapAgent] = useState(false);
   const [autoApply, setAutoApply] = useState(false);
+  const [projectSkills, setProjectSkills] = useState(false);
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
@@ -68,10 +130,6 @@ export default function ApiKeyManager({ documentId, canCreate = true }: Props) {
       })
       .finally(() => setLoading(false));
   }, [documentId, showToast]);
-
-  /** Copy-time packaging for the external widget app: base64 {url, token}. */
-  const buildWidgetEnvelope = (token: string): string =>
-    btoa(JSON.stringify({ url: window.location.origin, token }));
 
   /** The doc-tree key indicator is server-derived — refetch documents after
    * create/delete so it reflects the new key state. */
@@ -99,6 +157,7 @@ export default function ApiKeyManager({ documentId, canCreate = true }: Props) {
         label: label.trim(),
         capabilities,
         auto_apply: capAgent && autoApply,
+        project_skills: capAgent && projectSkills,
       });
       setFreshKey({ keyId: res.key_id, token: res.token, capabilities: res.capabilities });
       setCopied(null);
@@ -108,11 +167,14 @@ export default function ApiKeyManager({ documentId, canCreate = true }: Props) {
         document_id: res.document_id,
         capabilities: res.capabilities,
         auto_apply: res.auto_apply,
+        project_skills: res.project_skills,
         created_at: res.created_at,
         last_used_at: null,
       }, ...prev]);
       setFormOpen(false);
       setLabel('');
+      // WHY: the grant is off by default for every key, not carried over from the last one.
+      setProjectSkills(false);
       refreshDocuments();
     } catch (e) {
       // INVARIANT (no silent degradation): surface the backend reason. 422 =
@@ -160,16 +222,6 @@ export default function ApiKeyManager({ documentId, canCreate = true }: Props) {
     );
   };
 
-  const formatDateTime = (iso: string) => {
-    try {
-      const d = new Date(iso);
-      return d.toLocaleDateString('ru-RU', {
-        day: '2-digit', month: '2-digit', year: '2-digit',
-        hour: '2-digit', minute: '2-digit',
-      });
-    } catch { return iso; }
-  };
-
   if (loading) {
     return <div className="p-4 text-ui-base text-text-dim text-center">{t('loading')}</div>;
   }
@@ -199,9 +251,10 @@ export default function ApiKeyManager({ documentId, canCreate = true }: Props) {
           <FieldCheckbox checked={capWidget} onChange={setCapWidget} label={t('keyCapWidget')} />
           <FieldCheckbox checked={capAgent} onChange={setCapAgent} label={t('keyCapAgent')} />
           {capAgent && (
-            <div className="pl-5">
-              <FieldCheckbox checked={autoApply} onChange={setAutoApply} label={t('agentKeyAutoApply')} />
-            </div>
+            <AgentKeyOptions
+              autoApply={autoApply} onAutoApply={setAutoApply}
+              projectSkills={projectSkills} onProjectSkills={setProjectSkills}
+            />
           )}
           <div className="flex items-center gap-2">
             <Button
@@ -284,6 +337,12 @@ export default function ApiKeyManager({ documentId, canCreate = true }: Props) {
                 <ArmedDeleteButton onFire={() => handleDelete(k.key_id)} title={t('deleteKey')} />
               </div>
             </div>
+            {k.capabilities.includes('agent') && (
+              <ProjectSkillsSwitch
+                apiKey={k}
+                onChange={(updated) => setKeys(prev => prev.map(key => key.key_id === k.key_id ? updated : key))}
+              />
+            )}
             {isFresh && (
               <div className="flex items-center gap-1.5 mt-2">
                 {freshKey!.capabilities.includes('widget') && (

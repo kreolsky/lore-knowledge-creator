@@ -55,7 +55,7 @@ export function InfoTab() {
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, [showToast, t]);
 
   useEffect(() => {
     load(false);

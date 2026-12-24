@@ -126,7 +126,11 @@ function readIndex(): Record<string, number> {
   try {
     const raw = localStorage.getItem(INDEX_KEY);
     const parsed: unknown = raw === null ? null : JSON.parse(raw);
-    return parsed !== null && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+    if (parsed === null || typeof parsed !== 'object') return {};
+    // WHY: anything but a number is an entry of another shape — read as missing, so the sweep
+    // takes its mirror; compared with the cutoff it would never count as old.
+    return Object.fromEntries(Object.entries(parsed as Record<string, unknown>)
+      .filter((entry): entry is [string, number] => typeof entry[1] === 'number'));
   } catch {
     return {};
   }
@@ -138,6 +142,17 @@ function writeIndex(index: Record<string, number>): void {
   } catch {
     // A full or disabled localStorage costs the sweeper, not the mirror.
   }
+}
+
+/** Detach and delete every mirror whose database name matches. Returns how many went. */
+async function deleteMirrors(matches: (name: string) => boolean, what: string): Promise<number> {
+  if (!hasIndexedDb() || typeof indexedDB.databases !== 'function') return 0;
+  await detachMatching(matches);
+  const names = (await indexedDB.databases())
+    .map(d => d.name)
+    .filter((n): n is string => typeof n === 'string' && n.startsWith(DB_PREFIX) && n !== PROBE_DB && matches(n));
+  await Promise.all(names.map(async (n) => { await bestEffort(clearDocument(n), what); forget(n); }));
+  return names.length;
 }
 
 let swept = false;
@@ -181,6 +196,7 @@ export function attachLocalDoc(projectId: string, entityId: string, ydoc: Y.Doc)
   const name = localDocDbName(projectId, entityId);
   if (name === null) return null;
   let persistence: IndexeddbPersistence | null = null;
+  let detached = false;
 
   // Stamp BEFORE sweeping, so the document being opened right now can never be swept.
   writeIndex({ ...readIndex(), [name]: Date.now() });
@@ -190,13 +206,23 @@ export function attachLocalDoc(projectId: string, entityId: string, ydoc: Y.Doc)
   }
 
   const whenReady = bestEffort(
-    indexedDbUsable().then((usable) => {
+    indexedDbUsable().then(async (usable) => {
+      if (detached) return;
       if (!usable) {
         console.error(`local document mirror: IndexedDB unavailable, ${name} will not be kept`);
         return;
       }
-      persistence = new IndexeddbPersistence(name, ydoc);
-      return persistence.whenSynced;
+      const opened = new IndexeddbPersistence(name, ydoc);
+      persistence = opened;
+      await opened.whenSynced;
+      // INVARIANT(data-loss): a mirror whose database another tab deleted stops at once.
+      // Why: the deletion closes this connection, and the provider then THROWS inside every
+      // keystroke's Y update — nothing is stored, and the editor's sync plugin dies with it.
+      opened.db?.addEventListener('versionchange', () => {
+        if (persistence !== opened) return;
+        persistence = null;
+        void bestEffort(opened.destroy(), 'stop after deletion');
+      });
     }),
     'load',
   );
@@ -206,6 +232,7 @@ export function attachLocalDoc(projectId: string, entityId: string, ydoc: Y.Doc)
     isOwnOrigin: (origin) => persistence !== null && origin === persistence,
     flush: () => (persistence === null ? Promise.resolve() : bestEffort(storeState(persistence, true), 'flush')),
     detach: async () => {
+      detached = true;
       liveMirrors.delete(name);
       if (persistence !== null) await bestEffort(persistence.destroy(), 'detach');
     },
@@ -243,35 +270,25 @@ export async function clearLocalDoc(projectId: string, entityId: string): Promis
  * (`" CONTROL-X- OUTAGE-B-DURING SECRET-DURING-OUTAGE"`).
  */
 export async function clearProjectLocalDocs(projectId: string): Promise<void> {
-  if (!hasIndexedDb() || typeof indexedDB.databases !== 'function') return;
   const ownerId = useAppStore.getState().currentUser?.user_id;
   // No user ⇒ the soft logout already ran clearAllLocalDocs; nothing of this project is left.
   if (!ownerId) return;
   const prefix = `${DB_PREFIX}${ownerId}:${projectId}:`;
-  await detachMatching(n => n.startsWith(prefix));
-  const dbs = await indexedDB.databases();
-  await Promise.all(
-    dbs
-      .map(d => d.name)
-      .filter((n): n is string => typeof n === 'string' && n.startsWith(prefix))
-      .map(async (n) => { await bestEffort(clearDocument(n), 'clear'); forget(n); }),
-  );
+  await deleteMirrors(n => n.startsWith(prefix), 'clear');
 }
 
 /**
- * Delete an entity's mirror without knowing its project — the bare `/docs/:id` route
- * learns the refusal before it ever learns which project the document belongs to.
+ * Delete the signed-in user's mirror of an entity without knowing its project — the bare
+ * `/docs/:id` route learns the refusal before it ever learns which project the document
+ * belongs to.
+ *
+ * WHY: only the current owner's copy — the refusal is about this user; copies of other
+ * users are purgeForeignLocalDocs' job.
  */
 export async function clearLocalDocsForEntity(entityId: string): Promise<void> {
-  if (!hasIndexedDb() || typeof indexedDB.databases !== 'function') return;
-  await detachMatching(n => n.endsWith(`:${entityId}`));
-  const dbs = await indexedDB.databases();
-  await Promise.all(
-    dbs
-      .map(d => d.name)
-      .filter((n): n is string => typeof n === 'string' && n.startsWith(DB_PREFIX) && n.endsWith(`:${entityId}`))
-      .map(async (n) => { await bestEffort(clearDocument(n), 'clear'); forget(n); }),
-  );
+  const ownerId = useAppStore.getState().currentUser?.user_id;
+  if (!ownerId) return;
+  await deleteMirrors(n => n.startsWith(`${DB_PREFIX}${ownerId}:`) && n.endsWith(`:${entityId}`), 'clear');
 }
 
 /**
@@ -279,16 +296,7 @@ export async function clearLocalDocsForEntity(entityId: string): Promise<void> {
  * the previous user's document text readable in the next session.
  */
 export async function clearAllLocalDocs(): Promise<void> {
-  if (!hasIndexedDb() || typeof indexedDB.databases !== 'function') return;
-  await detachMatching(() => true);
-  const dbs = await indexedDB.databases();
-  await Promise.all(
-    dbs
-      .map(d => d.name)
-      .filter((n): n is string => typeof n === 'string' && n.startsWith(DB_PREFIX) && n !== PROBE_DB)
-      .map(n => bestEffort(clearDocument(n), 'clear')),
-  );
-  writeIndex({});
+  await deleteMirrors(() => true, 'clear');
 }
 
 /**
@@ -296,14 +304,9 @@ export async function clearAllLocalDocs(): Promise<void> {
  * AuthGuard once per confirmed session, before any document can attach.
  */
 export async function purgeForeignLocalDocs(userId: string): Promise<void> {
-  if (!hasIndexedDb() || typeof indexedDB.databases !== 'function') return;
   const own = `${DB_PREFIX}${userId}:`;
-  const foreign = (n: string) => n.startsWith(DB_PREFIX) && n !== PROBE_DB && !n.startsWith(own);
-  await detachMatching(foreign);
-  const dbs = await indexedDB.databases();
-  const names = dbs.map(d => d.name).filter((n): n is string => typeof n === 'string' && foreign(n));
-  await Promise.all(names.map(async (n) => { await bestEffort(clearDocument(n), 'purge'); forget(n); }));
-  if (names.length > 0) console.warn(`[local-doc-persistence] dropped ${names.length} foreign mirrors`);
+  const dropped = await deleteMirrors(n => !n.startsWith(own), 'purge');
+  if (dropped > 0) console.warn(`[local-doc-persistence] dropped ${dropped} foreign mirrors`);
 }
 
 // INVARIANT(security): a soft logout deletes every mirror, or when the next confirmed

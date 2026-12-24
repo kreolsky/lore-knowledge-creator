@@ -74,8 +74,8 @@ const ADMIN_ONLY_SECTIONS: readonly {
   { tab: 'settings:models', icon: <Cpu size={14} />, labelKey: 'settingsModels', settingsTab: 'models', slot: 'top' },
   { tab: 'model-access', icon: <KeyRound size={14} />, labelKey: 'adminModelAccess', slot: 'top' },
   { tab: 'groups', icon: <UsersRound size={14} />, labelKey: 'adminGroups', slot: 'users' },
-  { tab: 'settings:search', icon: <Search size={14} />, labelKey: 'settingsSearch', settingsTab: 'search' },
   { tab: 'settings:agent', icon: <Bot size={14} />, labelKey: 'settingsAgent', settingsTab: 'agent' },
+  { tab: 'settings:search', icon: <Search size={14} />, labelKey: 'settingsSearch', settingsTab: 'search' },
   { tab: 'settings:memory', icon: <Brain size={14} />, labelKey: 'settingsMemory', settingsTab: 'memory' },
   { tab: 'settings:tools', icon: <Wrench size={14} />, labelKey: 'settingsTools', settingsTab: 'tools' },
   { tab: 'mcp-servers', icon: <Cable size={14} />, labelKey: 'adminMcpServers', scope: 'manager' },
@@ -490,7 +490,6 @@ export function AdminPage() {
 
   return (
     <SectionShell
-      tabs={[]}
       renderAside={renderAside}
       initialAsideWidth={initialAsideWidth}
       onAsideWidthChange={onAsideWidthChange}

@@ -157,9 +157,6 @@ export interface EventMap {
   // search field on every Cmd+F (fresh open AND repeat) — see FindReplacePanel.
   'open-find': { selection: string };
   'open-notes': { threadId?: string };
-  'highlight-note': { noteId: string };
-  'connect-note': { noteId: string };
-  'create-note-from-editor': { noteId: string };
 
   // ── Editor ──
   'show-link-suggestions': { pos: number; coords: { top: number; lineTop: number; left: number } | null; target: LinkTarget; labelPos?: number | null; revert: LinkRevert };
@@ -183,11 +180,6 @@ export interface EventMap {
   // ── Recording ──
   'start-recording': void;
   'stop-recording': void;
-  'voice-transcription-complete': { text: string; referenceId: string; editorView: EditorView };
-  'voice-transcription-error': { editorView: EditorView };
-
-  // ── Reference banner ──
-  'reset-reference-banner': void;
 
   // ── Image resolution ──
   'unresolved-image-ref': void;
@@ -198,6 +190,11 @@ export interface EventMap {
   // useReferenceEvents mutates the module Sets and emits this; the editor's
   // resolver (useEditorReferenceSync) re-probes the open document's text.
   'ref-links-invalidate': { reference_id: string };
+
+  // ── Lost project events ──
+  // The project socket reopened after a drop: every save event sent meanwhile is lost, so
+  // any text held in the browser may be outdated (useReferenceEvents drops them).
+  'project-ws-resync': void;
 
   // ── Quote into the chat ──
   // Fired by ChatClarifyPopover (a question on a fragment of an assistant message) and

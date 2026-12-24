@@ -30,13 +30,12 @@ class TestReembed:
             [{"content": "## Ref body\nText", "content_version": 0, "title": "Ref"}],
             [],   # no existing chunks → embed all
             None,
-            None,
         ])
         mock_db.query_raw = AsyncMock(return_value={"result": [{"status": "OK"}]})
         mock_get_db.return_value = mock_db
 
         await _reembed("ref", "ref1", "proj1")
-        assert mock_db.query.call_count == 4
+        assert mock_db.query.call_count == 3
         assert mock_db.query_raw.call_count == 1
 
 

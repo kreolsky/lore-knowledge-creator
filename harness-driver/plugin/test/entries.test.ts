@@ -6,7 +6,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { projectSessionEntries } from '../src/entries.ts'
+import { lightenReplay, projectSessionEntries, selectTurns } from '../src/entries.ts'
 import { mapEvent, newTurnMapState } from '../src/map.ts'
 
 function ev(seq: number, type: string, data?: any, surfaceOp?: any): any {
@@ -325,4 +325,41 @@ test('terminals: since_seq at the mint keeps the terminal alone; at the terminal
   assert.deepEqual(
     projectSessionEntries(log, 3.9, undefined, true).turns, [],
     'the consumer holds the turn closed — nothing to replay')
+})
+
+// TEST-WHY: contract — a halted turn has no end_seq on its row, so a filter by end_seq alone would drop its steps.
+test('selectTurns: requested ends, a halted turn by its anchor, always the open turn, the whole tail', () => {
+  const log = [1, 2, 3].flatMap((n) => [
+    ev(n * 10, 'turn/start', { turn: n }), toolCall(n * 10 + 1, `c${n}`, 'read', {}),
+    ev(n * 10 + 2, 'turn/end', { turn: n, reason: 'complete' }),
+  ])
+  const replay = projectSessionEntries([...log, ev(40, 'turn/start', { turn: 4 })])
+  const ends = (end: number[], anchor: number[]) =>
+    selectTurns(replay, { endSeqs: new Set(end), anchorSeqs: new Set(anchor) }).turns.map((t) => t.end_seq)
+  assert.deepEqual(ends([12], [31]), [12, 32, undefined])
+  assert.deepEqual(ends([], []), [undefined])
+  assert.equal(selectTurns(replay, { endSeqs: new Set(), anchorSeqs: new Set() }).tail_seq, 40)
+})
+
+// TEST-WHY: cross-process-contract — the browser rebuilds the tool lists from `tools_ref` + `tool_lists`, an attempt's stream is the only copy of text a reader saw, and dsh reads a message's missing usage from its stream.
+test('lightenReplay: one copy of a tool list, no stream on a message with usage, the rest untouched', () => {
+  const tools = [{ name: 'read' }]
+  const header = (seq: number) => ev(seq, 'request/header', { header: { config: { m: 1 }, tools }, reason: 'initial' })
+  const attempt = ev(4, 'assistant/attempt', { stream: [{ text: 'cut' }] })
+  const noUsage = ev(6, 'assistant/message', { message: { content: [] }, stream: [{ text: 'stopped' }] }, 'append')
+  const replay = projectSessionEntries([
+    ev(1, 'turn/start', { turn: 1 }), header(2), header(3), attempt,
+    ev(5, 'assistant/message', { message: { content: [] }, usage: { inputTokens: 1 }, stream: [{ text: 'hi' }] }, 'append'),
+    noUsage,
+  ])
+  const light = lightenReplay(replay)
+  const data = light.turns[0].frames.map((f) => f.data as any)
+  const [ref] = Object.keys(light.tool_lists!)
+  assert.deepEqual(light.tool_lists, { [ref]: tools })
+  assert.deepEqual(data[1], { header: { config: { m: 1 }, tools_ref: ref }, reason: 'initial' })
+  assert.equal(data[2].header.tools_ref, ref)
+  assert.deepEqual(data[3], attempt.data)
+  assert.deepEqual(data[4], { message: { content: [] }, usage: { inputTokens: 1 } })
+  assert.deepEqual(data[5], noUsage.data)
+  assert.deepEqual((replay.turns[0].frames[1].data as any).header.tools, tools)
 })

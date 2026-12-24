@@ -29,9 +29,9 @@ In the "Access" tab, "General access" section, you can publish a document by an 
 
 A published link pasted into a messenger (Telegram, WhatsApp, Slack, Discord, VK and others) unfolds into a card: the document's title, the start of its text and its first picture that the link can show (otherwise the Lore picture). An unpublished or deleted document gives a plain "Lore" card that reveals nothing about it. Messengers cache cards, so an already sent link updates only when the messenger asks again.
 
-A published [HTML page](help:html-pages) opens bare, without side panels; the link offers neither the subtree nor comments.
+A published [HTML page](help:html-pages) opens bare, without side panels; the link offers neither the subtree nor comments. If the page loads live data with someone's key, everyone with the link sees that data, but not the key.
 
-"Allow comments" on the link lets anyone holding it leave notes under a name of their choice and see every note on the document with its author's name; the text stays read-only (see [Notes](help:notes)). A guest's page updates as members edit and comment. Revoking the link, deleting or moving the document closes it for guests at once, and the guest's page says the connection is lost.
+"Allow comments" on the link lets anyone holding it leave notes under a name of their choice and see every note on the document with its author's name; the text stays read-only (see [Notes](help:notes)). A guest sees members' edits to the text and tables as they are made, whether or not comments are allowed; with comments allowed, new notes appear too. Revoking the link, deleting or moving the document closes it for guests at once, and the guest's page says the connection is lost.
 
 A reader of a published document or subtree changes the text width with Ctrl+Alt+[ and Ctrl+Alt+] (on macOS Control+Option+[ and ]); the width is remembered per publication in that browser.
 
@@ -66,7 +66,7 @@ In the "Access" tab, "Move to another project" section, a document with its whol
 In the "Settings" tab:
 
 - **Voice Recording** — where to save new recordings: into the current document or a specific one.
-- **Interface** — whether to show images in the references panel as a gallery of previews and whether to list notes and your chats in the "Links" tab (both for every member), and whether to play a sound when the agent finishes or asks for confirmation (for you only).
+- **Interface** — whether to show images in the references panel as a gallery of previews and whether to list notes in the "Links" tab (both for every member), and whether to play a sound when the agent finishes or asks for confirmation (for you only).
 - **Group access** — the project's groups and their levels (an owner in a group, or the administrator).
 - **Access** — members and invitations (project root only).
 

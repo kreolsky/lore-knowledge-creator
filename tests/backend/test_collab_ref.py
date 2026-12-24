@@ -29,7 +29,7 @@ class TestRefWsConnection:
         of the one remaining channel reports the same miss as an error message.)"""
         pid, _, _, admin_token, *_ = collab_ref_project
         with sync_app.websocket_connect(
-            project_collab_url(pid), cookies={"lore_session": admin_token}
+            project_collab_url(pid, admin_token), cookies={"lore_session": admin_token}
         ) as ws:
             join_collab_ws(ws, "nonexistent-ref")
             msg = json.loads(ws.receive_text())
@@ -43,7 +43,7 @@ class TestRefWsConnection:
         outsider_token = make_token("outsider-001", "outsider", "user")
         with pytest.raises(Exception):
             with sync_app.websocket_connect(
-                project_collab_url(pid), cookies={"lore_session": outsider_token}
+                project_collab_url(pid, outsider_token), cookies={"lore_session": outsider_token}
             ) as ws:
                 ws.receive_text()
 
@@ -62,7 +62,7 @@ class TestInvalidEntityType:
         rejection as an error message.)"""
         pid, _, _, admin_token, *_ = collab_ref_project
         with sync_app.websocket_connect(
-            project_collab_url(pid), cookies={"lore_session": admin_token}
+            project_collab_url(pid, admin_token), cookies={"lore_session": admin_token}
         ) as ws:
             join_collab_ws(ws, "some-id", entity_type="invalid")
             msg = json.loads(ws.receive_text())

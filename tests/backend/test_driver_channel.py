@@ -179,7 +179,7 @@ class FakeReplay:
     def reply(self, session_id: str, payload: dict) -> None:
         self.replies[session_id] = payload
 
-    async def __call__(self, session_id, line=None, since_seq=None):
+    async def __call__(self, session_id, line=None, since_seq=None, **_turns):
         self.calls.append({
             "session_id": session_id, "since_seq": since_seq,
         })
@@ -888,7 +888,7 @@ async def test_fetch_session_entries_since_seq_wire_shape(http_pool):
         def raise_for_status(self):
             pass
 
-        def json(self):
+        def json(self, **_kw):
             return {"turns": [{"frames": [], "end_seq": 9}], "tail_seq": 9}
 
     class _Client:

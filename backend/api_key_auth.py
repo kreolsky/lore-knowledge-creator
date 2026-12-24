@@ -98,7 +98,7 @@ async def resolve_api_key(
 
     Raises HTTPException(401/403/410/429) on any failure. Returns a ctx dict:
       {user_id, project_id, scope_root, key_id, key_label, capabilities,
-       auto_apply,
+       auto_apply, project_skills, internal,
        user, call_id, session_id}.
 
     `scope_root` = api_keys.document_id ('' = whole project, internal keys).
@@ -115,7 +115,7 @@ async def resolve_api_key(
     db = await get_db()
     rows = await db.query(
         "SELECT id, user_id, project_id, document_id, label, capabilities, "
-        "expires_at, auto_apply, internal FROM api_keys "
+        "expires_at, auto_apply, project_skills, internal FROM api_keys "
         "WHERE token_hash = $hash AND deleted_at IS NONE LIMIT 1",
         {"hash": token_hash},
     )
@@ -212,6 +212,8 @@ async def resolve_api_key(
         "key_label": key_label,
         "capabilities": capabilities,
         "auto_apply": key.get("auto_apply"),
+        # RAW like auto_apply: the skills resolver treats only an explicit True as granted.
+        "project_skills": key.get("project_skills"),
         # `internal` marks the key the dsh driver mints for itself. Read RAW (no bool
         # coercion) for the same reason as auto_apply above: a row predating the
         # field surfaces as None rather than being masked into a confident False.

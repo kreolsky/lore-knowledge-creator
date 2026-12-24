@@ -301,7 +301,6 @@ async def main():
             "email": u["email"],
             "password_hash": hash_secret(u["password"]),
             "role": u["role"],
-            "user_facts": "",
         })
         user_map[u["email"]] = uid
         print(f"  [+] User {u['email']} ({uid})")

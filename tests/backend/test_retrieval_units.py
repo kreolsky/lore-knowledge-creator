@@ -19,12 +19,13 @@ def _row(did: str, score: float, content: str = "text", **extra) -> dict:
     return {
         "id": f"c-{did}-{score}", "document_id": did, "heading": None,
         "content": content, "offset_start": 0, "offset_end": len(content),
-        "score": score, **extra,
+        "score": score, "content_version": 0, **extra,
     }
 
 
 def _meta(title: str = "T", *, is_reference: bool = False, is_memory: bool = False) -> dict:
-    return {"title": title, "is_reference": is_reference, "is_memory": is_memory}
+    return {"title": title, "is_reference": is_reference, "is_memory": is_memory,
+            "content_version": 0}
 
 
 # ─── _fetch_relevant_chunks (per-kind queries, scope pushdown) ───────────────

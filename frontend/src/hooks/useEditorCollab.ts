@@ -35,7 +35,7 @@ import type React from 'react';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import type { EditorView } from '@codemirror/view';
 import { Compartment } from '@codemirror/state';
-import { useTranslation } from '../i18n';
+import { useTranslation, type TranslationKey } from '../i18n';
 import { useAppStore } from '../store/app-store';
 import { setEntityHandle, getEntityHandle } from '../collab/active-handle-registry';
 import { publishHandle, releaseHandle, getActiveHandle, unmountView, type EditorRole } from '../editor/active-editor';
@@ -85,6 +85,15 @@ export interface UseEditorCollabResult {
   /** The machine is live for the entity being rendered — the editable/overlay gate. */
   liveForCurrent: boolean;
 }
+
+/** The persistent toast of each status that blocks editing. 'outdated' and 'user_changed'
+ *  end only with a reload (see ws-close-codes.ts); the overlay offers the button. */
+const STATUS_TOASTS: Partial<Record<WsStatus, { key: TranslationKey; type: 'warning' | 'error' }>> = {
+  reconnecting: { key: 'collabReconnecting', type: 'warning' },
+  offline: { key: 'collabStatus_offline', type: 'error' },
+  outdated: { key: 'collabOutdatedToast', type: 'warning' },
+  user_changed: { key: 'collabUserChangedToast', type: 'warning' },
+};
 
 export function useEditorCollab({
   editorViewRef,
@@ -147,16 +156,9 @@ export function useEditorCollab({
       switchPhase.apply({ type: 'lost' });
     }
     const { showToast, clearToast } = useAppStore.getState();
-    if (status === 'reconnecting') {
-      showToast(t('collabReconnecting'), 'warning', { persistent: true });
-      statusToastRef.current = true;
-    } else if (status === 'offline') {
-      showToast(t('collabStatus_offline'), 'error', { persistent: true });
-      statusToastRef.current = true;
-    } else if (status === 'outdated') {
-      // 4010: this tab predates the deployed collab protocol — only a reload fixes it
-      // (see ws-close-codes.ts). Persistent toast + the overlay's reload notice.
-      showToast(t('collabOutdatedToast'), 'warning', { persistent: true });
+    const toast = STATUS_TOASTS[status];
+    if (toast) {
+      showToast(t(toast.key), toast.type, { persistent: true });
       statusToastRef.current = true;
     } else if (status === 'connected') {
       // INVARIANT: clear the toast only when THIS handler raised one.
@@ -192,7 +194,7 @@ export function useEditorCollab({
   useEffect(() => {
     const grace = overlayGraceRef.current;
     if (!grace) return;
-    grace.update(collabStatus === 'connected' && liveForCurrent, collabStatus === 'offline' || collabStatus === 'outdated');
+    grace.update(collabStatus === 'connected' && liveForCurrent, ['offline', 'outdated', 'user_changed'].includes(collabStatus));
   }, [collabStatus, liveForCurrent]);
 
   useEffect(() => () => overlayGraceRef.current?.dispose(), []);
@@ -238,7 +240,7 @@ export function useEditorCollab({
         ...(scrollSnap ? [scrollSnap] : []),
       ],
     });
-  }, [activeItemId, liveForCurrent, snapshotPreview, viewEpoch]);
+  }, [activeItemId, liveForCurrent, snapshotPreview, viewEpoch, collabConnectionRef, editorViewRef]);
 
   // WHY: probe the symptom, not a hypothesis — "the page opened empty and a reload fixed
   // it" left no trace in telemetry, because entity-join looks identical whether content
@@ -352,6 +354,8 @@ export function useEditorCollab({
       flushPositionCache();
       // A checkpoint failure toasts in content-sync persist — swallowed here so
       // the rejection never escapes the teardown, leave still runs via .finally.
+      // WHY read at cleanup: the ref holds the latest checkpoint callback, not a DOM node.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
       void checkpointRef.current?.(leavingItem)
         .catch(() => {})
         .finally(() => {
@@ -361,7 +365,7 @@ export function useEditorCollab({
       editorViewRef.current = null;
       unmountView(prev ?? undefined);
     };
-  }, [activeItemId]);
+  }, [activeItemId, activeItemRef, checkpointRef, collabConnectionRef, editorViewRef]);
 
   return {
     collabStatus,

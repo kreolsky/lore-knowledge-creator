@@ -28,6 +28,9 @@ export type CollabEventKind =
   | 'edit-dead-doc'
   /** An edit could not go out because the socket was not open (once per entity per sync). */
   | 'edit-unsent'
+  | 'edit-unconfirmed'
+  /** The server refused an edit as too large; it stays in this browser only. */
+  | 'edit-refused'
   /** The editor still shows an empty document a few seconds after it was opened. */
   | 'view-empty';
 

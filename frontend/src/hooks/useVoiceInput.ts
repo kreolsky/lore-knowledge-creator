@@ -10,7 +10,7 @@
  * A) Cmd+D inline widget (voice widget active):
  *    recorder.onstop → handleVoiceRecording finds widget → sync upload to
  *    /references/upload-and-transcribe → on success: remove widget, insert text
- *    at cursor position, update reference → on error: remove widget, emit error
+ *    at cursor position, update reference → on error: remove widget, show an error toast
  *
  * B) Header REC button (no voice widget):
  *    recorder.onstop → handleVoiceRecording returns false → async fallback
@@ -21,7 +21,6 @@
 
 import { useCallback } from 'react';
 import { useAppStore } from '../store/app-store';
-import { emit } from '../events';
 import { t } from '../i18n';
 import { voiceWidgetField, voiceWidgetRemove } from '../components/editor/voice-widget';
 import { getEditorView } from '../editor/active-editor';
@@ -92,11 +91,9 @@ export function useVoiceInput() {
         const errorData = await res.json().catch(() => ({}));
         console.error('Voice transcription failed:', errorData);
         // Transcription failed — remove widget immediately, no retries. The backend may
-        // have created a reference (side-effect of save_upload); user feedback for the
-        // failure is surfaced by the voice-transcription-error listener
-        // (see useVoiceTranscriptionError) → toast.
+        // have created a reference (side-effect of save_upload).
         view.dispatch({ effects: voiceWidgetRemove.of(undefined) });
-        emit('voice-transcription-error', { editorView: view });
+        useAppStore.getState().showToast(t('voiceTranscriptionFailed'), 'error');
         return true;
       }
 
@@ -139,12 +136,11 @@ export function useVoiceInput() {
         updated_at: new Date().toISOString(),
       });
 
-      emit('voice-transcription-complete', { text, referenceId: refId, editorView: view });
       return true;
     } catch (err) {
       console.error('Voice input error:', err);
       view.dispatch({ effects: voiceWidgetRemove.of(undefined) });
-      emit('voice-transcription-error', { editorView: view });
+      useAppStore.getState().showToast(t('voiceTranscriptionFailed'), 'error');
       return true;
     }
   }, [updateReference]);

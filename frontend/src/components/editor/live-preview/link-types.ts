@@ -78,11 +78,9 @@ export interface LinkTypeEntry {
   recheck?(id: string): Promise<boolean | null>;
 }
 
-/** Open a note's thread from the editor: notes tab, card highlight, connector line. */
+/** Open a note's thread from the editor: notes tab, thread, connector line. */
 export function openNoteThread(id: string): void {
   emit('open-notes', { threadId: id });
-  setTimeout(() => emit('highlight-note', { noteId: id }), 100);
-  setTimeout(() => emit('connect-note', { noteId: id }), 200);
 }
 
 const REF: LinkTypeEntry = {

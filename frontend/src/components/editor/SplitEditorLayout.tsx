@@ -125,7 +125,8 @@ export function SplitEditorLayout({ document: doc, reference, table }: Props) {
           {reference ? (
             <Editor entity={reference} role="secondary" hideBanner />
           ) : (
-            <TableFocusView table={table!} hideBanner />
+            // WHY key: the view seeds its editor once per mount, so another table needs a new mount.
+            <TableFocusView key={table!.table_id} table={table!} hideBanner />
           )}
         </div>
       </div>

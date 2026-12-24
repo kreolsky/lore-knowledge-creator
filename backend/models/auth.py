@@ -9,6 +9,7 @@ from pydantic import (
     Field,
     StringConstraints,
     field_validator,
+    model_validator,
 )
 
 # A non-empty string, whitespace-stripped and length-bounded (used by api-key labels).
@@ -106,7 +107,6 @@ class RegisterRequest(BaseModel):
 
 
 class UpdateUser(BaseModel):
-    user_facts: str | None = None
     timezone: str | None = None
 
     @field_validator("timezone")
@@ -143,8 +143,16 @@ class VerifyPinRequest(BaseModel):
     pin: str
 
 
-class RenameApiKey(BaseModel):
-    label: StrippedStr
+class UpdateApiKey(BaseModel):
+    """PATCH body: each field is optional, an absent one stays as it is."""
+    label: StrippedStr | None = None
+    project_skills: bool | None = None
+
+    @model_validator(mode="after")
+    def _require_a_change(self) -> "UpdateApiKey":
+        if self.label is None and self.project_skills is None:
+            raise ValueError("nothing to change: send label or project_skills")
+        return self
 
 
 class CreateApiKey(BaseModel):
@@ -154,12 +162,14 @@ class CreateApiKey(BaseModel):
     this doc; agent = MCP/Tool-API sandboxed to this doc's subtree (document_id
     is the universal scope root — the issuing doc). auto_apply is meaningful
     only with the agent capability (the MCP gateway's per-key write ceiling,
-    read as a CEILING by the effective-apply computation).
+    read as a CEILING by the effective-apply computation). project_skills, agent
+    capability only too, serves the project's own skills to the key over MCP.
     """
     document_id: str
     label: str = ""
     capabilities: list[str] = Field(default=["widget"])
     auto_apply: bool = False
+    project_skills: bool = False
     # INVARIANT(security): a user-issued key never expires unless the caller explicitly asks
     # for a TTL. Why: the widget/mobile client stores its key once and has no
     # re-issue flow — a silent 90-day default turned working clients into
@@ -184,6 +194,7 @@ class ApiKeyResponse(BaseModel):
     document_id: str
     capabilities: list[str]
     auto_apply: bool = False
+    project_skills: bool = False
     created_at: str
     last_used_at: str | None
     expires_at: str | None = None

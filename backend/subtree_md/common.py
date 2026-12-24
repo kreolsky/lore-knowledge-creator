@@ -28,9 +28,8 @@ def _strip_dims(alt: str) -> str:
 
 
 async def _sub_async(pattern: re.Pattern, repl, text: str) -> str:
-    """regex.sub with an ASYNC repl — matches are awaited in order. Both users
-    (import embeds pull binaries, export embeds resolve rows) must stay
-    sequential: concurrent awaits contend on the shared Surreal connection."""
+    """regex.sub with an ASYNC repl — matches are awaited in order. Users: import
+    embeds (pull binaries) and export embeds (resolve rows)."""
     out: list[str] = []
     pos = 0
     for m in pattern.finditer(text):

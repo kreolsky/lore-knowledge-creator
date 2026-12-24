@@ -77,12 +77,15 @@ export function useReferenceUpload() {
     const ids = pendingIds.split(',');
     let delay = 3000;
     let timer: ReturnType<typeof setTimeout>;
+    let cancelled = false;
 
     const poll = async () => {
       let hasError = false;
       await Promise.all(ids.map(async (refId) => {
         try {
-          const ref = references.find(r => r.reference_id === refId);
+          // Read live: a poll outlives the render that scheduled it, and a stale row would
+          // re-apply an old status or content.
+          const ref = useAppStore.getState().references.find(r => r.reference_id === refId);
           if (!ref) return;
           const status = await apiClient.get(`/references/${refId}/status`);
           if (status.processing_status !== ref.processing_status) {
@@ -105,12 +108,17 @@ export function useReferenceUpload() {
       } else {
         delay = 3000;
       }
-      timer = setTimeout(poll, delay);
+      // WHY: applying a finished status re-runs this effect while the poll is still in flight;
+      // cleanup cannot clear a timer that is not set yet.
+      if (!cancelled) timer = setTimeout(poll, delay);
     };
 
     timer = setTimeout(poll, delay);
-    return () => clearTimeout(timer);
-  }, [pendingIds, isPublicShare]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [pendingIds, isPublicShare, updateReference, t]);
 
   const handleFileUpload = useCallback(async (file: File) => {
     if (!currentProject || !currentDocument) return;
@@ -144,7 +152,7 @@ export function useReferenceUpload() {
       useAppStore.getState().showToast(t('failedToUpload'), 'error');
       updateReference(tempId, { processing_status: 'error' });
     }
-  }, [currentProject, currentDocument]);
+  }, [currentProject, currentDocument, addReference, replaceReference, updateReference, t]);
 
   // Text import (any non-media, non-docx/pdf/table file — backend validates by content,
   // not extension) and DOCX/PDF imports differ only in this spec. DOCX/PDF are async: the

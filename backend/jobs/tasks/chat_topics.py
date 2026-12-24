@@ -81,7 +81,7 @@ CHAT_TOPICS_FREEZE_IDLE = timedelta(hours=24)
 # continuations, one budget a minute, instead of one burst.
 CHAT_TOPICS_RUN_CALLS = 6
 # Passes per run when posts collapse onto it mid-run (the call budget above is
-# shared across them); past it, the hourly sweep takes over.
+# shared across them); past it, the run's continuation takes over.
 CHAT_TOPICS_RERUNS = 3
 # The bench's rendering limits and answer budget (bench.py run_chunk): the assistant
 # text as (head, tail) — an answer's end carries how the topic ended.
@@ -630,6 +630,8 @@ async def chat_topics_pair_task(ctx, user_id: str, project_id: str) -> None:
     first: set[str] = set()
     run = new_run()
     dropped = 0
+    # A post consumed on the last pass is still owed one: the continuation runs it.
+    owed_pass = True
     for _ in range(CHAT_TOPICS_RERUNS):
         first |= await take_topics_first(ctx, user_id, project_id)
         dropped += await _pair_pass(db, ctx.get("redis"), user_id, project_id, run, first)
@@ -638,12 +640,13 @@ async def chat_topics_pair_task(ctx, user_id: str, project_id: str) -> None:
         # milliseconds wide; the hourly sweep reconciles it (see the INVARIANT
         # in recall._post_reconcile).
         if not await take_rerun(ctx):
+            owed_pass = False
             break
     # WHY all three: a spent budget or a deferred re-label means work remains; a saved toc and no
     # failed call mean the labeller is up — a down one must not loop every
     # minute, the hourly sweep retries it.
     spent = run["calls"] >= CHAT_TOPICS_RUN_CALLS or run["deferred"]
-    more = spent and run["saved"] > 0 and not run["failed"]
+    more = owed_pass or (spent and run["saved"] > 0 and not run["failed"])
     if more:
         # WHY re-mark: the priority ids were popped at this run's start; a budget
         # spent before they were all labelled must not demote the rest to

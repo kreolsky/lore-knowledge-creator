@@ -2,7 +2,8 @@
 
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { useUIStore, registerAppBridge, clearLastSavedBlobs, type EphemeralTab, type RememberedTab } from './ui-store';
+import { useUIStore, registerAppBridge, clearLastSavedBlobs, type RememberedTab } from './ui-store';
+import type { EphemeralTab } from './ui-store/documents-slice';
 
 interface AppCtx {
   currentUser: { user_id: string } | null;

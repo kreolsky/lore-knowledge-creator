@@ -131,8 +131,8 @@ async def _dead_project_ids(db: AsyncSurreal) -> list[str]:
 async def _tables_part(db: AsyncSurreal) -> tuple[list[dict], dict]:
     """Per-table stats + totals, serially over every INFO FOR DB table.
 
-    Serial queries, never gather — ONE shared WS connection multiplexes every
-    query, and gathered queries contend instead of overlapping.
+    Serial on purpose: these are full-table scans, and running them together
+    would put the whole load on the database at once.
     """
     infodb = await db.query("INFO FOR DB")
     blob = infodb[0] if isinstance(infodb, list) else infodb
@@ -201,8 +201,8 @@ async def get_storage(
     global _storage_cache, _storage_cache_at
     asked_at = time.monotonic()
     async with _storage_lock:  # INVARIANT: at most one measurement runs at a time; a waiter reuses its result.
-        # Why: each run is seconds of serial scans on the ONE shared DB connection —
-        # stacked runs contend with every other query instead of finishing sooner.
+        # Why: each run is seconds of full-table scans — a second one at the same time
+        # loads the database to repeat the same work.
         if _storage_cache is not None:
             age = time.monotonic() - _storage_cache_at
             if (not fresh and age < STORAGE_CACHE_TTL_S) or _storage_cache_at >= asked_at:

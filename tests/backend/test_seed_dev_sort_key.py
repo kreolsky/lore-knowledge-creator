@@ -51,7 +51,6 @@ async def test_seed_documents_carry_sort_key(test_db):
         "email": "admin@lore.app",
         "password_hash": hash_secret("x"),
         "role": "admin",
-        "user_facts": "",
     })
 
     try:

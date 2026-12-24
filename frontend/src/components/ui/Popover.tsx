@@ -49,7 +49,6 @@ export interface PopoverProps {
   rootClassName?: string;
   rootDataTheme?: string;
   keyboardNav?: boolean;
-  closeOnSelect?: boolean;
   disabled?: boolean;
   /** Item count for ↑/↓ + Enter bounds. Omit/0 ⇒ arrow/enter disabled. */
   itemCount?: number;
@@ -74,7 +73,6 @@ export function Popover({
   rootClassName = '',
   rootDataTheme,
   keyboardNav = true,
-  closeOnSelect = true,
   disabled = false,
   itemCount = 0,
   isItemDisabled,
@@ -154,9 +152,9 @@ export function Popover({
       if (disabledAt(activeIndex)) return;
       e.preventDefault();
       onEnter?.(activeIndex);
-      if (closeOnSelect) setOpen(false);
+      setOpen(false);
     }
-  }, [keyboardNav, itemCount, isItemDisabled, onEnter, closeOnSelect, setOpen, activeIndex]);
+  }, [keyboardNav, itemCount, isItemDisabled, onEnter, setOpen, activeIndex]);
 
   const triggerWithToggle = isValidElement(trigger)
     ? cloneElement(trigger as React.ReactElement<{ onClick?: (e: MouseEvent) => void }>, {

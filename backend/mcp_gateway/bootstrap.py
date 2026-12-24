@@ -17,35 +17,26 @@
 
 # ARCH: reuse ensure_agent_system_docs + load_agent_system_docs + render_subtree_section
 # (NOT build_agent_system_prompt — its bootstrap tier is agent-specific).
-# Rules render inline; skills are an id+title index (read on demand via
-# read_document); persona is omitted in v1 (a session concept).
+# Rules render inline; skills are names and descriptions (the text loads through
+# the skills extension or get_skill, see mcp_gateway/skills.py); persona is omitted in v1 (a session concept).
 """
 from __future__ import annotations
 
 import logging
 
-from agent_skills import shipped_skill_docs
-
 from db import fetch_one
+from mcp_gateway.skills import resolve_mcp_skills
 from scope import out_of_scope_detail, resolve_index_scope
 
 logger = logging.getLogger(__name__)
 
 # Bumped on a breaking change to the package shape. A harness may branch on it.
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 
 # v1 soft cap on the rendered rules blob. Exceeding it only logs a warning (no
 # truncation yet) — a project with a huge rules subtree would inflate every init
 # response; the warning surfaces it for operator review.
 _RULES_SOFT_CAP_BYTES = 32_768
-
-#: The shipped skills `init` surfaces RAW over MCP (name → raw markdown, read
-#: through agent_skills.shipped_skill_docs). A CODE constant, not a frontmatter
-#: flag: producing name/description fields would parse skill frontmatter in
-#: Lore, and that grammar belongs to the dsh plugin (agent_skills.py header) —
-#: the raw text carries both, so the list of WHAT to surface is the only
-#: decision left, and it rides the code beside the reader.
-MCP_SHIPPED_SKILLS = ("tasks",)
 
 # ─── Immutable bootstrap tier (code — the external agent cannot edit this) ────
 
@@ -63,10 +54,10 @@ SCOPE
   project root).
 - move_document with parent_id null lands under the scope root too (not the
   project root).
-- The project's rules and skills lie outside this key's scope: `skills_index` is
-  empty, and their documents cannot be read. A key on the project index works in
-  the whole project, so it gets the rules' text in `rules` and follows it; for
-  any other key `rules` is empty."""
+- The documents of the project's rules and skills lie outside this key's scope and
+  cannot be read. A key on the project index works in the whole project, so it
+  gets the rules' text in `rules` and follows it; for any other key `rules` is
+  empty. The skills this key may use are the ones in `skills`."""
 
 # ARCH: binary key model — the MCP surface has NO
 # proposal/confirmation step. A read-write key applies every write directly (each
@@ -96,7 +87,7 @@ never exceed their permissions.
 
 TOOL PROTOCOL
 - init                 — call once on connect to receive this package (rules,
-                         config indexes). Do not call it again.
+                         skill names). Do not call it again.
 - Read tools           — {{READ_TOOLS}}. These never mutate.
 - Mutating tools       — {{MUTATING_TOOLS}}.
 
@@ -112,12 +103,14 @@ WRITES APPLY DIRECTLY (no approval step)
   do not retry; you can still read.
 
 CONFIG (read on demand)
-- The Rules subtree is inlined below in this package. Skills are given as an
-  id+title index; read a node's content with read_document(document_id) when
-  you need it. Do not assume content you have not read.
-- A project using tasks (documents whose YAML header has `type: task`): read
-  `shipped_skills.tasks` from this package BEFORE next_task / claim_task, and
-  the schema document (next_task's schema_id) for the project's own rules.
+- The Rules subtree is inlined below in this package.
+- `skills` lists the working methods by name and description. Load the one that
+  matches BEFORE the work: as a skill, if your client loads skills from MCP
+  servers, otherwise with get_skill(name). Do not assume content you have not
+  read.
+- A project using tasks (documents whose YAML header has `type: task`): load the
+  `tasks` skill BEFORE next_task / claim_task, and read the schema document
+  (next_task's schema_id) for the project's own rules.
 - Ground every edit in real document content: read_document before edit_document
   so old_string is verbatim; never fabricate ids or content.
 
@@ -165,7 +158,7 @@ ERRORS
 """.rstrip()
 
 
-async def _served_tool_names() -> tuple[list[str], list[str]]:
+async def _served_tool_names(writable: bool = True) -> tuple[list[str], list[str]]:
     """Derive the (read, mutating) tool-name lists the gateway advertises via
     build_tool_list(), so the instructions tier can never drift from tools/list.
 
@@ -191,7 +184,7 @@ async def _served_tool_names() -> tuple[list[str], list[str]]:
     from mcp_gateway.schemas import build_tool_list, preview_extractor_visible
 
     names = [t.name for t in build_tool_list(
-        preview_visible=await preview_extractor_visible(),
+        preview_visible=await preview_extractor_visible(), writable=writable,
     )]
     mutating_effect = {e.name for e in mcp_entries() if e.mutating}
     mutating = [n for n in names if n in mutating_effect]
@@ -199,23 +192,25 @@ async def _served_tool_names() -> tuple[list[str], list[str]]:
     return read, mutating
 
 
-async def _render_bootstrap() -> str:
+async def _render_bootstrap(writable: bool = True) -> str:
     """Fill the {{READ_TOOLS}} / {{MUTATING_TOOLS}} sentinels with the tool names
     the gateway actually advertises (derived, never hand-copied — see INVARIANT).
     Rendered per call (never frozen at import) so the derived lists always reflect
     the live build_tool_list() surface (e.g. the preview_extractor gate)."""
-    read_tools, mutating_tools = await _served_tool_names()
+    read_tools, mutating_tools = await _served_tool_names(writable)
     return _GATEWAY_BOOTSTRAP_TEMPLATE.replace(
         "{{READ_TOOLS}}", ", ".join(read_tools),
     ).replace(
-        "{{MUTATING_TOOLS}}", ", ".join(mutating_tools),
+        "{{MUTATING_TOOLS}}", ", ".join(mutating_tools) or "none on this key",
     )
 
 
-async def _build_instructions(scope_root: str, root_title: str) -> str:
+async def _build_instructions(
+    scope_root: str, root_title: str, *, writable: bool = True,
+) -> str:
     """Render the instructions tier. Scoped keys additionally get a SCOPE section
     (the out-of-scope 403 is retained by decision — F1)."""
-    text = await _render_bootstrap()
+    text = await _render_bootstrap(writable)
     if not scope_root:
         return text
     scope_section = (
@@ -228,17 +223,16 @@ async def _build_instructions(scope_root: str, root_title: str) -> str:
 
 
 async def _config_docs(project_id: str, scope_root: str) -> dict:
-    """The project's agent-config documents init may show this key: all of them for a
-    whole-project key, the rules alone for a key on the project index, none for a key on
-    an ordinary subtree.
+    """The project's rules for a whole-project key and for a key on the project index;
+    nothing for a key on an ordinary subtree.
 
-    # INVARIANT(security): init hands a key on an ordinary subtree no text or title of the
-    # config tree, and a key on the project index its rules only.
-    # Why: the config tree is outside both scopes and read_document refuses it with 403 —
+    # INVARIANT(security): a key on an ordinary subtree receives nothing from the config tree,
+    # except skills, with `project_skills` true, through the resolver (mcp_gateway/skills.py).
+    # Why: rules and personas stay closed — the config tree is outside the scope and read_document refuses it with 403 —
     # inlined here, a subtree key receives documents it may not read. An index key stands
     # for the whole project: only the project's owner mints one, and the rules bind whoever
-    # works in the whole project, so it gets their text from init and nowhere else. A
-    # skill index would be ids that key can never open.
+    # works in the whole project, so it gets their text from init and nowhere else. Skills
+    # are the one exception a person makes, per key, with the switch.
     """
     from agent_config import ensure_agent_system_docs, load_agent_system_docs
 
@@ -248,8 +242,6 @@ async def _config_docs(project_id: str, scope_root: str) -> dict:
     # duplicates the skeleton.
     await ensure_agent_system_docs(project_id)
     docs = await load_agent_system_docs(project_id)
-    if not scope_root:
-        return docs
     return {key: docs.get(key) for key in ("rules_folder", "rules_children")}
 
 
@@ -257,7 +249,7 @@ async def build_init_package(ctx: dict) -> dict:
     """Assemble the tiered init package for the authenticated agent's project.
 
     ensure → load the .lore/system config subtree → render rules inline, skills
-    as an index, persona omitted (v1).
+    as names and descriptions, persona omitted (v1).
     """
     from agent_config import render_subtree_section
 
@@ -276,31 +268,6 @@ async def build_init_package(ctx: dict) -> dict:
             "MCP init rules subtree is large (%d bytes > soft cap %d) for project %s",
             len(rules_text.encode("utf-8")), _RULES_SOFT_CAP_BYTES, project_id,
         )
-
-    def _index(folder_key: str, child_key: str) -> list[dict]:
-        """document_id+title pointers for read-on-demand. The FOLDER node leads (so a fresh
-        project still has a reachable node), followed by every descendant child."""
-        entries: list[dict] = []
-        folder = docs.get(folder_key)
-        if isinstance(folder, dict) and folder.get("id"):
-            entries.append({"document_id": folder.get("id"), "title": folder.get("title") or ""})
-        for c in (docs.get(child_key) or []):
-            if isinstance(c, dict):
-                entries.append({"document_id": c.get("id"), "title": c.get("title") or ""})
-        return entries
-
-    def _shipped_skills() -> dict[str, str]:
-        """The RAW markdown of the MCP-shipped skills, keyed by name — read
-        through agent_skills.shipped_skill_docs (matched by its stable
-        `shipped:skill_<name>` location marker), never parsed here. A name
-        whose file is absent (a half deploy) is simply not served: init must
-        not 500 over content the code constant outlived."""
-        by_location = {d["location"]: d["content"] for d in shipped_skill_docs()}
-        return {
-            name: by_location[f"shipped:skill_{name}"]
-            for name in MCP_SHIPPED_SKILLS
-            if f"shipped:skill_{name}" in by_location
-        }
 
     project = await fetch_one("projects", project_id)
     # Binary key model: reinterpret api_keys.auto_apply
@@ -323,11 +290,14 @@ async def build_init_package(ctx: dict) -> dict:
         "acting_user": {"user_id": user["user_id"], "name": user.get("name") or ""},
         "instructions": await _build_instructions(
             scope_root, scope_info["root_title"] if scope_info else "",
+            writable=writable,
         ),
         "rules": rules_text,
         "persona": None,  # v1: a session concept, omitted.
-        "skills_index": _index("skills_folder", "skills_children"),
-        "shipped_skills": _shipped_skills(),
+        "skills": [
+            {"name": s.name, "description": s.description}
+            for s in (await resolve_mcp_skills(ctx)).values()
+        ],
         "capabilities": {
             # writable: True = read-write key, False = read-only (was apply_mode).
             "writable": writable,
@@ -348,4 +318,4 @@ async def build_init_package(ctx: dict) -> dict:
     }
 
 
-__all__ = ["MCP_SHIPPED_SKILLS", "PROTOCOL_VERSION", "build_init_package"]
+__all__ = ["PROTOCOL_VERSION", "build_init_package"]

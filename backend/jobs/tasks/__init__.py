@@ -54,6 +54,7 @@ from jobs.tasks.telemetry import (
 )
 from jobs.tasks.thinning import _flush_thin_deletes, thin_auto_checkpoints_task
 from jobs.tasks.thumbnails import thumbnail_task
+from jobs.tasks.vector_purge import purge_document_chunks_task
 from jobs.tasks.widget_extract import widget_extract_task
 
 __all__ = [
@@ -80,6 +81,8 @@ __all__ = [
     "chat_topics_sweep_task",
     # thumbnails
     "thumbnail_task",
+    # surplus document chunks
+    "purge_document_chunks_task",
     # Lore guide
     "help_seed_task",
     "help_sweep_task",

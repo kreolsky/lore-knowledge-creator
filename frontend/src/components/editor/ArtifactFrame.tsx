@@ -10,6 +10,9 @@
  * into the error state), while a successful one only replaces the URL the next
  * reload uses — a page keeps its own state between edits.
  *
+ * Live data (`lore.query` in the page) runs through usePageLiveData; its refusals
+ * are drawn here, in a line above the frame.
+ *
  * Error states are distinct from loading and from each other: hosting not
  * configured (ARTIFACT_ORIGIN unset), load failed, and navigated (the guard).
  */
@@ -19,6 +22,7 @@ import type * as Y from 'yjs';
 import { HttpError } from '../../api/client';
 import { Button } from '../ui';
 import { useTranslation } from '../../i18n';
+import { usePageLiveData, type RunPageQuery } from './usePageLiveData';
 
 export interface ArtifactUrl {
   url: string;
@@ -43,11 +47,13 @@ function isUnconfigured(err: unknown): boolean {
 interface ArtifactFrameProps {
   /** Mints a signed URL. Must be referentially stable per document (useCallback). */
   fetchUrl: () => Promise<ArtifactUrl>;
+  /** Runs one of the page's declared queries. Referentially stable, like `fetchUrl`. */
+  runQuery: RunPageQuery;
   /** Bumped on every content change; each bump reloads the page after the debounce. */
   changeSeq: number;
 }
 
-export function ArtifactFrame({ fetchUrl, changeSeq }: ArtifactFrameProps) {
+export function ArtifactFrame({ fetchUrl, runQuery, changeSeq }: ArtifactFrameProps) {
   const { t } = useTranslation();
   const [state, setState] = useState<FrameState>({ kind: 'loading' });
   const [reloadSeq, setReloadSeq] = useState(0);
@@ -55,6 +61,7 @@ export function ArtifactFrame({ fetchUrl, changeSeq }: ArtifactFrameProps) {
   // self-hosted /lib/ bundles) can take seconds, so the spinner stays over the
   // frame until its first load event.
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+  const { connect, disconnect, notices } = usePageLiveData(runQuery);
   const navigatedRef = useRef(false);
   // Load events seen by the CURRENT iframe element, keyed by its URL (the element is
   // keyed by URL too, so a late event from a replaced element never counts here).
@@ -102,15 +109,25 @@ export function ArtifactFrame({ fetchUrl, changeSeq }: ArtifactFrameProps) {
     return () => clearTimeout(timer);
   }, [changeSeq]);
 
+  // A replaced or dropped iframe takes its port, its running queries and notices with it.
+  const frameUrl = state.kind === 'ready' ? state.url : null;
+  useEffect(() => disconnect, [frameUrl, disconnect]);
+
   // INVARIANT(security): any load of the iframe after its first one drops the frame.
   // Why: nothing (no CSP directive, no sandbox flag) stops a frame navigating itself,
   // so a foreign or injected page could draw a fake Lore login inside the window and
   // send the input away. The served page loads exactly once per URL; a second load is
   // a navigation (or reload) the page did on its own.
-  const handleLoad = (url: string) => {
+  const handleLoad = (url: string, frame: Window | null) => {
     if (loadsRef.current.url !== url) return;
     loadsRef.current.count += 1;
-    if (loadsRef.current.count === 1) setLoadedUrl(url);
+    if (loadsRef.current.count === 1) {
+      setLoadedUrl(url);
+      // INVARIANT(security): the port goes to the FIRST load only.
+      // Why: it belongs to the page Lore served; a document the frame navigated to
+      // later must not be able to ask for the page's data.
+      if (frame) connect(frame);
+    }
     if (loadsRef.current.count > 1) {
       navigatedRef.current = true;
       setState({ kind: 'error', reason: 'navigated' });
@@ -124,7 +141,19 @@ export function ArtifactFrame({ fetchUrl, changeSeq }: ArtifactFrameProps) {
   };
 
   return (
-    <div className="relative h-full w-full min-h-0">
+    <div className="flex flex-col h-full w-full min-h-0">
+      {notices.map(({ key, params }) => (
+        <div
+          key={`${key}:${params?.status ?? ''}`}
+          role="status"
+          data-page-data-notice={key}
+          className="flex items-start gap-1.5 px-3 py-1.5 border-b border-border bg-surface2 text-ui-sm text-text"
+        >
+          <AlertCircle size={14} className="mt-px shrink-0 text-text-dim" />
+          <span>{t(key, params)}</span>
+        </div>
+      ))}
+      <div className="relative flex-1 min-h-0">
           {state.kind === 'ready' && (
             <iframe
               key={state.url}
@@ -133,7 +162,7 @@ export function ArtifactFrame({ fetchUrl, changeSeq }: ArtifactFrameProps) {
               sandbox="allow-scripts allow-downloads"
               referrerPolicy="no-referrer"
               className="absolute inset-0 w-full h-full border-0"
-              onLoad={() => handleLoad(state.url)}
+              onLoad={e => handleLoad(state.url, e.currentTarget.contentWindow)}
             />
           )}
           {(state.kind === 'loading' || (state.kind === 'ready' && loadedUrl !== state.url)) && (
@@ -155,6 +184,7 @@ export function ArtifactFrame({ fetchUrl, changeSeq }: ArtifactFrameProps) {
               </div>
             </div>
           )}
+      </div>
     </div>
   );
 }

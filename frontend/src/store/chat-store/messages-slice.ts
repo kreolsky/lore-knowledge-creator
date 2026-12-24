@@ -411,7 +411,7 @@ export function createMessagesSlice(set: Set, get: Get): MessagesSlice {
       // are the scope discriminator here.
       await loadMessagesFor(sessionId, {
         activeSessionId: () => get().activeSessionId,
-        onRows: (rows, inbox) => seatSessionRows(get, set, sessionId, rows, inbox),
+        onRows: reply => seatSessionRows(get, set, sessionId, reply),
         onLoaded: messages => {
           // INVARIANT: a stale terminal must NEVER touch chatScopeLoading — the gate is
           // owned by whichever request still holds the current scope. Why: when leaving a

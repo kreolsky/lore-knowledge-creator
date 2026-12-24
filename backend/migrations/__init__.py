@@ -38,6 +38,5 @@ async def seed_admin() -> None:
         "email": email,
         "password_hash": hash_secret(password),
         "role": "admin",
-        "user_facts": "",
     })
     print(f"[seed] Created admin user: {username}")

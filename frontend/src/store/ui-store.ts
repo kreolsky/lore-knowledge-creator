@@ -25,11 +25,11 @@ import type { ColorOverrides, ThemeName } from '../theme/color-tokens';
 import type { SoundChoice } from '../utils/sound-presets';
 import { createThemeSlice, type GlobalPrefs, type AdminSectionTab, type CabinetSectionTab } from './ui-store/theme-slice';
 export type { AdminSectionTab, CabinetSectionTab };
-import { createDocumentsSlice, DEFAULT_DOC_STATE, ORPHAN_KEY, readRefOpenMode, repairStoredTab, showsBothPanes } from './ui-store/documents-slice';
-import type { DocumentUIState, EphemeralTab, MainEntity, RefOpenMode, RememberedTab, RightTab, TabOverlay } from './ui-store/documents-slice';
+import { createDocumentsSlice, DEFAULT_DOC_STATE, ORPHAN_KEY, repairStoredTab } from './ui-store/documents-slice';
+import type { DocumentUIState, MainEntity, RefOpenMode, RememberedTab, RightTab, TabOverlay } from './ui-store/documents-slice';
 
-export { DEFAULT_DOC_STATE, ORPHAN_KEY, readRefOpenMode, showsBothPanes };
-export type { RightTab, RememberedTab, EphemeralTab, MainEntity, DocumentUIState, RefOpenMode, TabOverlay };
+export { DEFAULT_DOC_STATE, ORPHAN_KEY };
+export type { RightTab, RememberedTab, MainEntity, DocumentUIState, RefOpenMode, TabOverlay };
 
 /** The left tab: the doc tree, the table of contents, or chat mode (the chat list). */
 export type SidebarTab = 'docs' | 'toc' | 'chats';
@@ -360,7 +360,6 @@ export interface UIState {
   clearTabOverlay: () => void;
   setMainEntity: (docId: string, entity: MainEntity) => void;
   getActiveDocState: () => DocumentUIState;
-  getDocState: (docId: string | null | undefined) => DocumentUIState;
   removeDocState: (docId: string) => void;
   removeDocStates: (docIds: string[]) => void;
   setDocumentPosition: (docId: string, pos: EditorPosition) => void;
@@ -383,7 +382,6 @@ export interface UIState {
   setChatSortByProximity: (docId: string, value: boolean) => void;
   getChatSortByProximity: (docId: string | null | undefined) => boolean;
   setSplitRatio: (ratio: number) => void;
-  getSplitRatio: () => number;
   setShowArchived: (showArchived: boolean) => void;
   setSidebarPinned: (pinned: boolean) => void;
   setChatsSidebarPinned: (pinned: boolean) => void;

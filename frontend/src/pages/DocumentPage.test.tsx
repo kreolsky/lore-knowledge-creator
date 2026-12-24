@@ -36,7 +36,6 @@ const appState: Record<string, unknown> = {
   documents: [] as Array<Record<string, unknown>>,
   currentReference: null,
   currentTable: null,
-  previewDocument: null,
   snapshotPreview: null,
   setCurrentDocument: vi.fn(),
   setCurrentProject: vi.fn(),
@@ -158,7 +157,6 @@ beforeEach(() => {
   appState.documents = [];
   appState.currentReference = null;
   appState.currentTable = null;
-  appState.previewDocument = null;
   appState.snapshotPreview = null;
   Object.keys(docStates).forEach((k) => delete docStates[k]);
   uiGetState.projectPrefsLoaded = false;

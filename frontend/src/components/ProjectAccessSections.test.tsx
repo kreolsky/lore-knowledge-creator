@@ -49,7 +49,7 @@ let appState: Record<string, unknown>;
 
 import type { Audience, Project } from '../types';
 
-const OWNER = { user_id: 'u1', name: 'Owen', email: 'owen@x.test', role: 'user' as const, has_pin: false, user_facts: '' };
+const OWNER = { user_id: 'u1', name: 'Owen', email: 'owen@x.test', role: 'user' as const, has_pin: false };
 const ADMIN = { ...OWNER, user_id: 'a1', role: 'admin' as const, is_admin: true, can_manage_users: true, can_publish_project: true };
 
 const row = (subject: string, access_level: Audience['access_level']): Audience => ({ subject, access_level });

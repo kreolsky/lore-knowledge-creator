@@ -27,7 +27,7 @@ async def owner_user(test_db):
     await test_db.query("DELETE type::record('users', $id)", {"id": uid})
     await create_record("users", uid, {
         "name": "owner", "email": "owner@san.com",
-        "password_hash": hash_secret("pw"), "role": "user", "user_facts": "",
+        "password_hash": hash_secret("pw"), "role": "user",
     })
     token = make_token(uid, "owner", "user", "owner@san.com")
     yield uid, token
@@ -41,7 +41,7 @@ async def stranger_user(test_db):
     await test_db.query("DELETE type::record('users', $id)", {"id": uid})
     await create_record("users", uid, {
         "name": "stranger", "email": "stranger@san.com",
-        "password_hash": hash_secret("pw"), "role": "user", "user_facts": "",
+        "password_hash": hash_secret("pw"), "role": "user",
     })
     token = make_token(uid, "stranger", "user", "stranger@san.com")
     yield uid, token

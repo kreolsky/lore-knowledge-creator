@@ -22,7 +22,7 @@ async def locked_doc_ids(user_id: str) -> set[str]:
     """The user's locked-page id set; empty when the field is NONE/missing.
 
     ONE fetch per call (the search filter holds the set for the whole hit
-    list, never per hit — the no-gather rule on the shared Surreal conn).
+    list, never per hit).
     Ids are stored and compared as plain string ids (the shape search hits
     and tool args carry, i.e. meta::id form).
     """

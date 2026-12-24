@@ -20,6 +20,7 @@ from driver.timeline import (
     fetch_child_entries,
 )
 from fastapi import Depends, HTTPException
+from json_off_loop import json_response
 from surrealdb import AsyncSurreal
 from tiers import require_tier
 
@@ -137,7 +138,7 @@ async def get_child_entries(
         raise HTTPException(status_code=404, detail="Chat session not found")
     try:
         lineage, _ = log_lineage(session, session_id)
-        return await fetch_child_entries(lineage, child_id)
+        return await json_response(await fetch_child_entries(lineage, child_id))
     except DriverChildRefused as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
     except DriverTimelineUnavailable as exc:

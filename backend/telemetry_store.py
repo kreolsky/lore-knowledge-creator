@@ -1,9 +1,11 @@
 """Shared insert path for telemetry_event rows.
 
 # SYSTEM: telemetry — append-only diagnostics channel (collab reconnects, perf/lag).
-# ARCH: one batched INSERT per call (single round-trip). Both the REST route
-#       (routes/telemetry.py) and the backend correlation producer (collab session
-#       reap) write through here so the wire shape never drifts.
+# ARCH: rows are buffered in process and written by one batched INSERT per
+#       FLUSH_INTERVAL_S (sooner at FLUSH_ROWS), so diagnostics do not cost a commit per
+#       event. Every producer (the REST route, the collab reap, the agent-tool decorator)
+#       writes through here so the wire shape never drifts. Each process flushes its own
+#       buffer on a normal stop; a hard crash loses at most the buffered rows.
 
 INVARIANT: append-only — this module only ever INSERTs diagnostics rows; it never
 mutates application state. Why: telemetry must be safe to drop/clamp and must never
@@ -12,16 +14,24 @@ be able to corrupt or 500 a real request path.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+from datetime import datetime, timezone
 
 from db import get_db
 
 logger = logging.getLogger(__name__)
 
-# INVARIANT(corruption): never gather these INSERTs with other Surreal queries — surrealdb-py
-# multiplexes one WS connection; concurrent queries contend. A single batched INSERT
-# is one round-trip. Why: backend.md "no gather on shared Surreal conn".
+FLUSH_INTERVAL_S = 30.0
+# Both the early-flush trigger and the most rows one INSERT carries.
+FLUSH_ROWS = 500
+# Reached only while an INSERT hangs; rows past it are dropped and logged.
+MAX_BUFFERED_ROWS = 5000
+
+_buffer: list[dict] = []
+_flush_timer: asyncio.TimerHandle | None = None
+_flush_task: asyncio.Task[None] | None = None
 
 # Per-event detail cap shared by EVERY producer (REST ingest, collab reap, the
 # @track_agent_tool decorator). Lives here — the leaf imported by all of them — so the
@@ -103,16 +113,87 @@ def clamp_detail(detail: dict) -> dict:
 
 
 async def record_telemetry_events(rows: list[dict]) -> int:
-    """Insert telemetry rows in ONE batched INSERT. Returns the count attempted.
+    """Buffer telemetry rows for the next batched INSERT. Returns the count buffered.
 
     Each row is a dict with: category, kind, user_id, optional project_id/entity_id/
-    client_ts, and a `detail` object. created_at is filled by the schema DEFAULT.
-    Surfaces SurrealError (surrealdb 2.0 strict errors) — callers decide whether to
-    swallow; the REST route swallows (diagnostics must never 500), the reap producer
-    logs-and-continues.
+    client_ts, and a `detail` object. A returned count is not a write: an INSERT that
+    fails later is logged by the flush, never raised to the producer.
     """
-    if not rows:
-        return 0
-    db = await get_db()
-    await db.query("INSERT INTO telemetry_event $rows", {"rows": rows}, site="telemetry_insert")
-    return len(rows)
+    accepted = rows[:max(0, MAX_BUFFERED_ROWS - len(_buffer))]
+    if len(accepted) < len(rows):
+        logger.warning("telemetry buffer full: dropped %d rows", len(rows) - len(accepted))
+    # WHY stamped here: the schema DEFAULT would give every buffered row the flush time
+    # and break incident timelines.
+    now = datetime.now(timezone.utc)
+    _buffer.extend({**row, "created_at": now} for row in accepted)
+    _schedule_flush()
+    return len(accepted)
+
+
+async def flush_telemetry() -> None:
+    """Write every buffered row, awaiting a flush already in flight. Never raises on a DB error."""
+    while _buffer or _flush_running():
+        if not _flush_running():
+            _start_flush()
+        await _flush_task
+
+
+def _flush_running() -> bool:
+    return _flush_task is not None and not _flush_task.done()
+
+
+def _schedule_flush() -> None:
+    """Arm the next flush: now at FLUSH_ROWS, else one timer. A running flush re-arms when done."""
+    global _flush_timer
+    if not _buffer or _flush_running():
+        return
+    if len(_buffer) >= FLUSH_ROWS:
+        _start_flush()
+    elif _flush_timer is None:
+        _flush_timer = asyncio.get_running_loop().call_later(FLUSH_INTERVAL_S, _start_flush)
+
+
+def _start_flush() -> None:
+    global _flush_task
+    _cancel_timer()
+    _flush_task = asyncio.create_task(_write_batch())
+    _flush_task.add_done_callback(lambda _: _schedule_flush())
+
+
+def _cancel_timer() -> None:
+    global _flush_timer
+    if _flush_timer is not None:
+        _flush_timer.cancel()
+        _flush_timer = None
+
+
+async def _write_batch() -> None:
+    """INSERT the oldest FLUSH_ROWS rows; what cannot be written is dropped and logged."""
+    rows = _buffer[:FLUSH_ROWS]
+    del _buffer[:FLUSH_ROWS]
+    await _insert_rows(rows)
+
+
+async def _insert_rows(rows: list[dict]) -> None:
+    try:
+        db = await get_db()
+        await db.query("INSERT INTO telemetry_event $rows", {"rows": rows}, site="telemetry_insert")
+    except Exception as e:
+        # WHY split: a client can send a value the SDK cannot encode (a lone surrogate, an
+        # int past 64 bits, deep nesting), and it must not take other people's rows with it.
+        # Encoding fails before anything is sent, so re-inserting cannot double a row; any
+        # other error may have been delivered and is never re-issued.
+        if isinstance(e, (ValueError, RecursionError)) and len(rows) > 1:
+            middle = len(rows) // 2
+            await _insert_rows(rows[:middle])
+            await _insert_rows(rows[middle:])
+            return
+        logger.warning("telemetry insert failed (dropped %d rows)", len(rows), exc_info=True)
+
+
+def reset_for_test() -> None:
+    """Drop buffered rows and the armed flush (tests only)."""
+    global _flush_task
+    _buffer.clear()
+    _cancel_timer()
+    _flush_task = None

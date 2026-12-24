@@ -10,6 +10,7 @@ from chat_sessions.create import cap_anchor_quote
 from chat_sessions.note_events import broadcast_doc_id, fire_note_emit
 from chat_sessions.serialize import build_session_ref_map, serialize_session
 from fastapi import Depends, HTTPException, Query
+from json_off_loop import json_response
 from note_anchors import relpos_from_wire
 from surrealdb import AsyncSurreal
 
@@ -163,7 +164,6 @@ _MESSAGE_LIST_SELECT = (
 
 async def load_session_messages(
     db, session: dict, session_id: str, *, limit: int = 200, offset: int = 0,
-    tail: bool = False,
 ) -> list[dict]:
     """Fetch + serialize a session's messages: the images-omitting projection
     and author-name resolution.
@@ -172,24 +172,29 @@ async def load_session_messages(
     sessions→messages waterfall) so both paths agree on projection + shape. Pure
     read: the projection is written only by the live reducer (see list_messages).
 
-    tail=True (notes) anchors the window at the NEWEST row: the query flips to
+    An AI chat loads ALL its rows.
+    # INVARIANT(data-loss): an AI chat is never cut to a window.
+    # Why: branches need every parent row, and a front window showed a chat longer than
+    # `limit` without its newest messages, so the next send continued from an old one.
+
+    A note thread is paged, the window anchored at the NEWEST row: the query flips to
     DESC and the rows are reversed back to ASC before serialization, so
     offset=0 serves the newest `limit` rows and a growing offset pages
     BACKWARD toward the head. Why: a front-anchored window on a thread longer
     than `limit` silently hides the newest rows — and everything that parents
     onto "the last loaded row" (note replies) would parent onto the wrong tail.
     Notes have no agent timeline, so the offset>0 refusal in _attach_timeline
-    never applies to them (the is_note early-return precedes it); AI chats keep
-    the front anchor.
+    never applies to them (the is_note early-return precedes it).
     """
-    order = "DESC" if tail else "ASC"
+    paged = session.get("is_note") is True
+    window = "DESC LIMIT $limit START $offset" if paged else "ASC"
     rows = await db.query(
         _MESSAGE_LIST_SELECT + " WHERE chat_id = $cid AND deleted_at IS NONE "
-        f"ORDER BY created_at {order} LIMIT $limit START $offset",
+        f"ORDER BY created_at {window}",
         {"cid": session_id, "limit": limit, "offset": offset},
         site="chat",
     ) or []
-    if tail:
+    if paged:
         rows.reverse()
     author_names = await _resolve_author_names(db, session, rows)
     out = [_serialize_message(r, session, author_names) for r in rows]
@@ -217,17 +222,16 @@ async def list_messages(
     `{messages, queue, queue_seq}`: the live dsh agent's next-turn inbox and
     the seq that snapshot includes (empty/None for a note chat).
 
-    Pagination anchors differ by kind: AI chats are front-anchored (oldest
-    first, offset>0 refused — the timeline cannot resolve mid-thread); note
+    An AI chat returns every row, oldest first (`limit` does not apply, offset>0 is
+    refused — the timeline cannot resolve mid-thread); note
     threads are TAIL-anchored (offset=0 serves the newest page, offset pages
     toward the head) so a long note never hides its newest rows."""
     session = await _require_session_access(session_id, user)
     out = await load_session_messages(
         db, session, session_id, limit=limit, offset=offset,
-        tail=session.get("is_note") is True,
     )
     queue = await _attach_timeline(session, session_id, out, offset=offset)
-    return {"messages": out, **queue}
+    return await json_response({"messages": out, **queue})
 
 
 @router.get("/sessions/{session_id}/messages/{message_id}/images")

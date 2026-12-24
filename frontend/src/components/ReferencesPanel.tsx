@@ -37,6 +37,7 @@ import { TableBadge } from './references/TableBadge';
 import { ImageGallery } from './references/ImageGallery';
 import { RefPanelPlaque } from './references/RefPanelPlaque';
 import { ParentPickerPopup } from './ParentPickerPopup';
+import { useHasAgentConfig } from '../hooks/useHasAgentConfig';
 import { useReferenceUpload } from '../hooks/useReferenceUpload';
 import { useReferenceDelete } from '../hooks/useReferenceDelete';
 import { useReferencePreview } from '../hooks/useReferencePreview';
@@ -104,7 +105,6 @@ export function ReferencesPanel() {
   // (the API-key manager moved to the unified Access tab). hasAgentConfig gates
   // the per-card "Send to agent" action; agentRunningRef tracks the in-flight run.
   const [showAgentConfig, setShowAgentConfig] = useState(false);
-  const [hasAgentConfig, setHasAgentConfig] = useState(false);
   const [agentRunningRef, setAgentRunningRef] = useState<string | null>(null);
   // INVARIANT: distinguishes "scope still loading" from "scope has no references", so
   // the drag-and-drop empty state never flashes before the /references fetch lands.
@@ -132,6 +132,7 @@ export function ReferencesPanel() {
   }, [hoverRef, hoverFetched]);
 
   const hover = useRightPanelHoverPreview();
+  const { handleHover } = hover;
 
   const handleRefHover = useCallback((refId: string, cardEl: HTMLElement) => {
     // File refs (agent-shared archives) open no hover popup: the card already
@@ -140,8 +141,8 @@ export function ReferencesPanel() {
     const ref = useAppStore.getState().references.find(r => r.reference_id === refId);
     if (ref?.media_type === 'file') return;
     setHoverRefId(refId);
-    hover.handleHover(cardEl);
-  }, [hover.handleHover]);
+    handleHover(cardEl);
+  }, [handleHover]);
 
   const setRefOpenMode = useUIStore(s => s.setRefOpenMode);
   const pinRightPanel = useUIStore(s => s.pinRightPanel);
@@ -177,14 +178,14 @@ export function ReferencesPanel() {
   const panelRef = refOpenMode === 'panel' ? currentReference : null;
   const isFading = currentDocId !== prevDocIdRef.current && references.length > 0;
 
+  const currentProjectId = currentProject?.project_id;
   // WHY: this scoped fetch is the ONLY place the panel re-scopes to the current doc.
   // Between loads, references moved/created into other docs persist here (with a parent
   // label) — deliberate stale-until-reload behavior, see useReferenceEvents.  Why: re-scoping only on this fetch gives stable stale-until-reload behavior; live moves/creates persist with a parent label until the next reload. Do not
   // "fix" it by filtering the store list against the current ancestor scope.
   useEffect(() => {
     setShowAgentConfig(false);
-    setHasAgentConfig(false);
-    if (!currentDocument || (!currentProject && !isPublicShare)) {
+    if (!currentDocId || (!currentProjectId && !isPublicShare)) {
       setReferences([]);
       setRefsLoading(false);
       prevDocIdRef.current = currentDocId;
@@ -198,8 +199,8 @@ export function ReferencesPanel() {
     // ids"). The public root doc id is set by PublicSharePage; it gates the
     // public branch — the doc's OWN id is the path segment.
     const loadPromise = isPublicShare && publicToken
-      ? publicReferencesByDoc(currentDocument.document_id)
-      : loadReferences(currentProject!.project_id, currentDocument.document_id, (cached) => {
+      ? publicReferencesByDoc(currentDocId)
+      : loadReferences(currentProjectId!, currentDocId, (cached) => {
           // SWR pre-gate paint: show the last-seen list instantly, then the revalidate
           // fetch below reconciles. NOT a terminal — refsLoading stays true until it lands.
           if (!cancelled) useAppStore.getState().mergeReferences(cached);
@@ -238,32 +239,11 @@ export function ReferencesPanel() {
     }
 
     return () => { cancelled = true; };
-  }, [currentDocument?.document_id, currentProject?.index_doc_id, isPublicShare, publicToken, setReferences, t, referencesReloadKey, showArchived]);
+  }, [currentDocId, currentProjectId, isPublicShare, publicToken, setReferences, t, referencesReloadKey, showArchived]);
 
-  useEffect(() => {
-    // PUBLIC: the agent-config endpoint is authed; skip on /s/:token (the
-    // "Send to agent" button is canEdit-gated and wouldn't show anyway).
-    if (isPublicShare || showAgentConfig || !currentDocument) return;
-    let cancelled = false;
-    let retryTimer: ReturnType<typeof setTimeout>;
-    const docId = currentDocument.document_id;
-    // INVARIANT: a FAILED agent-config load must not be treated as "no agent configured".
-    // Why: the catch used to latch hasAgentConfig=false, so a transient failure (backend
-    // container restart drops the in-flight request) silently hid the run-pipeline button
-    // until the user switched documents (No silent degradation, CLAUDE.md). Retry instead;
-    // only an actual empty response (data falsy) hides the button.
-    const check = (attempt = 0) => {
-      apiClient.get(`/agent-config?document_id=${docId}`)
-        .then((data) => {
-          if (!cancelled) setHasAgentConfig(!!data);
-        })
-        .catch(() => {
-          if (!cancelled && attempt < 5) retryTimer = setTimeout(() => check(attempt + 1), 1500);
-        });
-    };
-    check();
-    return () => { cancelled = true; clearTimeout(retryTimer); };
-  }, [showAgentConfig, currentDocument?.document_id, isPublicShare]);
+  // PUBLIC: the agent-config endpoint is authed; skip on /s/:token (the
+  // "Send to agent" button is canEdit-gated and wouldn't show anyway).
+  const hasAgentConfig = useHasAgentConfig(currentDocId, !isPublicShare && !showAgentConfig);
 
   const documentTitleById = useMemo(
     () => new Map(documents.map(d => [d.document_id, d.title])),
@@ -513,10 +493,7 @@ export function ReferencesPanel() {
     if (ref.unread) {
       void openInboxObject(ref.document_id ?? currentDocument?.document_id, 'ref', ref.reference_id);
     }
-    if (currentReference?.reference_id === ref.reference_id) {
-      emit('reset-reference-banner');
-      return;
-    }
+    if (currentReference?.reference_id === ref.reference_id) return;
     emit('navigate-to-reference', { referenceId: ref.reference_id, stayInContext: true, via: 'links_panel' });
   }, [currentReference?.reference_id, currentDocument?.document_id]);
 

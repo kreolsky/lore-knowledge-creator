@@ -9,7 +9,7 @@ that works as a persona can never disagree with the props grammar.
 # WHY a Python parser beside the plugin's skill parser: the persona is a
 # document the backend already reads and injects, and its settings are needed
 # by the backend (preload list, memory budget) — no plugin code runs there.
-# Skill documents stay parsed only by the plugin.
+# For the chat, skill documents stay parsed only by the plugin.
 
 # ARCH: three states of a skill for a persona, ONE visible set deciding all
 # three (harness-driver/plugin/src/skills.ts splitVisibleSkills expands the

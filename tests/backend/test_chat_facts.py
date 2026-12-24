@@ -59,12 +59,11 @@ async def _disable_only(db, name: str) -> None:
         "{name: $n, enabled: false, updated_by: 'admin'}", {"n": name})
 
 
-# TEST-WHY: refused-principal — the two admin off-switches gate different objects: with `memory` disabled save_chat_facts (in-app key), consolidate_memory and the get_memory_facts read (a user-minted key) are refused 403, while with only `chat-recall` disabled search_my_chats is refused and save_chat_facts still applies.
+# TEST-WHY: refused-principal — the two admin off-switches gate different objects: with `memory` disabled save_chat_facts, consolidate_memory and the get_memory_facts read are refused 403, while with only `chat-recall` disabled search_my_chats is refused and save_chat_facts still applies.
 async def test_memory_switch_gates_writes_not_chat_recall_switch(client, test_db, project_with_doc):
     pid, _idx, uid = project_with_doc
     await _session(test_db, "cf-switch", uid, pid)
     in_app = await _key(uid, pid)
-    user_key = await _key(uid, pid, internal=False)
     headers = {"Authorization": f"Bearer {in_app}", "X-Agent-Session-Id": "cf-switch"}
     save = {"apply": "auto", "verdicts": [
         {"action": "new", "title": "Switch: gist", "text": "one assertion"},
@@ -76,12 +75,12 @@ async def test_memory_switch_gates_writes_not_chat_recall_switch(client, test_db
         assert "memory is disabled" in resp.json()["detail"]
         resp = await client.post(
             "/api/tool/consolidate_memory", json={"target_doc_id": _idx},
-            headers={"Authorization": f"Bearer {user_key}"})
+            headers={"Authorization": f"Bearer {in_app}"})
         assert resp.status_code == 403, resp.text
         assert "memory is disabled" in resp.json()["detail"]
         resp = await client.post(
             "/api/tool/get_memory_facts", json={"fact_ids": ["any"]},
-            headers={"Authorization": f"Bearer {user_key}"})
+            headers={"Authorization": f"Bearer {in_app}"})
         assert resp.status_code == 403, resp.text
 
         await _disable_only(test_db, "chat-recall")

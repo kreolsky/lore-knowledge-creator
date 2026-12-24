@@ -1,0 +1,65 @@
+/** Title, PIN input and unlock button shared by the app lock and the page lock. */
+
+import { useState, useRef, useEffect } from 'react';
+import type React from 'react';
+import { verifyPin, PIN_VERDICT_MESSAGE } from '../api/cabinet';
+import { Button, PinDigitsInput } from './ui';
+import { useTranslation } from '../i18n';
+
+export function PinUnlockForm({ title, hint, onUnlocked, children }: {
+  title: string;
+  hint: string;
+  onUnlocked: () => void;
+  /** Extra actions under the unlock button; they report through the form's error line. */
+  children?: (setError: (message: string) => void) => React.ReactNode;
+}) {
+  const { t } = useTranslation();
+  const [pin, setPin] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  const handleUnlock = async () => {
+    if (pin.length !== 4) return;
+    setLoading(true);
+    setError('');
+    const verdict = await verifyPin(pin);
+    setLoading(false);
+    if (verdict === 'ok') {
+      onUnlocked();
+      return;
+    }
+    setError(t(PIN_VERDICT_MESSAGE[verdict]));
+    if (verdict === 'wrong') {
+      setPin('');
+      inputRef.current?.focus();
+    }
+  };
+
+  return (
+    <>
+      <div className="text-center">
+        <h2 className="text-lg font-bold m-0 mb-1 text-text">{title}</h2>
+        <p className="text-ui-base text-text-dim m-0">{hint}</p>
+      </div>
+      <div className="flex flex-col items-center gap-3">
+        <PinDigitsInput
+          value={pin}
+          onChange={v => { setPin(v); setError(''); }}
+          onSubmit={handleUnlock}
+          ariaLabel={hint}
+          inputRef={inputRef}
+        />
+        {error && <p className="text-ui-sm text-red m-0">{error}</p>}
+        <Button variant="primary" onClick={handleUnlock} disabled={loading || pin.length !== 4}>
+          {loading ? t('checking') : t('unlock')}
+        </Button>
+        {children?.(setError)}
+      </div>
+    </>
+  );
+}

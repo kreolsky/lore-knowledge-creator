@@ -254,7 +254,7 @@ export function Sidebar() {
       console.error('Failed to create document', err);
       useAppStore.getState().showToast(t('createDocumentFailed'), 'error');
     });
-  }, [projectId, setDocuments, isPublicShare]));
+  }, [projectId, setDocuments, isPublicShare, t]));
 
   const handleDeleteConfirm = async (deleteChildren = true) => {
     if (!deleteModal) return;

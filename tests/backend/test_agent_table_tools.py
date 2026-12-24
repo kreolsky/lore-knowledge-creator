@@ -502,7 +502,7 @@ def test_edit_document_inserted_table_becomes_object(
         return
 
     with sync_app.websocket_connect(
-        project_collab_url(pid), cookies={"lore_session": admin_token},
+        project_collab_url(pid, admin_token), cookies={"lore_session": admin_token},
     ) as ws:
         join_collab_ws(ws, doc_id)
         ws.receive_text()

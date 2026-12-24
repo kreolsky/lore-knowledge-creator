@@ -31,6 +31,7 @@ import { transcludeMap, projectRefIds, missingRefIds } from '../components/edito
 import { apiClient } from '../api/client';
 import { clearPreviewCache } from './useDocumentPreview';
 import { clearRefPreviewCache, fetchRefPreview, seedRefPreview } from './useReferencePreview';
+import { setRoleView } from '../editor/active-editor';
 import { emit } from '../events';
 import type { Reference } from '../types';
 
@@ -42,7 +43,7 @@ function renderHook(editorViewRef?: React.RefObject<unknown>, withRefEvents = fa
   document.body.appendChild(container);
   const Wrapper = () => {
     const localRef = useRef(null);
-    useEditorReferenceSync({ editorViewRef: (editorViewRef ?? localRef) as never });
+    useEditorReferenceSync({ editorViewRef: (editorViewRef ?? localRef) as never, activeItemId: undefined });
     if (withRefEvents) useReferenceEvents();
     return null;
   };
@@ -409,16 +410,27 @@ describe('useEditorReferenceSync — per-source ownership', () => {
   it('content_flushed for the CURRENTLY OPEN doc triggers NO server fetch (local buffer wins)', async () => {
     // The open editor buffer is authoritative and may carry unsaved edits newer than the
     // flushed (saved) snapshot — a server reload would overwrite the band with stale content.
-    renderHook();
     const openId = useAppStore.getState().currentDocument?.document_id as string;
+    const view = spyView();
+    (view as unknown as { state: { doc: { toString: () => string } } })
+      .state.doc.toString = () => `![](doc:${openId}) ![](ref:r)`;
+    setRoleView('primary', view as never);
+    renderHook({ current: view } as never, true /* mount useReferenceEvents */);
     transcludeMap.set(openId, { kind: 'doc', source: 'doc', title: 'Open', content: 'local' });
+    // The second embed proves the reload pass ran at all.
+    transcludeMap.set('r', { kind: 'ref-text', source: 'ancestor-ref', title: 'r', content: 'old' });
     await flushMicrotasks();
-    act(() => { emit('ws:content_flushed', { entity_id: openId, entity_type: 'doc' }); });
+    act(() => {
+      emit('ws:content_flushed', { entity_id: openId, entity_type: 'doc' });
+      emit('ws:content_flushed', { entity_id: 'r', entity_type: 'doc' });
+    });
     await flushMicrotasks();
     act(() => { vi.advanceTimersByTime(500); });
-    const calls = (apiClient.get as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => c[0]);
-    expect(calls.some((c) => typeof c === 'string' && c.includes(`/documents/${openId}`))).toBe(false);
+    const batches = (apiClient.post as ReturnType<typeof vi.fn>).mock.calls
+      .filter((c: unknown[]) => c[0] === '/documents/batch').map((c: unknown[]) => (c[1] as { ids: string[] }).ids);
+    expect(batches).toEqual([['r']]);
     // The band entry is left untouched (no stale overwrite).
     expect(transcludeMap.get(openId)?.content).toBe('local');
+    setRoleView('primary', null);
   });
 });

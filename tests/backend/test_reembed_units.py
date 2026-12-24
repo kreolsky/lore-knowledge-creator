@@ -3,7 +3,7 @@
 `_reembed` was a 187-line monolith; its extracted steps are pinned here at the
 unit level: the soft-delete-guarded parent fetch, the status UPDATE dedup, the
 reuse/fresh store plan (partial-success policy), the CAS transaction builder,
-and the finalizing version bump + status/log branch.
+and the finalizing status/log branch.
 """
 
 from unittest.mock import AsyncMock, patch
@@ -66,7 +66,7 @@ class TestBuildReembedTxn:
         from embeddings import _build_reembed_txn
         return _build_reembed_txn(
             "d1", "p1", 3, store if store is not None else self._store(),
-            kind="document", model="test-model",
+            kind="document", model="test-model", delete_ids=[],
         )
 
 
@@ -93,7 +93,7 @@ class TestFinalizeReembed:
         db = AsyncMock()
         db.query = AsyncMock(return_value=None)
         store = [(_chunk("a"), "h0", None, "row-a")]
-        await _finalize_reembed(db, "doc", "d1", 3, store=store, failed_idx=[1])
+        await _finalize_reembed(db, "doc", "d1", store=store, failed_idx=[1])
         last = db.query.call_args_list[-1]
         assert "last_embed_error = $err" in last.args[0]
         assert "partial: 1" in last.args[1]["err"]

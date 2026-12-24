@@ -19,8 +19,23 @@ from models import (
 from routes.tool_api._common import (
     _refuse_memory_disabled,
     _refuse_unconfirmable,
+    _require_in_app_agent,
 )
 from routes.tool_api_telemetry import track_agent_tool
+
+
+async def _admit(ctx: dict) -> None:
+    """The caller gates of every memory tool."""
+    # INVARIANT(security): the memory pack answers only the in-app assistant.
+    # Why: a fact is project-wide, while an external key is walled into one document's subtree.
+    _require_in_app_agent(ctx)
+    await _refuse_memory_disabled(await get_db())
+
+
+async def _admit_write(ctx: dict, verb: str) -> None:
+    """`_admit` for a tool that writes: the caller also needs FULL project access."""
+    await _admit(ctx)
+    await require_full_project_access(ctx["project_id"], ctx["user"], verb)
 
 
 @track_agent_tool("consolidate_memory")
@@ -57,7 +72,7 @@ async def tool_consolidate_memory(
     from memory.run_key import mint_memory_run_key, record_active_run
     from memory.task_builder import build_consolidation_task, resolve_consolidation_host
 
-    await _refuse_memory_disabled(await get_db())
+    await _admit_write(ctx, "consolidate memory")
     project_id = ctx["project_id"]
     # Validate the target (uniform 404, no existence oracle) BEFORE minting — an
     # invalid target must not persist a run key row (credential minting is the one
@@ -98,9 +113,8 @@ async def tool_reopen_consolidation(
     """
     from memory.task_builder import resolve_consolidation_host
 
-    await _refuse_memory_disabled(await get_db())
+    await _admit_write(ctx, "reopen a consolidation")
     user = ctx["user"]
-    await require_full_project_access(ctx["project_id"], user, "reopen a consolidation")
     # Validate the target (uniform 404, no existence oracle) BEFORE proposing — parity
     # with reprocess's validate-before-propose: a confirm-mode call must not propose a
     # reopen that could never apply.
@@ -150,7 +164,7 @@ async def tool_next_reference(
     from memory.run_key import resolve_run_id
     from memory.task_builder import next_reference
 
-    await _refuse_memory_disabled(await get_db())
+    await _admit_write(ctx, "consolidate memory")
     run_id = await resolve_run_id(
         run_id=body.run_id, session_id=ctx.get("session_id"),
     )
@@ -172,7 +186,7 @@ async def tool_get_memory_facts(
     (so a stale index entry is reported, never silently ignored)."""
     from memory.task_builder import get_memory_facts
 
-    await _refuse_memory_disabled(await get_db())
+    await _admit(ctx)
     return await get_memory_facts(
         project_id=ctx["project_id"], ids=body.fact_ids,
     )
@@ -190,7 +204,7 @@ async def tool_get_fact_history(
     fact the agent sees (a retired id is a 404)."""
     from memory.task_builder import get_fact_history
 
-    await _refuse_memory_disabled(await get_db())
+    await _admit(ctx)
     return await get_fact_history(
         project_id=ctx["project_id"], fact_id=body.fact_id,
     )
@@ -220,7 +234,7 @@ async def tool_apply_memory_verdicts(
     from memory.apply import apply_memory_verdicts
     from memory.run_key import resolve_run_id
 
-    await _refuse_memory_disabled(await get_db())
+    await _admit_write(ctx, "write memory facts")
     run_id = await resolve_run_id(
         run_id=body.run_id, session_id=ctx.get("session_id"),
     )

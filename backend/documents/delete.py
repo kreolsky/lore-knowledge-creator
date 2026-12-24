@@ -9,6 +9,7 @@ import asyncio
 from agent_config import PROTECTED_SYSTEM_ROLES
 from cascade import _cascade_cleanup_document
 from fastapi import HTTPException
+from vector_purge import schedule_document_purge
 
 import event_bus
 from access import get_doc_project_id, require_project_full
@@ -135,6 +136,7 @@ async def _delete_lift(db, project_id: str | None, document_id: str, doc: dict |
     write_tasks.append(cascade_task)
     await asyncio.gather(*write_tasks)
     cascade_ref_ids = cascade_task.result()
+    await schedule_document_purge([document_id, *cascade_ref_ids])
 
     for rid in cascade_ref_ids:
         await event_bus.emit("reference_deleted", project_id=project_id, reference_id=rid)
@@ -147,15 +149,18 @@ async def _tombstone_subtree(db, docs: dict[str, dict]) -> None:
     # Bulk tombstone (db.tombstone_many — the WHY lives there) + concurrent
     # per-id cascade. Post-tombstone each cleanup's own "live ref children" read
     # returns empty — harmless: every descendant id still gets its
-    # chunks/checkpoints/mentions/chats/messages cleaned via the direct branches
+    # checkpoints/mentions/chats/messages cleaned via the direct branches
     # (cascade is idempotent per cascade.py INVARIANT).
-    write_tasks: list = [
+    _, *ref_ids = await asyncio.gather(
         tombstone_many("documents", list(docs.keys())),
-    ]
-    write_tasks.extend(
-        asyncio.ensure_future(_cascade_cleanup_document(db, did)) for did in docs
+        *(_cascade_cleanup_document(db, did) for did in docs),
     )
-    await asyncio.gather(*write_tasks)
+    await schedule_document_purge(_with_cascaded(docs, ref_ids))
+
+
+def _with_cascaded(docs: dict[str, dict], ref_ids: list[list[str]]) -> list[str]:
+    """The deleted ids plus the reference ids their cascades returned, deduped."""
+    return list(dict.fromkeys([*docs, *(rid for ids in ref_ids for rid in ids)]))
 
 
 async def _delete_subtree(db, project_id: str | None, document_id: str) -> dict:
@@ -285,6 +290,8 @@ async def _execute_batch_delete(
         for did, d in docs.items():
             write_tasks.append(_lift_children_task(db, did, d.get("parent_id")))
     await asyncio.gather(*write_tasks)
+    await schedule_document_purge(
+        _with_cascaded(docs, [t.result() for t in cascade_tasks.values()]))
     return cascade_tasks
 
 

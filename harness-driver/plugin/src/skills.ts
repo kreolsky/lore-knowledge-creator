@@ -513,9 +513,12 @@ export function shortenTools<T extends { name: string; description: string; para
     const text = tool.description.replace(/\s+/g, ' ').trim()
     const head = text.length <= SHORT_DESCRIPTION_CHARS
       ? text : `${text.slice(0, SHORT_DESCRIPTION_CHARS + 1).replace(/\s\S*$/, '').slice(0, SHORT_DESCRIPTION_CHARS)}…`
-    const load = owners.length === 1
-      ? `Load skill ${owners[0]} first: it describes the arguments.`
-      : `Load ${owners.slice(0, -1).join(', ')} or ${owners.at(-1)} first: it describes the arguments.`
+    const names = owners.length === 1
+      ? owners[0] : `${owners.slice(0, -1).join(', ')} or ${owners.at(-1)}`
+    // WHY the condition: told only to load the skill first, a model reloads it before
+    // every call, with its text still in the chat.
+    const load = `Skill ${names} describes its arguments. If that skill's text is already in this `
+      + 'conversation, call this tool directly; otherwise load the skill first.'
     return {
       ...tool, description: `${head} ${load}`, parameters: withoutDescriptions(tool.parameters),
     } as T

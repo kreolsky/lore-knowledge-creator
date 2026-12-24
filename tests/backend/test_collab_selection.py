@@ -31,7 +31,7 @@ class TestSelectionDispatch:
         uid = collab_project[4]
 
         with sync_app.websocket_connect(
-            project_collab_url(pid), cookies={"lore_session": admin_token}
+            project_collab_url(pid, admin_token), cookies={"lore_session": admin_token}
         ) as ws:
             join_collab_ws(ws, doc_id)
             json.loads(ws.receive_text())  # init (join ack)

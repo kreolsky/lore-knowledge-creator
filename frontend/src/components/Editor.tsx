@@ -16,7 +16,6 @@
  * updates over the collab socket (content-sync persist).
  *
  * Store slices: currentDocument, currentReference, documents, isSaving, accessLevel.
- * Custom events dispatched: 'create-note-from-editor'.
  */
 // WHY: key={activeItemId} forces full remount — no stale state between documents.
 // SYSTEM: editor — CM6 editor orchestrating autosave (checkpoint), position cache, collab WS
@@ -30,7 +29,6 @@ import { useTranslation } from '../i18n';
 import { useAppStore } from '../store/app-store';
 import { useUIStore } from '../store/ui-store';
 import { SnapshotPreviewBanner } from './editor/SnapshotPreviewBanner';
-import { PreviewDocumentBanner } from './editor/PreviewDocumentBanner';
 import { CollabPresenceChips } from './editor/CollabPresenceChips';
 import { ReferenceMediaBar } from './editor/ReferenceMediaBar';
 import { mountView, unmountView, type EditorRole, setRoleView } from '../editor/active-editor';
@@ -80,22 +78,20 @@ export function Editor({ entity, role = 'primary', hideBanner = false }: EditorP
   roleRef.current = role;
   const currentDocument = useAppStore(s => s.currentDocument);
   const currentReference = useAppStore(s => s.currentReference);
-  const previewDocument = useAppStore(s => s.previewDocument);
   const snapshotPreview = useAppStore(s => s.snapshotPreview);
   const accessLevel = useAppStore(s => s.accessLevel);
   // WHY: the project id comes from the store, not the active item — a tree row
   // appended from a ws:document_created frame carries no project_id.
   const currentProjectId = useAppStore(s => s.currentProject?.project_id);
-  const isReadonly = accessLevel !== 'full' || !!previewDocument;
-  const previewScrollOffset = useAppStore(s => s.previewScrollOffset);
+  const isReadonly = accessLevel !== 'full';
   // WHY: useDeferredValue keeps the urgent commit (banner colors, RefCard
   // highlight via store-direct reads) on the fast path; the heavy CM6 remount
   // and collab leave/join run in a deferred commit. Result: click → ack frame,
   // editor content swap follows.
   // INVARIANT: in split view the entity comes from props; the store-derived item is
-  // only used by the single global editor. previewDocument/snapshot flows never co-occur
-  // with split (ProjectPage renders the single Outlet path in those cases).  Why: split and preview/snapshot are mutually exclusive render paths
-  const storeActiveItem = previewDocument || currentReference || currentDocument;
+  // only used by the single global editor. snapshot flows never co-occur
+  // with split (ProjectPage renders the single Outlet path in those cases).  Why: split and snapshot are mutually exclusive render paths
+  const storeActiveItem = currentReference || currentDocument;
   const rawActiveItem = entity ?? storeActiveItem;
   const activeItem = useDeferredValue(rawActiveItem);
   const isReference = !!activeItem && 'reference_id' in activeItem;
@@ -215,23 +211,13 @@ export function Editor({ entity, role = 'primary', hideBanner = false }: EditorP
   // entity-switch cleanup can checkpoint-then-leave in the correct order.
   checkpointRef.current = checkpoint;
 
-  useEditorReferenceSync({ editorViewRef });
+  useEditorReferenceSync({ editorViewRef, activeItemId });
   // WHY: global editor events (TOC scroll, navigate-to-reference, scroll-to-note)
   // target the document column only. Disabled on the secondary (reference)
   // instance so they don't fire twice.
   useEditorEvents({ editorViewRef, currentDocument, enabled: role !== 'secondary' });
   // URL-hash anchor (#slug) → scroll to heading; primary editor only, same reason.
   useAnchorScroll({ editorViewRef, currentDocument, enabled: role !== 'secondary' });
-
-  useEffect(() => {
-    if (previewDocument && previewScrollOffset != null && editorViewRef.current) {
-      setTimeout(() => {
-        editorViewRef.current?.dispatch({
-          effects: EditorView.scrollIntoView(previewScrollOffset, { y: 'center' }),
-        });
-      }, 100);
-    }
-  }, [previewDocument?.document_id, previewScrollOffset]);
 
   // Stable extensions array — created once, never re-created on re-renders.
   // WHY: deps intentionally limited — reconnect only when document/reference changes.
@@ -266,7 +252,7 @@ export function Editor({ entity, role = 'primary', hideBanner = false }: EditorP
   // toolbar-once layout is ./editor/ArtifactPane.
   const {
     isArtifact, artifactSource, artifactCmExtensions, artifactChangeSeq,
-    fetchArtifactUrl, toggleArtifactSource,
+    fetchArtifactUrl, runArtifactQuery, toggleArtifactSource,
   } = useArtifactView({
     activeItem, activeItemId, isReference,
     yjsCompartment, liveForCurrent, collabConnectionRef,
@@ -397,6 +383,7 @@ export function Editor({ entity, role = 'primary', hideBanner = false }: EditorP
   useEffect(() => {
     if (!snapshotPreview) return;
     checkpoint(activeItemRef.current).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snapshotPreview]);
 
   // WHY: clear this column's role-slot on unmount.
@@ -470,7 +457,6 @@ export function Editor({ entity, role = 'primary', hideBanner = false }: EditorP
     <div className="flex-1 overflow-hidden flex flex-col bg-bg relative" data-switch-phase={switchPhase.state.phase}>
       <CollabPresenceChips />
       <SnapshotPreviewBanner />
-      <PreviewDocumentBanner />
 
       {activeReference && currentDocument && !snapshotPreview && !hideBanner && (
         <EditorReferenceBar
@@ -513,7 +499,7 @@ export function Editor({ entity, role = 'primary', hideBanner = false }: EditorP
               onToggleSource={toggleArtifactSource}
             >
               {artifactSource ? editorBlock : (
-                <ArtifactFrame key={activeItemId} fetchUrl={fetchArtifactUrl} changeSeq={artifactChangeSeq} />
+                <ArtifactFrame key={activeItemId} fetchUrl={fetchArtifactUrl} runQuery={runArtifactQuery} changeSeq={artifactChangeSeq} />
               )}
             </ArtifactPane>
           ) : (

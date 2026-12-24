@@ -51,7 +51,7 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); });
 
-const tab = () => useUIStore.getState().getDocState('doc-1').rightPanelTab;
+const tab = () => useUIStore.getState().documents['doc-1'].rightPanelTab;
 
 describe('navigate-to-reference — panel-mode Refs reveal', () => {
   it('panel mode: opening a reference switches the doc to the Refs tab and opens the panel', async () => {
@@ -60,7 +60,7 @@ describe('navigate-to-reference — panel-mode Refs reveal', () => {
     await act(async () => { await new Promise(r => setTimeout(r, 0)); });
     expect(useAppStore.getState().currentReference?.reference_id).toBe('ref-1');
     expect(tab()).toBe('refs');
-    expect(useUIStore.getState().getDocState('doc-1').rightPanelOpen).toBe(true);
+    expect(useUIStore.getState().documents['doc-1'].rightPanelOpen).toBe(true);
   });
 
   it('panel mode: opening a reference from the search tab drops the search overlay', async () => {

@@ -19,6 +19,7 @@ import logging
 from dataclasses import dataclass, field
 
 import settings
+from vector_purge import is_superseded
 
 from config import count_tokens_approx
 from db import get_db
@@ -328,7 +329,7 @@ async def _kind_chunk_query(
     # only (`<|$k,$ef|>` is a parse error); int() keeps the splice a number.
     rows = await db.query(
         "SELECT meta::id(id) AS id, document_id, heading, content, "
-        "offset_start, offset_end, "
+        "offset_start, offset_end, content_version, "
         "vector::similarity::cosine(embedding, $q) AS score "
         "FROM doc_chunks "
         f"WHERE embedding <|{int(top_k)},{KNN_EF}|> $q "
@@ -392,7 +393,7 @@ async def _fetch_relevant_chunks(
 
 
 async def _load_parent_meta(db, rows: list[dict]) -> dict[str, dict]:
-    """`{document_id: {title, is_reference, is_memory}}` for the rows' parents.
+    """`{document_id: {title, is_reference, is_memory, content_version}}` for the rows' parents.
 
     One query over the parents that actually surfaced. Parents that no longer
     resolve (soft-deleted between the chunk scan and here) are simply absent
@@ -402,7 +403,7 @@ async def _load_parent_meta(db, rows: list[dict]) -> dict[str, dict]:
         return {}
     parent_ids = list({r["document_id"] for r in rows})
     title_rows = await db.query(
-        "SELECT meta::id(id) AS id, title, is_reference, is_memory "
+        "SELECT meta::id(id) AS id, title, is_reference, is_memory, content_version ?? 0 AS content_version "
         "FROM $ids.map(|$x| type::record('documents', $x)) WHERE deleted_at IS NONE",
         {"ids": [i for i in parent_ids if i]},
     )
@@ -411,6 +412,7 @@ async def _load_parent_meta(db, rows: list[dict]) -> dict[str, dict]:
             "title": tr.get("title", ""),
             "is_reference": is_ref_row(tr),
             "is_memory": bool(tr.get("is_memory")),
+            "content_version": tr["content_version"],
         }
         for tr in (title_rows or [])
     }
@@ -432,8 +434,8 @@ def _classify_chunk_hits(
     include_documents: bool, include_references: bool, include_memory: bool,
     min_score: float, max_per_doc: int,
 ) -> tuple[list[RetrievalHit], list[RetrievalHit], list[RetrievalHit]]:
-    """Split chunk rows into `(doc, ref, mem)` hits by parent kind — the score
-    floor, kind gates, one-per-fact and anti-monopoly cap all live here."""
+    """Split chunk rows into `(doc, ref, mem)` hits by parent kind: score floor, kind
+    gates, one-per-fact, anti-monopoly cap; superseded chunks go (two versions would show)."""
     doc_hits: list[RetrievalHit] = []
     ref_hits: list[RetrievalHit] = []
     mem_hits: list[RetrievalHit] = []
@@ -444,7 +446,7 @@ def _classify_chunk_hits(
             continue
         did = r["document_id"]
         meta = parent_meta.get(did)
-        if meta is None:
+        if meta is None or is_superseded(r["content_version"], meta["content_version"]):
             continue
         if meta["is_memory"]:
             # INVARIANT: the fact level returns ONE hit per fact — the fact-doc,
