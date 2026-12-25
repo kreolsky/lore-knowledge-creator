@@ -139,8 +139,11 @@ async def forget_recall_landings(chat_id: str) -> None:
     cleared: the compaction runs inside the same chat (driver/lore_events.py
     `_compaction_mint_event`), and the `lore-recall` nodes and tool results it
     summarized leave the model view (plugin preload.ts ARCH), so neither the
-    landings cap nor `exclude` may keep counting them. `message_id`/`chats` stay
-    — the chip still names the latest recall.
+    recall budget nor `exclude` may keep counting them. `message_id`/`chats` stay
+    — the chip still names the latest recall. `memory.quoted` goes for the same
+    reason: the `lore-memory` node that held those exchanges was summarized too.
+    WHY a second statement: a chat whose only recall sits in its start block has a
+    memory record and no recall record, so the first one's WHERE never matches it.
     WHY a failed write is only logged: the cost is fewer recalls after this
     compaction, never a wrong answer."""
     try:
@@ -148,6 +151,9 @@ async def forget_recall_landings(chat_id: str) -> None:
         await db.query(
             "UPDATE type::record('chat_sessions', $sid) SET recall.landings = [], recall.seen = [], recall.off_at = NONE "
             "WHERE recall IS NOT NONE", {"sid": chat_id})
+        await db.query(
+            "UPDATE type::record('chat_sessions', $sid) SET memory.quoted = [] "
+            "WHERE memory IS NOT NONE", {"sid": chat_id})
     except Exception:  # noqa: BLE001 — see WHY
         logger.exception("chat recall reset after compaction failed session=%s", chat_id)
 

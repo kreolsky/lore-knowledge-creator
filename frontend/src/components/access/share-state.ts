@@ -16,6 +16,14 @@
  * one mints this document's own root.
  */
 
+import type { DocumentShare } from '../../api/public-share';
+
+/** The section's optimistic writer, handed to its child controls: show `next`, run
+ *  `write`, roll back with `errorText` on failure, re-sync from the server. */
+export type RunShareWrite = (
+  next: DocumentShare[], write: () => Promise<void>, errorText: string,
+) => Promise<void>;
+
 export interface ShareRow {
   share_id: string;
   scope: 'doc' | 'subtree';

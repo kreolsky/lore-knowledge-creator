@@ -142,13 +142,12 @@ export function Sidebar() {
     }, TREE_REFETCH_DEBOUNCE_MS);
   }, [projectId, setDocuments, isPublicShare]);
 
+  // WHY: never unfolds the parent (the creation call does): this frame reaches everyone, so a
+  // colleague's or an agent's document would open, and save as open, a folder this person folded.
   useEvent('ws:document_created', useCallback(({ document_id: docId, title, parent_id: parentId, sort_key: sortKey, media_type: mediaType }) => {
     const docs = useAppStore.getState().documents;
     if (!docs.some(d => d.document_id === docId)) {
       setDocuments([...docs, { document_id: docId, title, parent_id: parentId, is_index: false, sort_key: sortKey ?? undefined, media_type: mediaType ?? undefined } as typeof docs[0]]);
-      if (parentId && useUIStore.getState().collapsedDocIds.includes(parentId)) {
-        useUIStore.getState().toggleDocExpanded(parentId);
-      }
     }
     scheduleTreeRefetch();
   }, [setDocuments, scheduleTreeRefetch]));
@@ -247,6 +246,7 @@ export function Sidebar() {
       if (!freshDocs.some(d => d.document_id === newDoc.document_id)) {
         setDocuments([...freshDocs, newDoc]);
       }
+      if (parentId) useUIStore.getState().expandDocs([parentId]);
       emit('navigate-to-document', { documentId: newDoc.document_id });
       // Auto-rename: give breadcrumb time to render the new title, then trigger rename mode
       setTimeout(() => emit('breadcrumb-start-rename'), 100);

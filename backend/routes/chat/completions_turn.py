@@ -12,12 +12,12 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone, tzinfo
-from zoneinfo import ZoneInfo
 
 import settings
 from agent.apply_policy import resolve_apply_mode
 from agent_config import build_prompt_and_skill_docs
 from persona_settings import PersonaSettings
+from user_timezone import resolve_user_timezone
 
 import access
 import db
@@ -184,33 +184,6 @@ def _parse_utc_datetime(value) -> datetime | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
-
-
-async def _resolve_user_timezone(user: dict) -> tzinfo:
-    """The turn user's timezone (users.timezone, IANA) — UTC on any failure.
-
-    # WHY: a convenience must never 500 a turn — NULL/garbage/fetch failure
-    # degrades to UTC with ONE warning, never raises. (The JWT does not
-    # carry the timezone, so the row is read once per turn; a second read of
-    # the same row behind _token_version_cache is the accepted cost.)
-    """
-    user_id = user.get("user_id") if isinstance(user, dict) else None
-    tz_name: str | None = None
-    try:
-        row = await fetch_one("users", user_id) if user_id else None
-        tz_name = (row or {}).get("timezone")
-        if not tz_name:
-            logger.warning(
-                "agent turn stamps: no timezone for user %s; using UTC", user_id,
-            )
-            return timezone.utc
-        return ZoneInfo(tz_name)
-    except Exception:  # noqa: BLE001 — garbage tz name or fetch failure
-        logger.warning(
-            "agent turn stamps: timezone resolve failed for user %s (%r); using UTC",
-            user_id, tz_name,
-        )
-        return timezone.utc
 
 
 def _turn_time_stamps(
@@ -512,7 +485,7 @@ async def _resolve_turn_time_stamps(
     (the `_turn_time_stamps` contract — pure, same inputs → same bytes), then
     the open-document line when the client sent one (`_open_doc_line`), then
     the persona's `compass` line when it sets one (PersonaSettings.compass)."""
-    user_tz = await _resolve_user_timezone(user)
+    user_tz = await resolve_user_timezone(user)
     # (getattr defends bare SimpleNamespace test stubs without parent_id.)
     stamps = _turn_time_stamps(
         session,

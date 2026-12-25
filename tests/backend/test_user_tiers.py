@@ -15,7 +15,7 @@ import uuid as uuid_mod
 
 import pytest
 import pytest_asyncio
-from helpers import make_token
+from helpers import make_token, pin_stt_url
 from password import hash_secret
 
 from db import create_record
@@ -265,16 +265,18 @@ def _tier_403(resp) -> str | None:
 
 @pytest.mark.parametrize("route,needed", GATED_ROUTES)
 @pytest.mark.asyncio
-async def test_gated_route_table(route, needed, tier_world):
+async def test_gated_route_table(route, needed, tier_world, monkeypatch):
     """base ⇒ 403 `tier_required:<needed>`; voice passes voice routes and
     reads `tier_required:ai` on ai routes; ai passes every gate (never a
     tier 403).
 
     The pass-side asserts the ABSENCE of the tier refusal, not the route's
     own success: STT-dependent routes answer their honest downstream status
-    (200/502) with no STT stub installed — this table measures the GATE;
-    each route's own behavior has its dedicated tests. That keeps the table
-    free of transcribe stubs (patch seams are zero-net-growth gated)."""
+    (an error, STT is pinned to an empty URL) — this table measures the GATE;
+    each route's own behavior has its dedicated tests."""
+    # WHY: a dev .env points STT at the live service. Why: unpinned, every run
+    # posted this file's 100-byte WebM stub to the production STT host.
+    pin_stt_url(monkeypatch, "")
     w = tier_world
     # base: refused with the EXACT tier detail.
     resp = await _call_route(route, w, w.tokens["base"], "tier-base")

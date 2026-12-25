@@ -59,10 +59,12 @@ impl AudioRecorder {
     }
 
     /// Start recording the default microphone, mixed with everything the Mac plays when
-    /// `record_system_audio`; returns once audio is flowing (a permission prompt is waited for).
+    /// `record_system_audio`; `Heard` follows once an app with a bundle-ID prefix from
+    /// `listen_for` plays sound. Returns once audio is flowing (a permission prompt is waited for).
     pub fn start(
         &self,
         record_system_audio: bool,
+        listen_for: &[&str],
         on_event: impl Fn(RecorderEvent) + Send + 'static,
     ) -> Result<Started, String> {
         if self.session.lock().unwrap().is_some() {
@@ -74,6 +76,9 @@ impl AudioRecorder {
         command.arg("record").arg(&path);
         if record_system_audio {
             command.arg("--system-audio");
+        }
+        if !listen_for.is_empty() {
+            command.arg("--listen-for").arg(listen_for.join(","));
         }
         let mut child = command
             .stdin(Stdio::piped())
@@ -112,6 +117,8 @@ impl AudioRecorder {
                     *self.session.lock().unwrap() = Some(Session { stdin, exited, path: path.clone() });
                     ready_tx.send(Ok(Started { path: path.clone(), warning: warning.take() })).ok();
                 }
+            } else if line == "heard" {
+                on_event(RecorderEvent::Heard { path: path.clone() });
             } else if let Some(text) = line.strip_prefix("warning: ") {
                 log!("Audio helper warning: {text}");
                 match starting {

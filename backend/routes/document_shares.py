@@ -17,7 +17,7 @@ while breaking the "re-send the link anytime" UX).
 # existing owner-guards into one ambiguous ACL table trades clarity for a wider
 # security surface. The contract + UI unify; storage stays purpose-built.
 #
-# INVARIANT(security): share writes (mint/revoke/scope/comments) are OWNER-ONLY; LIST is
+# INVARIANT(security): share writes (mint/revoke/scope/comments/end date) are OWNER-ONLY; LIST is
 # full-access (non-owner `full` sees the Access tab sub-sections read-only).
 # Why: "Доступ для всех только чтение" is a project-wide broadcast — only the
 # owner decides who can mint/revoke a public link. The token itself is not a
@@ -25,12 +25,14 @@ while breaking the "re-send the link anytime" UX).
 # do anything the URL did not already grant.
 """
 import secrets
+from datetime import date, datetime, time, timedelta, timezone
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from share_guard import is_unshareable
+from share_guard import LIVE_SHARE_SQL, is_unshareable
 from surrealdb import AsyncSurreal
+from user_timezone import resolve_user_timezone
 
 import event_bus
 from access import ensure_owner_for_doc, require_project_owner
@@ -62,6 +64,9 @@ class UpdateShareBody(BaseModel):
     scope: str | None = None  # 'doc' | 'subtree' — validated in the handler
     # Comments on the public link (notes only — the text stays read-only).
     allow_comments: bool | None = None
+    # The last day the link works. An explicit null clears it (no end date); an
+    # absent field leaves it — told apart by model_fields_set.
+    expires_on: date | None = None
 
 
 async def _ensure_full_for_doc(project_id: str, document_id: str, user: dict) -> None:
@@ -79,6 +84,63 @@ async def _ensure_full_for_doc(project_id: str, document_id: str, user: dict) ->
     doc = await fetch_one("documents", document_id)
     if not doc or doc.get("deleted_at") or doc.get("project_id") != project_id:
         raise HTTPException(status_code=404, detail="Document not found")
+
+
+async def _inherited_from(document_id: str, project_id: str) -> dict | None:
+    """The nearest ancestor whose subtree share publishes this document, or None.
+
+    # INVARIANT(security): the summary never reads "Not shared" while a live share
+    # resolves.
+    # Why: this panel is the owner's only read on public exposure; a false negative
+    # there is a security misreport, not a cosmetic one. Only walk ancestors when
+    # there is no own row (an own row, any scope, already wins in _find_share_row,
+    # so inherited_from is null then).
+    """
+    covering = await _find_share_row(document_id, project_id)
+    if not covering or covering["document_id"] == document_id:
+        return None
+    ancestor = await fetch_one("documents", covering["document_id"])
+    if not ancestor:
+        return None
+    return {"document_id": covering["document_id"], "title": ancestor.get("title", "")}
+
+
+async def _expired_on(document_id: str, project_id: str) -> str | None:
+    """The end date of the document's own link when that is what turned it off.
+
+    Call only when the document has no live own share.
+    # WHY the NEWEST row, deleted ones included: a link shared again and then
+    # revoked by hand must not bring back the message about an older ended one.
+    """
+    db = await get_db()
+    rows = await db.query(
+        "SELECT expires_on, deleted_at, created_at FROM document_shares "
+        "WHERE document_id = $did AND project_id = $pid "
+        "ORDER BY created_at DESC LIMIT 1",
+        {"did": document_id, "pid": project_id},
+    )
+    if not rows or rows[0].get("deleted_at") is not None:
+        return None
+    return rows[0].get("expires_on")
+
+
+async def _expiry_columns(expires_on: date | None, user: dict) -> dict:
+    """Both expiry columns for a picked last day, or both None to clear them.
+
+    The link works through the whole picked day in the picking user's timezone,
+    so `expires_at` is the start of the next one. A day already past there → 400.
+    """
+    if expires_on is None:
+        return {"expires_on": None, "expires_at": None}
+    tz = await resolve_user_timezone(user)
+    if expires_on < datetime.now(tz).date():
+        raise HTTPException(status_code=400, detail="expires_on must not be in the past")
+    try:
+        next_day = datetime.combine(expires_on + timedelta(days=1), time.min, tzinfo=tz)
+        expires_at = next_day.astimezone(timezone.utc)
+    except OverflowError as exc:  # the calendar's last days have no next one
+        raise HTTPException(status_code=400, detail="expires_on is too far ahead") from exc
+    return {"expires_on": expires_on.isoformat(), "expires_at": expires_at}
 
 
 @router.post("/api/projects/{project_id}/documents/{document_id}/shares")
@@ -148,36 +210,26 @@ async def list_shares(
     the doc has its own row (own row wins) or no covering share anywhere. The Access
     summary needs it so it never says "Not shared" for a document anonymously
     readable via a parent.
+
+    `expired_on` is the last day of an own link that its end date turned off
+    (`_expired_on`); null while any own share is live.
     """
     await _ensure_full_for_doc(project_id, document_id, user)
     rows = await db.query(
-        "SELECT id, scope, token, allow_comments, created_at, created_by FROM document_shares "
-        "WHERE document_id = $did AND project_id = $pid AND deleted_at IS NONE "
+        "SELECT id, scope, token, allow_comments, expires_on, created_at, created_by "
+        "FROM document_shares "
+        f"WHERE document_id = $did AND project_id = $pid AND {LIVE_SHARE_SQL} "
         "ORDER BY created_at DESC",
         {"did": document_id, "pid": project_id},
     )
     shares = [serialize_record(r, "share_id") for r in (rows or [])]
     for share in shares:
         share["allow_comments"] = bool(share.get("allow_comments"))
+        share["expires_on"] = share.get("expires_on")
 
-    # INVARIANT(security): the summary never reads "Not shared" while a live share
-    # resolves.
-    # Why: this panel is the owner's only read on public exposure; a false negative
-    # there is a security misreport, not a cosmetic one. Only walk ancestors when
-    # there is no own row (an own row, any scope, already wins in _find_share_row,
-    # so inherited_from is null then).
-    inherited_from = None
-    if not shares:
-        covering = await _find_share_row(document_id, project_id)
-        if covering and covering["document_id"] != document_id:
-            ancestor = await fetch_one("documents", covering["document_id"])
-            if ancestor:
-                inherited_from = {
-                    "document_id": covering["document_id"],
-                    "title": ancestor.get("title", ""),
-                }
-
-    return {"shares": shares, "inherited_from": inherited_from}
+    inherited_from = None if shares else await _inherited_from(document_id, project_id)
+    expired_on = None if shares else await _expired_on(document_id, project_id)
+    return {"shares": shares, "inherited_from": inherited_from, "expired_on": expired_on}
 
 
 @router.patch("/api/shares/{share_id}")
@@ -186,8 +238,8 @@ async def update_share(
     user: dict = Depends(get_current_user),
     db: AsyncSurreal = Depends(get_db),
 ):
-    """Owner-only: atomically change a share's scope (doc ↔ subtree) and/or
-    its allow_comments flag; an omitted field is left as it is.
+    """Owner-only: atomically change a share's scope (doc ↔ subtree), its
+    allow_comments flag and/or its end date; an omitted field is left as it is.
 
     WHY one UPDATE, not revoke-then-create: revoke+create is non-atomic — a
     failure between them leaves the document silently unshared while the owner
@@ -201,27 +253,30 @@ async def update_share(
     """
     sets = {k: v for k, v in (("scope", body.scope), ("allow_comments", body.allow_comments))
             if v is not None}
-    if not sets:
+    if not sets and "expires_on" not in body.model_fields_set:
         raise HTTPException(status_code=400, detail="Nothing to update")
     if "scope" in sets and body.scope not in ("doc", "subtree"):
         raise HTTPException(status_code=400, detail="scope must be 'doc' or 'subtree'")
     rows = await db.query(
-        "SELECT project_id, deleted_at FROM document_shares "
-        "WHERE id = type::record('document_shares', $id)",
+        "SELECT project_id FROM document_shares "
+        f"WHERE id = type::record('document_shares', $id) AND {LIVE_SHARE_SQL}",
         {"id": share_id},
     )
-    # Uniform 404 for missing / already-deleted rows — no existence oracle.
-    if not rows or rows[0].get("deleted_at") is not None:
+    # Uniform 404 for missing / already-deleted / expired rows — no existence
+    # oracle, and an ended row cannot come back beside a newer one.
+    if not rows:
         raise HTTPException(status_code=404, detail="Share not found")
     project = await guard_row(
         "projects", rows[0]["project_id"], not_found="Share not found",
     )
     await require_project_owner(project, user)
-    assignments = build_set_clause(sets)
+    if "expires_on" in body.model_fields_set:
+        sets |= await _expiry_columns(body.expires_on, user)
+    assignments = build_set_clause(sets, none_as_NONE=True)
     await db.query(
         f"UPDATE type::record('document_shares', $id) SET {assignments} "
-        "WHERE deleted_at IS NONE",
-        {"id": share_id, **sets},
+        f"WHERE {LIVE_SHARE_SQL}",
+        {"id": share_id, **{k: v for k, v in sets.items() if v is not None}},
     )
     # Notify the public change-ping sockets (routes/public_ws.py): a scope
     # shrink or comments-off must close guest sockets even though no further

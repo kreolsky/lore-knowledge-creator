@@ -26,6 +26,8 @@ import { Button, InlineRenameInput } from './ui';
 import { DocumentTreeNode } from '../types';
 import { useTranslation } from '../i18n';
 import { PREVIEW_WIDTH } from '../utils/preview-geometry';
+import { TreeFoldsStatus } from './TreeFoldsStatus';
+import { useTreeFolds } from '../hooks/useTreeFolds';
 import { HoverPreviewPopup } from './HoverPreviewPopup';
 import { useDocumentPreview } from '../hooks/useDocumentPreview';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -351,9 +353,7 @@ export function DocumentTree({ onDelete, onCreateChild, onChangeParent, canEdit 
   const openStateRef = useRef<TreeOpenState>({ documentId, scopeReference });
   openStateRef.current = { documentId, scopeReference };
   const readOpenState = useCallback(() => openStateRef.current, []);
-  const collapsedDocIds = useUIStore(s => s.collapsedDocIds);
-  const toggleDocExpanded = useUIStore(s => s.toggleDocExpanded);
-  const expandDocs = useUIStore(s => s.expandDocs);
+  const { collapsedDocIds, toggleDocExpanded, expandDocs, foldsKnown } = useTreeFolds();
   const setSidebarTab = useUIStore(s => s.setSidebarTab);
 
   // see SYSTEM: inbox — the caller's unread pool paints the tree. The
@@ -548,7 +548,8 @@ export function DocumentTree({ onDelete, onCreateChild, onChangeParent, canEdit 
         className={s.sidebarDocs}
         onKeyDown={handleTreeKeyDown}
       >
-        {currentProject?.index_doc_id && (
+        <TreeFoldsStatus />
+        {foldsKnown && currentProject?.index_doc_id && (
           <div
             role="treeitem"
             aria-selected={highlight.activeId === currentProject.index_doc_id}
@@ -577,7 +578,7 @@ export function DocumentTree({ onDelete, onCreateChild, onChangeParent, canEdit 
             <span className="doc-label">{currentProject.name}</span>
           </div>
         )}
-        {documentTree.map((doc) => (
+        {foldsKnown && documentTree.map((doc) => (
           <DocumentTreeItem
             key={doc.document_id}
             doc={doc}

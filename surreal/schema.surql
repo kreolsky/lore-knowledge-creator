@@ -50,7 +50,6 @@ DEFINE FIELD IF NOT EXISTS agent_defaults ON users TYPE option<object>;
 DEFINE FIELD IF NOT EXISTS agent_defaults.chat_memory_budget ON users TYPE option<int>;
 DEFINE FIELD IF NOT EXISTS agent_defaults.chat_recall_budget ON users TYPE option<int>;
 DEFINE FIELD IF NOT EXISTS agent_defaults.chat_recall_turns  ON users TYPE option<int>;
-DEFINE FIELD IF NOT EXISTS agent_defaults.chat_recall_max    ON users TYPE option<int>;
 DEFINE FIELD IF NOT EXISTS agent_defaults.chat_recall_query  ON users TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS agent_defaults.chat_memory_order  ON users TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS agent_defaults.keep_tool_trace    ON users TYPE option<bool>;
@@ -301,6 +300,13 @@ DEFINE FIELD IF NOT EXISTS deleted_at  ON document_shares TYPE option<datetime>;
 -- Comments on the public link: anyone holding it may leave notes (never edit the
 -- text). A subtree share's flag covers every document under it.
 DEFINE FIELD IF NOT EXISTS allow_comments ON document_shares TYPE bool DEFAULT false;
+-- The link's end date; both NONE = no end. Always written and cleared together
+-- (routes/document_shares.py update_share).
+-- expires_on: the day the owner picked (YYYY-MM-DD), shown back unchanged in any timezone.
+-- expires_at: the start of the NEXT day in the picking user's timezone — the only
+-- one compared with the clock (LIVE_SHARE_SQL in backend/share_guard.py).
+DEFINE FIELD IF NOT EXISTS expires_on     ON document_shares TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS expires_at     ON document_shares TYPE option<datetime>;
 DEFINE INDEX IF NOT EXISTS idx_dshare_doc     ON document_shares FIELDS document_id;
 DEFINE INDEX IF NOT EXISTS idx_dshare_token   ON document_shares FIELDS token;
 DEFINE INDEX IF NOT EXISTS idx_dshare_project ON document_shares FIELDS project_id;
@@ -1230,6 +1236,8 @@ DEFINE FIELD IF NOT EXISTS origin_persona_id ON chat_sessions TYPE option<string
 -- ARCH: what conversation memory this chat received —
 -- {message_id: the user message of the turn that carried it, chats: [{sid, date}],
 -- error: why the persona's memory is off | NONE,
+-- quoted: [user message ids of the exchanges the block quotes — never quoted again
+-- by a later recall; emptied by a compaction, which takes the block out of view],
 -- persona_id: the persona the block was built for; a different current persona
 -- rebuilds and overwrites}. NONE = nothing decided yet.
 -- Written after a send is accepted (_record_chat_block,
@@ -1256,17 +1264,20 @@ DEFINE FIELD IF NOT EXISTS memory.persona_id ON chat_sessions TYPE option<string
 DEFINE FIELD IF NOT EXISTS memory.chats ON chat_sessions TYPE option<array<object>>;
 DEFINE FIELD IF NOT EXISTS memory.chats[*].sid ON chat_sessions TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS memory.chats[*].date ON chat_sessions TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS memory.quoted ON chat_sessions TYPE option<array<string>>;
 DEFINE FIELD IF NOT EXISTS memory.error ON chat_sessions TYPE option<string>;
 -- How many «In effect now» regime lines the block carried; > 0 marks it final like chats.
 DEFINE FIELD IF NOT EXISTS memory.regimes ON chat_sessions TYPE option<int>;
 
--- ARCH: what earlier conversations this chat was reminded of on its own — the
--- persona auto-recall (backend/chat_auto_recall.py):
+-- ARCH: what earlier conversations this chat was reminded of on its own AFTER its
+-- start — the persona auto-recall (backend/chat_auto_recall.py); the turn that builds
+-- the memory block recalls into that block and lands nothing here:
 -- {message_id, chats: the LATEST landing (the chip shows it), persona_id: the
 -- persona it was built for, landings: [{message_id: the user message of the
--- turn that carried a recall, quoted: [user message ids it quoted]}],
+-- turn that carried a recall, quoted: [user message ids it quoted], tokens: its size}],
 -- seen: [user message ids the agent's own chat-recall reads returned]}.
--- len(landings) is compared with chat_recall_max; quoted ∪ seen is never quoted
+-- The landings' tokens add up to at most chat_recall_budget (plus one exchange; a
+-- landing without `tokens` counts as 0); quoted ∪ seen ∪ memory.quoted is never quoted
 -- again (already in the model's context). A record without landings/seen
 -- (written before them) reads as one landing that quoted nothing known.
 -- NONE = nothing recalled yet. Written after a send is accepted by the same
@@ -1294,6 +1305,7 @@ DEFINE FIELD IF NOT EXISTS recall.chats[*].date ON chat_sessions TYPE option<str
 DEFINE FIELD IF NOT EXISTS recall.landings ON chat_sessions TYPE option<array<object>>;
 DEFINE FIELD IF NOT EXISTS recall.landings[*].message_id ON chat_sessions TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS recall.landings[*].quoted ON chat_sessions TYPE option<array<string>>;
+DEFINE FIELD IF NOT EXISTS recall.landings[*].tokens ON chat_sessions TYPE option<int>;
 DEFINE FIELD IF NOT EXISTS recall.seen ON chat_sessions TYPE option<array<string>>;
 DEFINE FIELD IF NOT EXISTS recall.off_at ON chat_sessions TYPE option<string>;
 

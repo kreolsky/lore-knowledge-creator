@@ -175,6 +175,8 @@ export interface DocumentShare {
   token: string;
   /** Link holders may leave notes (the text stays read-only). */
   allow_comments?: boolean;
+  /** The link's last day, `YYYY-MM-DD`; null = no end date. */
+  expires_on?: string | null;
   created_at: string;
   created_at_fmt?: string;
   created_by?: string | null;
@@ -190,6 +192,8 @@ export interface InheritedFrom {
 export interface SharesListResponse {
   shares: DocumentShare[];
   inherited_from: InheritedFrom | null;
+  /** The last day of an own link its end date turned off; null while one is live. */
+  expired_on: string | null;
 }
 
 export interface CreatedShare {
@@ -223,5 +227,11 @@ export async function updateShareScope(shareId: string, scope: 'doc' | 'subtree'
 /** Turn comments on a public link on or off. Owner-only server-side. */
 export async function updateShareComments(shareId: string, allowComments: boolean): Promise<void> {
   await apiClient.patch(`/shares/${shareId}`, { allow_comments: allowComments });
+  emit('shares:changed', {});
+}
+
+/** Set a link's last day (`YYYY-MM-DD`), or clear it with null. Owner-only server-side. */
+export async function updateShareExpiry(shareId: string, expiresOn: string | null): Promise<void> {
+  await apiClient.patch(`/shares/${shareId}`, { expires_on: expiresOn });
   emit('shares:changed', {});
 }

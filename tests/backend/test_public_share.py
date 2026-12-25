@@ -785,3 +785,69 @@ async def test_list_shares_reports_inherited_from_subtree_ancestor(client, admin
     assert body["inherited_from"] == {"document_id": root, "title": "Root"}, (
         f"subtree ancestor must surface as inherited_from; got {body['inherited_from']}"
     )
+
+
+async def _expiry_reads(client, token: str, pid: str, root: str, child: str, share_token: str) -> dict:
+    """What every reader of one subtree share sees: anonymous, the owner's list, the tree icon."""
+    cookies = {"lore_session": token}
+    anonymous = [
+        (await client.get(url)).status_code
+        for url in (
+            f"/api/public/documents/{root}",
+            f"/api/public/documents/{child}",
+            f"/api/public/{share_token}/tree",
+        )
+    ]
+    listed = await client.get(f"/api/projects/{pid}/documents/{root}/shares", cookies=cookies)
+    project = await client.get(f"/api/projects/{pid}", cookies=cookies)
+    assert listed.status_code == project.status_code == 200, listed.text
+    icons = {d["document_id"]: d.get("public_share", False) for d in project.json()["documents"]}
+    return {
+        "anonymous": anonymous,
+        "expires_on": [s["expires_on"] for s in listed.json()["shares"]],
+        "expired_on": listed.json()["expired_on"],
+        "icons": [icons[root], icons[child]],
+    }
+
+
+# TEST-WHY: refused-principal — an outsider holding an ended link, and a full member who is not the owner setting its date
+@pytest.mark.asyncio
+async def test_share_past_its_end_date_is_refused_everywhere(
+    client, admin_user, regular_user, project_with_doc,
+):
+    from datetime import datetime, timedelta, timezone
+
+    from db import get_db
+
+    pid, _, _ = project_with_doc
+    _, admin_token = admin_user
+    user_uid, user_token = regular_user
+    await client.post(
+        f"/api/admin/projects/{pid}/members",
+        json={"user_id": user_uid, "access_level": "full"},
+        cookies={"lore_session": admin_token},
+    )
+    root, child, _, _ = await _build_tree(client, admin_token, pid)
+    minted = await _mint_share(client, admin_token, pid, root, "subtree")
+    url = f"/api/shares/{minted['share_id']}"
+    day = (datetime.now(timezone.utc) + timedelta(days=3)).date().isoformat()
+
+    refused = await client.patch(url, json={"expires_on": day}, cookies={"lore_session": user_token})
+    assert refused.status_code == 403, refused.text
+    saved = await client.patch(url, json={"expires_on": day}, cookies={"lore_session": admin_token})
+    assert saved.status_code == 200, saved.text
+
+    reads = (client, admin_token, pid, root, child, minted["token"])
+    assert await _expiry_reads(*reads) == {
+        "anonymous": [200, 200, 200], "expires_on": [day], "expired_on": None, "icons": [True, True],
+    }
+
+    await (await get_db()).query(
+        "UPDATE type::record('document_shares', $id) SET expires_at = time::now() - 1s",
+        {"id": minted["share_id"]},
+    )
+    assert await _expiry_reads(*reads) == {
+        "anonymous": [404, 404, 404], "expires_on": [], "expired_on": day, "icons": [False, False],
+    }
+    revived = await client.patch(url, json={"expires_on": None}, cookies={"lore_session": admin_token})
+    assert revived.status_code == 404, revived.text

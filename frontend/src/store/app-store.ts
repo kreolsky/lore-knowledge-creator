@@ -68,7 +68,7 @@ function carryTabOverlay(nextDocId: string | null, openedRefId: string | null): 
 // switch, producing inconsistent UI. Each reset is isolated; a failure surfaces a toast
 // (no silent degradation) rather than skipping the sibling reset.
 
-function resetSiblingStores(isProjectSwitch: boolean): void {
+function resetSiblingStores(isProjectSwitch: boolean, keepPrefs = false): void {
   try {
     useNoteStore.getState().resetForProjectSwitch();
   } catch (e) {
@@ -76,7 +76,7 @@ function resetSiblingStores(isProjectSwitch: boolean): void {
     useAppStore.getState().showToast(t('projectSwitchNotesStale'), 'error');
   }
   try {
-    useUIStore.getState().resetForProjectSwitch(isProjectSwitch);
+    if (!keepPrefs) useUIStore.getState().resetForProjectSwitch(isProjectSwitch);
   } catch (e) {
     console.error('ui-store resetForProjectSwitch failed', e);
     useAppStore.getState().showToast(t('projectSwitchPanelsStale'), 'error');
@@ -368,10 +368,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       recording: null,
     });
 
-    resetSiblingStores(isProjectSwitch);
+    // WHY: on a cold open DocumentPage may have hydrated this project's prefs before the
+    // project itself arrived. Wiping and fetching them again would hide the tree a second
+    // time and drop a fold made in between.
+    const prefsReady = !isProjectSwitch && useUIStore.getState().prefsProjectId === project.project_id;
+    resetSiblingStores(isProjectSwitch, prefsReady);
 
     const userId = prev.currentUser?.user_id;
-    if (userId) {
+    if (userId && !prefsReady) {
       useUIStore.getState().loadProjectPrefs(userId, project.project_id);
     }
   },

@@ -2,12 +2,12 @@
 // ARCH: All UI state persisted server-side in user_preferences table (SurrealDB).
 // ARCH: composed from slices (ui-store/*-slice.ts) following the chat-store pattern — the
 //       store file owns only persistence + the documents map; each feature area is a slice.
-// ARCH: Per-project state: PUT /api/preferences/{projectId} (debounced).
+// ARCH: Per-project state: PATCH /api/preferences/{projectId} (debounced, only what changed — ui-store/prefs-sync.ts).
 // ARCH: Global state (theme, panel widths): PUT /api/preferences/_global (immediate).
 // ARCH: Right-panel state (tab, open/closed) + per-tab entity (chat session, selected reference)
 //       and main-area entity (document or reference) live PER-DOCUMENT in `documents` map,
 //       so each (user × document) keeps its own UI layout. See DocumentUIState below.
-// WHY: In-memory lastSavedBlobs cache prevents cross-project contamination in buildUIBlob.
+// WHY: per-project channels in prefs-sync.ts prevent cross-project contamination in buildUIBlob.
 // WHY: documentPositions uses char offset, not pixel scroll — decorations change line heights.
 // ARCH: Uses bridge pattern (registerAppBridge) instead of direct import to avoid circular dep with app-store.
 // SYSTEM: ui-store — panel state, theme, language, preferences persistence
@@ -18,6 +18,7 @@ import { Language, SearchDocMode, SearchMode, SearchHitTarget, SearchResult, Sea
 import { apiClient } from '../api/client';
 import { registerEditorHostReset } from '../components/editor/editor-host';
 import type { EditorPosition } from '../editor/position-cache';
+import { clearPrefsChannels, confirmPrefs, flushPrefs, latestPrefs, queuePrefs } from './ui-store/prefs-sync';
 import { createPublicShareSlice } from './ui-store/public-share-slice';
 import { createSearchSlice } from './ui-store/search-slice';
 import { createSidebarSlice } from './ui-store/sidebar-slice';
@@ -36,7 +37,7 @@ export type SidebarTab = 'docs' | 'toc' | 'chats';
 /** Chat mode's right-panel tabs — MODE state, independent of the per-document RightTab. */
 export type ChatModeTab = 'doc' | 'settings';
 
-interface PersistedUIState {
+export interface PersistedUIState {
   lastDocId?: string;
   lastDocPosition?: EditorPosition;
   collapsedDocIds?: string[];
@@ -72,7 +73,6 @@ export const UI_DEFAULTS: PersistedUIState = {
   chatDocPinned: false,
 };
 
-const lastSavedBlobs = new Map<string, PersistedUIState>();
 // In-flight loadProjectPrefs promises so callers (e.g. setCurrentDocument on F5)
 // can await prefs hydration before reading per-doc slices.
 // INVARIANT: also serves as a dedup gate — loadProjectPrefs returns early when an
@@ -111,7 +111,7 @@ function buildUIBlob(uiState: UIState, appCtx: AppContext): PersistedUIState | n
   if (!userId || !projectId) return null;
 
   const cacheKey = `${userId}:${projectId}`;
-  const existing = lastSavedBlobs.get(cacheKey) ?? { ...UI_DEFAULTS };
+  const existing = latestPrefs(cacheKey);
   const docId = appCtx.currentDocument?.document_id;
   const currentPos = docId ? uiState.documentPositions[docId] : undefined;
 
@@ -185,7 +185,6 @@ function saveDeviceLayout(uiState: UIState): void {
   }
 }
 
-let _saveUITimeout: ReturnType<typeof setTimeout> | null = null;
 let _lastPrefToastAt = 0;
 
 function triggerSaveUI(uiState: UIState) {
@@ -197,7 +196,8 @@ function triggerSaveUI(uiState: UIState) {
   // UPSERT clobbers the server row — then every later hydration legitimately loads the
   // emptied blob (cascade). Observed: right-panel tab reverts to 'refs', tree expands fully.
   // See plans/investigate-prefs-state-resets.md.
-  if (!uiState.projectPrefsLoaded) return;
+  // The same holds after a FAILED load: what is on screen is defaults, not the person's state.
+  if (!uiState.projectPrefsLoaded || uiState.projectPrefsFailed) return;
   const appCtx = _appBridge.getAppContext();
   const userId = appCtx.currentUser?.user_id;
   const projectId = appCtx.currentProject?.project_id;
@@ -206,19 +206,13 @@ function triggerSaveUI(uiState: UIState) {
   const blob = buildUIBlob(uiState, appCtx);
   if (!blob) return;
 
-  lastSavedBlobs.set(`${userId}:${projectId}`, blob);
-
-  if (_saveUITimeout) clearTimeout(_saveUITimeout);
-  _saveUITimeout = setTimeout(() => {
-    apiClient.put(`/preferences/${projectId}`, { preferences: blob })
-      .catch(() => {
-        const now = Date.now();
-        if (!_lastPrefToastAt || now - _lastPrefToastAt > 30000) {
-          _lastPrefToastAt = now;
-          _appBridge?.showToast('Settings not saved', 'error');
-        }
-      });
-  }, 200);
+  queuePrefs(`${userId}:${projectId}`, projectId, blob, () => {
+    const now = Date.now();
+    if (!_lastPrefToastAt || now - _lastPrefToastAt > 30000) {
+      _lastPrefToastAt = now;
+      _appBridge?.showToast('Settings not saved', 'error');
+    }
+  });
 }
 
 // WHY: 200ms debounce isn't enough for fast cmd+shift+r — cancelled timer means last
@@ -226,9 +220,10 @@ function triggerSaveUI(uiState: UIState) {
 export function flushUISync() {
   if (!_appBridge) return;
   // INVARIANT: same hydration gate as triggerSaveUI — an unload during the un-hydrated
-  // window must not keepalive-PUT an empty blob and clobber the server row. Why: see
+  // window must not keepalive-PATCH an empty blob and clobber the server row. Why: see
   // triggerSaveUI above.
-  if (!useUIStore.getState().projectPrefsLoaded) return;
+  const { projectPrefsLoaded, projectPrefsFailed } = useUIStore.getState();
+  if (!projectPrefsLoaded || projectPrefsFailed) return;
   const appCtx = _appBridge.getAppContext();
   const userId = appCtx.currentUser?.user_id;
   const projectId = appCtx.currentProject?.project_id;
@@ -237,17 +232,12 @@ export function flushUISync() {
   const blob = buildUIBlob(useUIStore.getState(), appCtx);
   if (!blob) return;
 
-  if (_saveUITimeout) { clearTimeout(_saveUITimeout); _saveUITimeout = null; }
-  lastSavedBlobs.set(`${userId}:${projectId}`, blob);
-
-  fetch(`/api/preferences/${projectId}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({ preferences: blob }),
-    keepalive: true,
-  }).catch(() => { /* unload — toast won't render */ });
+  flushPrefs(`${userId}:${projectId}`, projectId, blob);
 }
+
+// WHY: here and not only in the editor, whose handler records the cursor and flushes again: the
+// editor mounts after the document loads, and a fold made before that would die with the page.
+if (typeof window !== 'undefined') window.addEventListener('beforeunload', flushUISync);
 
 function triggerSaveGlobalPrefs(state: UIState) {
   if (!_appBridge) return;
@@ -276,10 +266,9 @@ function triggerSaveGlobalPrefs(state: UIState) {
 }
 
 export function clearLastSavedBlobs() {
-  lastSavedBlobs.clear();
-  // Also cancel any pending debounced save — used by tests to prevent timer
+  // Also cancels any pending debounced save — used by tests to prevent timer
   // leakage from one test polluting the next test's spy.
-  if (_saveUITimeout) { clearTimeout(_saveUITimeout); _saveUITimeout = null; }
+  clearPrefsChannels();
 }
 registerEditorHostReset('user', clearLastSavedBlobs);
 
@@ -309,6 +298,10 @@ export interface UIState {
   // would otherwise mount the default tab's panel — a wasted load and a visible
   // flick to the real saved tab on hydration.
   projectPrefsLoaded: boolean;
+  /** The last load failed: the screen shows defaults and nothing is saved until a retry succeeds. */
+  projectPrefsFailed: boolean;
+  /** The project whose stored prefs are in the store right now; null before and after a failure. */
+  prefsProjectId: string | null;
   documents: Record<string, DocumentUIState>;
   // Ephemeral technical-tab overlay (see documents-slice INVARIANT + Why): the doc whose
   // right panel currently shows a technical tab, and which one. A technical tab is never a
@@ -429,10 +422,71 @@ export interface UIState {
   markPublicFallback: (ids: string[]) => void;
 }
 
+const PREFS_LOAD_RETRIES = 2;
+
+/** A dropped connection (fetch's TypeError) is retried; an answer from the server is final. */
+async function fetchProjectPrefs(projectId: string): Promise<Partial<PersistedUIState>> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await apiClient.get(`/preferences/${projectId}`) as Partial<PersistedUIState>;
+    } catch (err) {
+      if (!(err instanceof TypeError) || attempt > PREFS_LOAD_RETRIES) throw err;
+      await new Promise(resolve => setTimeout(resolve, attempt * 1000));
+    }
+  }
+}
+
+function hydrateProjectPrefs(
+  userId: string, projectId: string, set: (partial: Partial<UIState>) => void, get: () => UIState,
+): void {
+  // Dedup: an in-flight load for this project already covers the hydration.
+  if (_projectPrefsPromises.has(projectId)) return;
+  set({ projectPrefsLoaded: false, projectPrefsFailed: false, prefsProjectId: null });
+  let failed = false;
+  const promise = fetchProjectPrefs(projectId)
+    .then((serverPrefs: Partial<PersistedUIState>) => {
+      if (!_appBridge) return;
+      const appCtx = _appBridge.getAppContext();
+      // INVARIANT: discard only when a DIFFERENT project is already active. A still-null
+      // currentProject is the cold-open race (DocumentPage starts this load before the
+      // project fetch resolves) — its prefs are for THIS project and must apply.  Why: discard incoming prefs only if a DIFFERENT project is already active; a null currentProject is the cold-open race (DocumentPage started before the project fetch) — its prefs are for this project.
+      // Why: gating on `!== projectId` dropped the prefs in that window, so the persisted
+      // reference never restored on open.
+      const cp = appCtx.currentProject?.project_id;
+      if (cp && cp !== projectId) return;
+      set(readDeviceLayout(userId, projectId));
+
+      const shown = confirmPrefs(`${userId}:${projectId}`, serverPrefs ?? {});
+      if (Object.keys(shown).length === 0) return;
+      get().applyProjectPrefs(shown);
+      // No deferred ref restore here: the URL-driven open (DocumentPage) awaits
+      // awaitProjectPrefs and commits the reference atomically with the document.
+    })
+    .catch(() => {
+      failed = true;
+      _appBridge?.showToast('Failed to load settings', 'error');
+    })
+    .finally(() => {
+      if (_projectPrefsPromises.get(projectId) === promise) {
+        _projectPrefsPromises.delete(projectId);
+      }
+      // Flip the hydration flag unless a DIFFERENT project is already active — a
+      // late-resolving stale load must not un-gate a newer project's panel, but a
+      // still-null project (cold open) is this project's load and must un-gate.
+      const cp = _appBridge?.getAppContext().currentProject?.project_id;
+      if (!cp || cp === projectId) {
+        set({ projectPrefsLoaded: true, projectPrefsFailed: failed, prefsProjectId: failed ? null : projectId });
+      }
+    });
+  _projectPrefsPromises.set(projectId, promise);
+}
+
 export const useUIStore = create<UIState>((set, get) => ({
   ...createSidebarSlice(set, get),
   ...createThemeSlice(set, get),
   projectPrefsLoaded: false,
+  projectPrefsFailed: false,
+  prefsProjectId: null,
   ...createDocumentsSlice(set, get),
   ...createSearchSlice(set, get),
   documentPositions: {},
@@ -522,51 +576,15 @@ export const useUIStore = create<UIState>((set, get) => ({
       documentPositions: serverDocPositions,
     });
   },
-  loadProjectPrefs: (userId, projectId) => {
-    // Dedup: an in-flight load for this project already covers the hydration.
-    if (_projectPrefsPromises.has(projectId)) return;
-    set({ projectPrefsLoaded: false });
-    const promise = apiClient.get(`/preferences/${projectId}`)
-      .then((serverPrefs: Partial<PersistedUIState>) => {
-        if (!_appBridge) return;
-        const appCtx = _appBridge.getAppContext();
-        // INVARIANT: discard only when a DIFFERENT project is already active. A still-null
-        // currentProject is the cold-open race (DocumentPage starts this load before the
-        // project fetch resolves) — its prefs are for THIS project and must apply.  Why: discard incoming prefs only if a DIFFERENT project is already active; a null currentProject is the cold-open race (DocumentPage started before the project fetch) — its prefs are for this project.
-        // Why: gating on `!== projectId` dropped the prefs in that window, so the persisted
-        // reference never restored on open.
-        const cp = appCtx.currentProject?.project_id;
-        if (cp && cp !== projectId) return;
-        set(readDeviceLayout(userId, projectId));
-        if (!serverPrefs || Object.keys(serverPrefs).length === 0) return;
-
-        const merged = { ...UI_DEFAULTS, ...serverPrefs };
-        lastSavedBlobs.set(`${userId}:${projectId}`, merged);
-        get().applyProjectPrefs(merged);
-        // No deferred ref restore here: the URL-driven open (DocumentPage) awaits
-        // awaitProjectPrefs and commits the reference atomically with the document.
-      })
-      .catch(() => _appBridge?.showToast('Failed to load settings', 'error'))
-      .finally(() => {
-        if (_projectPrefsPromises.get(projectId) === promise) {
-          _projectPrefsPromises.delete(projectId);
-        }
-        // Flip the hydration flag unless a DIFFERENT project is already active — a
-        // late-resolving stale load must not un-gate a newer project's panel, but a
-        // still-null project (cold open) is this project's load and must un-gate.
-        const cp = _appBridge?.getAppContext().currentProject?.project_id;
-        if (!cp || cp === projectId) {
-          set({ projectPrefsLoaded: true });
-        }
-      });
-    _projectPrefsPromises.set(projectId, promise);
-  },
+  loadProjectPrefs: (userId, projectId) => hydrateProjectPrefs(userId, projectId, set, get),
   awaitProjectPrefs: (projectId) => {
     return _projectPrefsPromises.get(projectId) ?? Promise.resolve();
   },
   resetForProjectSwitch: (isProjectSwitch) => {
     set({
       projectPrefsLoaded: false,
+      projectPrefsFailed: false,
+      prefsProjectId: null,
       ...(isProjectSwitch ? {
         sidebarTab: defaultDeviceLayout().sidebarTab,
         sidebarOpen: defaultDeviceLayout().sidebarOpen,

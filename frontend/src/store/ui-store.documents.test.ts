@@ -134,9 +134,9 @@ describe('technical tabs — ephemeral overlay, never the stored tab', () => {
     await vi.waitFor(() => {
       expect(prefCalls(fetchSpy).length).toBeGreaterThan(0);
     }, { timeout: 1000 });
-    const putCall = prefCalls(fetchSpy).find(c => String(c[0]).includes('/api/preferences/p1'))!;
-    const body = JSON.parse((putCall[1] as RequestInit).body as string);
-    expect(body.preferences.documents['docA'].rightPanelTab).toBe('notes');
+    const saveCall = prefCalls(fetchSpy).find(c => String(c[0]).includes('/api/preferences/p1'))!;
+    const body = JSON.parse((saveCall[1] as RequestInit).body as string);
+    expect(body.documents['docA'].rightPanelTab).toBe('notes');
   });
 
   it('setRightPanelOpen(docA, false) clears the overlay', () => {

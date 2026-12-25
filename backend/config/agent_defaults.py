@@ -35,11 +35,12 @@ CHAT_MEMORY_MAX_TOKENS = setting(
          "a persona or default asking for more gets this many tokens (a warning is logged).",
 )
 AGENT_DEFAULT_CHAT_MEMORY_BUDGET = setting(
-    "AGENT_DEFAULT_CHAT_MEMORY_BUDGET", int, default=8_000, min=0, max=32_000,
+    "AGENT_DEFAULT_CHAT_MEMORY_BUDGET", int, default=4_000, min=0, max=32_000,
     ceiling="CHAT_MEMORY_MAX_TOKENS",
     label="Conversation memory, tokens",
     help="Memory budget for every persona, Default included, unless a user's profile "
-         "or the persona says otherwise. 0 = memory off. Clamped to the memory cap.",
+         "or the persona says otherwise: past exchanges close to the first message, then "
+         "recent chats. 0 = memory off. Clamped to the memory cap.",
 )
 AGENT_DEFAULT_CHAT_MEMORY_ORDER = setting(
     "AGENT_DEFAULT_CHAT_MEMORY_ORDER", str, default="recent", choices=("recent", "document"),
@@ -49,38 +50,24 @@ AGENT_DEFAULT_CHAT_MEMORY_ORDER = setting(
 
 _section("memory", "Auto-recall")
 CHAT_RECALL_MAX_TOKENS = setting(
-    "CHAT_RECALL_MAX_TOKENS", int, default=8_000, min=1, max=32_000,
+    "CHAT_RECALL_MAX_TOKENS", int, default=16_000, min=1, max=32_000,
     label="Auto-recall cap, tokens",
     help="Ceiling on chat_recall_budget at every layer, as for the memory cap.",
 )
 AGENT_DEFAULT_CHAT_RECALL_BUDGET = setting(
-    "AGENT_DEFAULT_CHAT_RECALL_BUDGET", int, default=4_000, min=0, max=32_000,
+    "AGENT_DEFAULT_CHAT_RECALL_BUDGET", int, default=8_000, min=0, max=32_000,
     ceiling="CHAT_RECALL_MAX_TOKENS",
     label="Auto-recall, tokens",
-    help="Auto-recall budget by default; works only while memory is on. 0 = off. "
-         "Clamped to the auto-recall cap.",
+    help="How much the messages after the start may recall, in total per chat; works only "
+         "while memory is on. 0 = off, at the start too. Clamped to the auto-recall cap.",
 )
 # WHY no ceiling on the window: its cost is per-turn latency, already bounded
 # by the 3 s recall attempt (chat_auto_recall.RECALL_TIMEOUT_S).
 AGENT_DEFAULT_CHAT_RECALL_TURNS = setting(
-    "AGENT_DEFAULT_CHAT_RECALL_TURNS", int, default=5, min=1, max=100_000,
+    "AGENT_DEFAULT_CHAT_RECALL_TURNS", int, default=10, min=1, max=100_000,
     label="Auto-recall window, messages",
-    help="Auto-recall is attempted on a chat's first N user messages. 5 = only the chat's "
-         "start; a large number = every message.",
-)
-# Why a ceiling: every landing adds up to chat_recall_budget tokens to the chat's context.
-CHAT_RECALL_MAX_LANDINGS = setting(
-    "CHAT_RECALL_MAX_LANDINGS", int, default=10, min=1, max=100,
-    label="Auto-recall cap, recalls per chat",
-    help="Ceiling on chat_recall_max at every layer. The context grows by up to "
-         "chat_recall_max × chat_recall_budget tokens per chat.",
-)
-AGENT_DEFAULT_CHAT_RECALL_MAX = setting(
-    "AGENT_DEFAULT_CHAT_RECALL_MAX", int, default=1, min=1, max=100,
-    ceiling="CHAT_RECALL_MAX_LANDINGS",
-    label="Auto-recalls per chat",
-    help="How many recalls may land in one chat (an empty attempt does not count). "
-         "1 = once per chat. An exchange already quoted in the chat is never quoted again.",
+    help="Auto-recall is attempted on a chat's first N user messages; a large number "
+         "= every message.",
 )
 
 _section("memory", "Auto-recall query")

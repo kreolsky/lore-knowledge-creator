@@ -224,23 +224,15 @@ async def rename_document(*, document_id: str, title: str) -> dict:
 async def set_prefs_last_doc(db, user_id: str, project_id: str, document_id: str) -> None:
     """Persist a non-member viewer's last-accessed doc into user_preferences.
 
-    # WHY: read-merge-write (2 round trips), NOT a single UPSERT. The row may
-    # carry unrelated UI-state keys saved via /api/preferences, and
-    # `UPSERT ... SET preferences = preferences || {...}` does NOT deep-merge —
-    # SurrealDB resolves the self-reference to empty during the matched-row SET,
-    # clobbering the object. UPSERT matches the row via idx_uprefs_unique.
+    # INVARIANT(data-loss): one statement writes only `preferences.last_accessed_doc_id`,
+    # never the whole `preferences` object. Why: the browser saves folds and tabs into the
+    # same row while a document opens; a read-then-write of the blob drops that save.
     """
-    existing = await db.query(
-        "SELECT preferences FROM user_preferences "
-        "WHERE user_id = $uid AND project_id = $pid",
-        {"uid": user_id, "pid": project_id},
-    )
-    prefs = dict(existing[0].get("preferences") or {}) if existing else {}
-    prefs["last_accessed_doc_id"] = document_id
     await db.query(
         "UPSERT user_preferences SET user_id = $uid, project_id = $pid, "
-        "preferences = $prefs, updated_at = time::now()",
-        {"uid": user_id, "pid": project_id, "prefs": prefs},
+        "updated_at = time::now(), preferences.last_accessed_doc_id = $doc "
+        "WHERE user_id = $uid AND project_id = $pid",
+        {"uid": user_id, "pid": project_id, "doc": document_id},
     )
 
 

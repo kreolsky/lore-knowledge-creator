@@ -84,7 +84,7 @@ beforeEach(async () => {
   }));
 
   const uiState = {
-    collapsedDocIds: [],
+    collapsedDocIds: [], projectPrefsLoaded: true,
     toggleDocExpanded: vi.fn(),
     expandDocs: vi.fn(),
     setSidebarTab: vi.fn(),

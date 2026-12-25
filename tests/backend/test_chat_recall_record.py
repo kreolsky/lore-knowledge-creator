@@ -9,6 +9,7 @@ from routes.chat.completions_harness import (
     _recall_after_switch,
     _recall_exclude,
     _recall_record,
+    _recall_tokens_left,
 )
 
 
@@ -19,12 +20,17 @@ def test_landings_switch_exclude_and_branch():
 
     stored = {"message_id": "u8", "persona_id": "P", "chats": [{"sid": "c8"}], "seen": ["s1"],
               "landings": [{"message_id": "u2", "quoted": ["x2"]}, {"message_id": "u8", "quoted": ["x8"]}]}
-    assert _recall_exclude(stored, True) == {"x2", "x8", "s1"}
-    assert _recall_exclude(stored, False) == {"x2", "x8"}, "without the tool trace a read left the model view"
+    assert _recall_exclude(stored, {"quoted": ["q1"]}, True) == {"x2", "x8", "s1", "q1"}, \
+        "what the start block quotes is never recalled again"
+    assert _recall_exclude(stored, None, False) == {"x2", "x8"}, "without the tool trace a read left the model view"
 
-    result = SimpleNamespace(quoted=("x9",), chats=[{"sid": "c9"}])
+    result = SimpleNamespace(quoted=("x9",), chats=[{"sid": "c9"}], tokens=300)
     same = _recall_record(stored, "u9", "P", result)
     assert [ln["message_id"] for ln in same["landings"]] == ["u2", "u8", "u9"] and same["message_id"] == "u9"
+    # The landings share one budget; one recorded without `tokens` counts as 0.
+    persona = SimpleNamespace(chat_recall_budget=1000)
+    assert _recall_tokens_left("s", persona, "P", same) == 700
+    assert _recall_tokens_left("s", SimpleNamespace(chat_recall_budget=300), "P", same) == 0
     assert _recall_after_switch(stored, "P", "u9") is None, "no switch, no write"
     view = _recall_after_switch(stored, "Q", "u9")
     switched = _recall_record(view, "u9", "Q", result)
@@ -46,9 +52,9 @@ def test_switch_away_and_back_drops_the_newest_landing_once():
     away = _recall_after_switch(stored, "Q", "u9")
     assert [ln["message_id"] for ln in away["landings"]] == ["u2"] and away["off_at"] == "u9"
     assert away["message_id"] == "u2" and away["chats"] == []
-    assert _recall_exclude(away, True) == {"x2"}, "the replaced exchange may be quoted again"
+    assert _recall_exclude(away, None, True) == {"x2"}, "the replaced exchange may be quoted again"
     back = _recall_after_switch(away, "P", "u10")
     assert [ln["message_id"] for ln in back["landings"]] == ["u2"], \
         "the newest node was the off note — the switch back replaces it, no landing"
-    landed = _recall_record(back, "u10", "P", SimpleNamespace(quoted=("x5",), chats=[]))
+    landed = _recall_record(back, "u10", "P", SimpleNamespace(quoted=("x5",), chats=[], tokens=300))
     assert [ln["message_id"] for ln in landed["landings"]] == ["u2", "u10"] and "off_at" not in landed

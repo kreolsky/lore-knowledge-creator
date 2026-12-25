@@ -72,9 +72,10 @@ struct Detector {
 impl Detector {
     /// INVARIANT: a call = a listed app holds the microphone AND plays sound for 5 s; it ends when
     /// that app has held neither for 3 s, or has released the microphone for 20 s.
-    /// Why: dictation on a site takes only the microphone, and one rule then covers native apps
-    /// and browsers alike. A closed tab drops both at once; an app that lets go of the microphone
-    /// on mute keeps playing the others.
+    /// Why: dictation on a site mostly takes only the microphone, and one rule then covers native
+    /// apps and browsers alike. Firefox opens a silent output stream with every microphone, so what
+    /// starts here is only a draft until the app is heard (`Draft` in `recording.rs`). A closed tab
+    /// drops both at once; an app that lets go of the microphone on mute keeps playing the others.
     fn step(&mut self, holders: &[Holder], now: Instant) -> Option<CallEvent> {
         // All processes of one app are taken together.
         let mut apps: HashMap<&'static str, (bool, bool)> = HashMap::new();
@@ -117,6 +118,11 @@ impl Detector {
 fn app_name(id: &str) -> Option<&'static str> {
     let matches = |prefix: &str| id.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix));
     APPS.iter().find(|(prefix, _)| matches(prefix)).map(|(_, name)| *name)
+}
+
+/// The bundle-ID prefixes of an app from the list.
+fn prefixes(app: &str) -> Vec<&'static str> {
+    APPS.iter().filter(|(_, name)| *name == app).map(|(prefix, _)| *prefix).collect()
 }
 
 /// The helper's `watch`; dropping it closes the helper's stdin, which ends it.
@@ -202,8 +208,8 @@ pub fn run(app: AppHandle) {
         }
         match detector.step(&holders, Instant::now()) {
             Some(CallEvent::Started(name)) => {
-                log!("Call started: {name}");
-                tauri::async_runtime::block_on(recording::call_started(&app, name));
+                log!("Possible call: {name}");
+                tauri::async_runtime::block_on(recording::call_started(&app, name, prefixes(name)));
             }
             Some(CallEvent::Ended) => {
                 log!("Call ended");

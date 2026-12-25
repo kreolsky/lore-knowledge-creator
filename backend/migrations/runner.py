@@ -41,6 +41,7 @@ from migrations.migrate_chat_left_open_drop import _migrate_chat_left_open_drop
 from migrations.migrate_chat_memory_fields_optional import (
     _migrate_chat_memory_fields_optional,
 )
+from migrations.migrate_chat_recall_max_drop import _migrate_chat_recall_max_drop
 from migrations.migrate_chat_tocs_per_exchange_hash import (
     _migrate_chat_tocs_per_exchange_hash,
 )
@@ -122,6 +123,9 @@ _MIGRATIONS: list[tuple[str, MigrationFn]] = [
     # users.user_facts: the dropped profile field — value unset, field removed.
     # No dependency.
     ("user_facts_drop", _migrate_user_facts_drop),
+    # users.agent_defaults.chat_recall_max: the stored value, the field and its two
+    # admin rows. No dependency.
+    ("chat_recall_max_drop", _migrate_chat_recall_max_drop),
 ]
 
 

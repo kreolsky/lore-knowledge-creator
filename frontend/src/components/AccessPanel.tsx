@@ -33,7 +33,7 @@ import { useUIStore } from '../store/ui-store';
 import { apiClient } from '../api/client';
 import { moveDocumentToProject } from '../api/access';
 import {
-  createShare, listShares, revokeShare, updateShareScope, updateShareComments,
+  createShare, listShares, revokeShare, updateShareScope,
   type DocumentShare, type InheritedFrom,
 } from '../api/public-share';
 import { docUrl } from '../utils/routing';
@@ -47,8 +47,10 @@ import { useTranslation } from '../i18n';
 import { useIsProjectOwner } from '../hooks/useIsProjectOwner';
 import { Link2, KeyRound, FolderOutput, Inbox, ChevronDown } from 'lucide-react';
 import type { Document, Project } from '../types';
-import { deriveShareState, planShareToggle, type ShareAction } from './access/share-state';
+import { deriveShareState, planShareToggle, type RunShareWrite, type ShareAction } from './access/share-state';
 import { ChatsPrivacySection } from './access/ChatsPrivacySection';
+import { ShareCommentsToggle } from './access/ShareCommentsToggle';
+import { ShareExpiryField } from './access/ShareExpiryField';
 import { useInboxStore } from '../store/inbox-store';
 import { fetchInboxToggles, type InboxToggles } from '../api/inbox';
 
@@ -69,6 +71,9 @@ export function AccessPanel() {
       <div className="flex-1 overflow-auto py-1 px-1.5">
         {!isIndex && (
           <GeneralAccessSection
+            // WHY keyed: a write still running, or a half-typed end date, must not
+            // land on the next document's shares.
+            key={docId ?? ''}
             projectId={project.project_id}
             docId={docId}
             isArtifact={isArtifactDoc(currentDocument)}
@@ -152,6 +157,7 @@ function GeneralAccessSection({
   const isOwner = useIsProjectOwner();
   const [shares, setShares] = useState<DocumentShare[]>([]);
   const [inheritedFrom, setInheritedFrom] = useState<InheritedFrom | null>(null);
+  const [expiredOn, setExpiredOn] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // WHY: refreshes overlap (mount, shares:changed, a toggle's own re-sync), so
   // only the LATEST request may write — an earlier list resolving last would
@@ -164,12 +170,13 @@ function GeneralAccessSection({
 
   const refreshShares = useCallback(async () => {
     const seq = ++refreshSeqRef.current;
-    if (!docId) { setShares([]); setInheritedFrom(null); return; }
+    if (!docId) { setShares([]); setInheritedFrom(null); setExpiredOn(null); return; }
     try {
       const data = await listShares(projectId, docId);
       if (seq !== refreshSeqRef.current) return;
       setShares(data.shares);
       setInheritedFrom(data.inherited_from);
+      setExpiredOn(data.expired_on);
     } catch {
       if (seq === refreshSeqRef.current) showToast(t('failedToLoadShares'));
     }
@@ -200,18 +207,32 @@ function GeneralAccessSection({
    *  mechanism as every other copy surface; no inline confirmation). */
   const copyShareUrl = (url: string) => copyWithToast(url, showToast);
 
-  /** Optimistic toggle: flip the checkbox instantly, execute the planned actions,
-   *  then re-sync from the server. On failure the refresh reverts to the server
-   *  truth and the error surfaces — no silent degradation. */
-  const handleToggle = async (which: 'shared' | 'subtree') => {
-    if (!docId || busy) return;
-    const plan = planShareToggle(view, which, shares);
-    if (!plan.actions.length) return;
-    setShares(applyOptimistic(shares, plan.actions));
+  /** One optimistic write: show `next` at once, run the write, then re-sync from the
+   *  server. A failure puts the previous list back and surfaces the error — the
+   *  re-sync alone would leave an unsaved state on screen when it fails too. */
+  const runWrite: RunShareWrite = async (next, write, errorText) => {
+    if (busy) return;
+    setShares(next);
     setBusy(true);
     ownBatchRef.current = true;
-    let didCreate = false;
     try {
+      await write();
+    } catch {
+      setShares(shares);
+      showToast(errorText, 'error');
+    } finally {
+      ownBatchRef.current = false;
+      setBusy(false);
+      await refreshShares();
+    }
+  };
+
+  const handleToggle = async (which: 'shared' | 'subtree') => {
+    if (!docId) return;
+    const plan = planShareToggle(view, which, shares);
+    if (!plan.actions.length) return;
+    await runWrite(applyOptimistic(shares, plan.actions), async () => {
+      let didCreate = false;
       for (const a of plan.actions) {
         if (a.kind === 'create') {
           await createShare(projectId, docId, a.scope);
@@ -225,36 +246,12 @@ function GeneralAccessSection({
       // A fresh share: copy the link immediately — the click gesture is present and
       // the link is ready to paste. The plaque remains the re-copy surface for later.
       if (didCreate) copyShareUrl(buildShareUrl());
-    } catch {
-      showToast(t('accessShareScopeError'), 'error');
-    } finally {
-      ownBatchRef.current = false;
-      setBusy(false);
-      await refreshShares();
-    }
+    }, t('accessShareScopeError'));
   };
 
   // The document's own share row (a doc has at most one); comments ride on it. An
   // inherited share carries its flag on the ancestor's row — toggled there.
   const ownShare = shares.find(s => s.share_id !== '__optimistic__') ?? null;
-
-  /** Optimistic comments toggle, re-synced from the server like handleToggle. */
-  const handleCommentsToggle = async () => {
-    if (!ownShare || busy) return;
-    const next = !ownShare.allow_comments;
-    setShares(shares.map(s => (s.share_id === ownShare.share_id ? { ...s, allow_comments: next } : s)));
-    setBusy(true);
-    ownBatchRef.current = true;
-    try {
-      await updateShareComments(ownShare.share_id, next);
-    } catch {
-      showToast(t('accessShareCommentsError'), 'error');
-    } finally {
-      ownBatchRef.current = false;
-      setBusy(false);
-      await refreshShares();
-    }
-  };
 
   const summary = (() => {
     switch (view.summary) {
@@ -298,20 +295,14 @@ function GeneralAccessSection({
               />}
             </div>
 
+            {ownShare && <ShareExpiryField shares={shares} busy={busy} runWrite={runWrite} />}
+
             {ownShare && !isArtifact && (
-              <div className="mt-1.5">
-                <FieldCheckbox
-                  checked={!!ownShare.allow_comments}
-                  disabled={busy}
-                  onChange={() => { void handleCommentsToggle(); }}
-                  label={t('accessAllowComments')}
-                />
-                {/* Visibility hint: with comments on, every note on the document is
-                    shown to link holders with author names — no member-only thread. */}
-                {!!ownShare.allow_comments && (
-                  <p className="text-ui-xs text-text-dim mt-1">{t('accessAllowCommentsHint')}</p>
-                )}
-              </div>
+              <ShareCommentsToggle share={ownShare} shares={shares} busy={busy} runWrite={runWrite} />
+            )}
+
+            {expiredOn && !view.shared && (
+              <p className="text-ui-xs text-text-dim mt-1.5">{t('accessShareEnded', { date: expiredOn })}</p>
             )}
 
             <p className="text-ui-xs text-text-dim mt-1.5">

@@ -1,9 +1,11 @@
 """Persona auto-recall — the server itself brings the earlier exchanges closest to what
 the person just said into a new chat: no request, no tool call, no model-written query.
 
-# ARCH: beside the persona's conversation-memory block (chat_memory.build_memory_block,
-a table of contents by recency) a SECOND block carries the ORIGINALS — the user's words
-and the answer — of the exchanges most similar to the user's text of the turn. The
+# ARCH: beside the topics of the persona's conversation-memory block
+(chat_memory.build_memory_block, a table of contents by recency) these are the ORIGINALS —
+the user's words and the answer — of the exchanges most similar to the user's text of the
+turn. On the turn that builds the memory block they go INSIDE it, before the topics; on a
+later turn they are a block of their own (a landing). The
 candidates are exactly the memory block's (chat_memory.persona_chats); the chat index (chat_chunks) only PROPOSES, and every hit is
 re-decided against live rows before a word is quoted. A score floor above the search
 floor separates "the same subject" from "shared words" (CHAT_RECALL_AUTO_MIN_SCORE,
@@ -11,20 +13,25 @@ calibrated — see its help). This module decides WHAT is recalled — the query
 (`chat_recall_query`: the message, the message plus the previous one, or a line
 CHAT_RECALL_QUERY_MODEL writes) and which exchanges are never quoted again (`exclude`);
 the turn path decides WHEN (a persona with `chat_recall_budget`, the chat row's first
-`chat_recall_turns` messages, up to `chat_recall_max` landings) and what a failure costs
-the turn.
+`chat_recall_turns` messages), how many tokens (the memory budget on the start turn, what
+the landings left of `chat_recall_budget` later) and what a failure costs the turn.
 """
 import asyncio
 import logging
 import re
 import time
 from dataclasses import dataclass, replace
-from datetime import datetime
 
 import settings
-from chat_memory import persona_chats
+from chat_memory import (
+    USER_CHARS,
+    _clip,
+    _day,
+    _exchange_text,
+    latest_answers,
+    persona_chats,
+)
 from chat_sessions.recall_search import (
-    MESSAGE_FIELDS,
     Window,
     _collapse,
     _score_chunks,
@@ -35,7 +42,6 @@ from pipeline.extractor.utils import call_llm_text
 
 import embeddings
 from config import count_tokens_approx
-from db import parse_iso
 
 logger = logging.getLogger(__name__)
 
@@ -56,10 +62,6 @@ RECALL_MODEL_TIMEOUT_S = 6.0
 # The shape: groups (= a topic, else a chat) and exchanges per group.
 MAX_GROUPS = 5
 MAX_EXCHANGES_PER_GROUP = 2
-# A quoted exchange: the user's words, then the answer at half the length — the user's
-# words carry the attitude, the answer what was decided or given; the user's dominate.
-USER_CHARS = 500
-ANSWER_CHARS = 250
 
 HEADER = (
     "# Earlier conversations close to what the user said\n"
@@ -108,7 +110,9 @@ class RecallResult:
     exchange that passes the gate, before the auto floor (None = nothing above the
     search floor), the groups rendered, the block's tokens and the milliseconds the
     attempt took. `quoted` = the user message ids of the exchanges the block quotes
-    (the landing's record); `warning` = a turn warning the caller relays (the query
+    (the landing's record); `reason` = how it ended: `hits`, `gated` (the message was
+    not searched), `none` (searched, nothing above the floor), and from the turn path
+    `failed` / `off` (no attempt); `warning` = a turn warning the caller relays (the query
     model unset or failed — the attempt went on as `message`)."""
 
     block: str
@@ -119,6 +123,12 @@ class RecallResult:
     ms: int
     quoted: tuple[str, ...] = ()
     warning: str | None = None
+    reason: str = "none"
+
+
+def no_recall(reason: str, ms: int = 0) -> RecallResult:
+    """The result of an attempt that searched nothing: `gated`, `failed` or `off`."""
+    return RecallResult("", [], None, 0, 0, ms, reason=reason)
 
 
 # A word: a run of letters/digits, inner apostrophes and hyphens kept («что-то», "don't").
@@ -126,7 +136,7 @@ _WORD_RE = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*")
 
 
 def recall_landings(stored: dict | None) -> list[dict]:
-    """The recall record's landings `[{message_id, quoted}]`. A record written
+    """The recall record's landings `[{message_id, quoted, tokens}]`. A record written
     before them reads as ONE landing that quoted nothing known (schema ARCH); a
     record holding only `seen` (the agent read chats before any landing) as none."""
     if not stored:
@@ -174,7 +184,7 @@ async def build_recall_block(
     if reason is not None:
         logger.info("chat auto-recall session=%s persona=%r skipped: %s — no search",
                     session_id, persona_id, reason)
-        return RecallResult("", [], None, 0, 0, _ms(started))
+        return no_recall("gated", _ms(started))
     # One bound: the query model runs inside it too (plan: no separate timeout).
     return await asyncio.wait_for(
         _attempt(db, session_id=session_id, session=session, user_id=user_id,
@@ -193,7 +203,7 @@ async def _attempt(db, *, text: str, mode: str, previous_user: str | None,
     if pieces is None:
         logger.info("chat auto-recall session=%s persona=%r skipped: query=model answered NONE "
                     "— no search ms=%d", kw["session_id"], kw["persona_id"], _ms(started))
-        return RecallResult("", [], None, 0, 0, _ms(started))
+        return no_recall("gated", _ms(started))
     result = await _recall(db, pieces=pieces, started=started,
                            query_log=_query_log(mode, query), **kw)
     return replace(result, warning=warning) if warning else result
@@ -312,7 +322,8 @@ async def _recall(
                 session_id, persona_id, len(sessions),
                 "-" if best_score is None else f"{best_score:.3f}", floor,
                 rendered, tokens, excluded, query_log, ms)
-    return RecallResult(block, shown, best_score, rendered, tokens, ms, tuple(quoted))
+    return RecallResult(block, shown, best_score, rendered, tokens, ms, tuple(quoted),
+                        reason="hits" if block else "none")
 
 
 async def _query_pieces(text: str) -> list[str]:
@@ -348,18 +359,8 @@ async def _exchanges(db, sessions: dict, hits: list[dict]) -> list[dict]:
     parents = await live_rows(db, {h["message"]["parent_id"] for h in hits
                                    if h["message"]["role"] == "assistant" and h["message"].get("parent_id")},
                               sessions)
-    asked = [h["message"]["id"] for h in hits if h["message"]["role"] == "user"]
-    answers: dict[str, dict] = {}
-    if asked:
-        rows = await db.query(
-            f"SELECT {MESSAGE_FIELDS} FROM messages WHERE parent_id IN $ids AND role = 'assistant' "
-            "AND deleted_at IS NONE AND chat_id IN $sids ORDER BY created_at",
-            {"ids": asked, "sids": sorted(sessions)},
-        ) or []
-        # Several replies under one message: the latest with text is the one that stands.
-        for row in rows:
-            if (row.get("content") or "").strip():
-                answers[row["parent_id"]] = row
+    answers = await latest_answers(
+        db, [h["message"]["id"] for h in hits if h["message"]["role"] == "user"], sorted(sessions))
     out: list[dict] = []
     seen: set[str] = set()
     for hit in sorted(hits, key=lambda h: h["score"], reverse=True):
@@ -449,28 +450,6 @@ def _group_line(group: dict) -> str:
     if topic:
         line += f" — topic: {topic['title']} — {topic['synopsis']}".replace("·", "-")
     return line
-
-
-def _exchange_text(exchange: dict) -> str:
-    user = exchange["user"]
-    lines = [f"user (message {user['id']}) {_day(user.get('created_at'))}: "
-             f"{_clip(user['content'], USER_CHARS)}"]
-    answer = exchange.get("answer")
-    if answer:
-        lines.append(f"assistant (message {answer['id']}): {_clip(answer['content'], ANSWER_CHARS)}")
-    return "\n".join(lines)
-
-
-def _clip(text: str, limit: int) -> str:
-    text = (text or "").strip()
-    return text if len(text) <= limit else text[:limit].rstrip() + " …"
-
-
-def _day(value: object) -> str:
-    """The day a message was said, as an ISO date ("" when the row carries none)."""
-    if isinstance(value, str):
-        value = parse_iso(value) if value else None
-    return value.date().isoformat() if isinstance(value, datetime) else ""
 
 
 def _ms(started: float) -> int:

@@ -5,14 +5,17 @@ still in the tables — only the read-time predicate stands between them and the
 """
 import pytest
 from chat_auto_recall import (
-    ANSWER_CHARS,
     GATE_MIN_WORDS,
     HEADER,
-    USER_CHARS,
     build_recall_block,
     gate_reason,
     group_exchanges,
     render_recall,
+)
+from chat_memory import (
+    ANSWER_CHARS,
+    USER_CHARS,
+    build_memory_block,
 )
 from helpers import fake_embedding_provider
 
@@ -162,7 +165,7 @@ async def test_block_quotes_only_this_persons_live_chats_of_the_persona(
                            "message_ids": ["r1m2"], "frozen": False}]}},
     )
     await _session(test_db, "r2", a, pid, "P")
-    await _msg(test_db, "r2m0", "r2", "the glacier of the north")  # another subject: no hit
+    await _msg(test_db, "r2m0", "r2", "fix the glacier")  # another subject: no hit; three words
     await _session(test_db, "r3", a, pid, "OTHER-PERSONA")
     await _msg(test_db, "r3m0", "r3", "the ember dragon nobody else may see")
     await _session(test_db, "r4", a, pid, "P")
@@ -184,7 +187,7 @@ async def test_block_quotes_only_this_persons_live_chats_of_the_persona(
             persona_id="P", text=text, budget=2000)
 
     gated = await recall("спасибо, ок!")
-    assert (gated.block, gated.chats, gated.best_score) == ("", [], None)
+    assert (gated.block, gated.chats, gated.best_score, gated.reason) == ("", [], None, "gated")
     assert embed.await_count == 0, "a gated message must cost no embedding call"
 
     # The query hits r1's comet ANSWER (0.82) and both questions (0.58): the answer
@@ -210,7 +213,7 @@ async def test_block_quotes_only_this_persons_live_chats_of_the_persona(
     # (identical vectors, 1.0) yet is never quoted and does not read as the best score.
     embed.reset_mock()
     small = await recall("Привет! Как у тебя дела сегодня?")
-    assert (small.block, small.chats, small.best_score, small.groups) == ("", [], None, 0)
+    assert (small.block, small.chats, small.best_score, small.groups, small.reason) == ("", [], None, 0, "none")
     assert embed.await_count == 1, "the greeting passes the gate: one embedding call, nothing quoted"
 
     # Already in the model's context: an excluded exchange is dropped before grouping
@@ -220,6 +223,19 @@ async def test_block_quotes_only_this_persons_live_chats_of_the_persona(
         test_db, session_id="rfresh", session=session, user_id=a, project_id=pid,
         persona_id="P", text=query, budget=2000, exclude={"r1m2"})
     assert rest.quoted == ("r1m0",) and "comet" not in rest.block.lower()
+
+    # The start block over the same rows: the excerpts first, then the newest chat — r2,
+    # unlabelled, by its last exchange, however short — and never a refused row; r1's quoted topics are
+    # not listed again, and both chats are recorded once.
+    block, record = await build_memory_block(
+        test_db, session_id="rfresh", session=session, user_id=a, project_id=pid,
+        persona_id="P", budget=4000, order="recent", recall=result)
+    assert block.startswith(result.block) and "user (message r2m0)" in block
+    assert block.count("the comet") == result.block.count("the comet")
+    assert [c["sid"] for c in record["chats"]] == ["r1", "r2"]
+    assert set(record["quoted"]) == {"r1m2", "r1m0", "r2m0"}
+    for denied in ("nobody else may see", "deleted since", "another member"):
+        assert denied not in block
 
     # `model` mode: unset ⇒ a warning and the message searched as is; NONE ⇒ gated,
     # no embedding; a query line ⇒ it is embedded instead of the message.

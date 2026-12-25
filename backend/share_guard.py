@@ -12,7 +12,7 @@ is the project's FACE: a share on it
 reads as "an anonymous link on the whole project", which is a non-goal —
 project-level sharing lives in the project settings. The module also hosts the
 agent-write refusal under the system root (the same ancestry walk, applied to
-agent tool writes). The guard is enforced at
+agent tool writes) and LIVE_SHARE_SQL, the one "is this share live" condition. The guard is enforced at
 BOTH the mint chokepoint (routes/document_shares.py::create_share) AND the
 resolve funnel (routes/public_share.py::resolve_share) — a row minted before
 the guard is still caught at resolve. See the INVARIANT(security, ancestry) in
@@ -34,6 +34,13 @@ from __future__ import annotations
 from fastapi import HTTPException
 
 from db import fetch_one, get_ancestor_ids
+
+# INVARIANT(security): every place that decides whether a share is live uses this
+# one condition — a share past its end date is refused when it is READ.
+# Why: the sharing panel, the orange tree icon and the anonymous read must agree on
+# what is public; and a cron that closes links would leave the document open
+# whenever the job is late or fails.
+LIVE_SHARE_SQL = "deleted_at IS NONE AND (expires_at IS NONE OR expires_at > time::now())"
 
 
 def system_root_id(project_id: str) -> str:

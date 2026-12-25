@@ -68,7 +68,7 @@ import logging
 import time
 
 from fastapi import APIRouter, HTTPException
-from share_guard import is_unshareable
+from share_guard import LIVE_SHARE_SQL, is_unshareable
 
 from db import extract_id, fetch_one, get_ancestor_ids, get_db, iso_str
 from deps import extract_headings
@@ -157,7 +157,7 @@ async def _find_share_row(document_id: str, project_id: str) -> dict | None:
     chain = await get_ancestor_ids(document_id, project_id)  # nearest-first
     rows = await db.query(
         "SELECT document_id, scope, allow_comments, created_by FROM document_shares "
-        "WHERE document_id IN $ids AND deleted_at IS NONE",
+        f"WHERE document_id IN $ids AND {LIVE_SHARE_SQL}",
         {"ids": chain},
     )
     row_map = {r["document_id"]: r for r in (rows or [])}
@@ -233,7 +233,7 @@ async def _token_to_root(token: str) -> str:
     """Resolve a legacy plaintext token to its share-root document_id.
 
     Kept so the /api/public/{token}/* shim routes can validate the token (404 on
-    invalid/deleted, preserving the old contract) and then delegate to the
+    invalid/deleted/expired, preserving the old contract) and then delegate to the
     canonical document_id handlers. The token is a LEGACY lookup key only — it is
     not the access credential under the re-keyed model (the document_id is).
     """
@@ -243,11 +243,11 @@ async def _token_to_root(token: str) -> str:
     # the accepted cost is that a database backup holds live read links.
     rows = await db.query(
         "SELECT document_id FROM document_shares "
-        "WHERE token = $t AND deleted_at IS NONE LIMIT 1",
+        f"WHERE token = $t AND {LIVE_SHARE_SQL} LIMIT 1",
         {"t": token},
     )
     if not rows:
-        # Uniform 404 — invalid token, deleted share: indistinguishable.
+        # Uniform 404 — invalid token, deleted or expired share: indistinguishable.
         raise HTTPException(status_code=404, detail="Share not found")
     return rows[0]["document_id"]
 

@@ -50,6 +50,7 @@ beforeEach(async () => {
     Button: (p: any) => createElement('button', { type: 'button', onClick: p.onClick, disabled: p.disabled }, p.children),
     IconButton: (p: any) => createElement('button', { type: 'button', title: p.title, onClick: p.onClick }, p.children),
     FieldInput: () => null,
+    DateField: () => null,
     FieldCheckbox: (p: any) => createElement('label', null,
       createElement('input', {
         type: 'checkbox',
@@ -100,7 +101,8 @@ beforeEach(async () => {
       createShare: vi.fn(),
       updateShareScope: vi.fn().mockResolvedValue(undefined),
       updateShareComments: vi.fn().mockResolvedValue(undefined),
-      listShares: vi.fn().mockResolvedValue({ shares: [], inherited_from: null }),
+      updateShareExpiry: vi.fn().mockResolvedValue(undefined),
+      listShares: vi.fn().mockResolvedValue({ shares: [], inherited_from: null, expired_on: null }),
       revokeShare: vi.fn().mockResolvedValue(undefined),
     };
     vi.doMock('../api/public-share', () => mod);
@@ -189,7 +191,7 @@ describe('General access two-checkbox wiring', () => {
   });
 
   it('a shared document enables the Include-subtree checkbox', async () => {
-    vi.mocked(apiPublicShare.listShares).mockResolvedValue({ shares: [makeShare('sh-1', 'doc')], inherited_from: null });
+    vi.mocked(apiPublicShare.listShares).mockResolvedValue({ shares: [makeShare('sh-1', 'doc')], inherited_from: null, expired_on: null });
     await renderWith({ isOwner: true, docId: 'doc-1' });
     await flush();
     const subtree = container.querySelector('input[data-label="accessIncludeSubtree"]') as HTMLInputElement;
@@ -199,7 +201,7 @@ describe('General access two-checkbox wiring', () => {
   it('an inherited (ancestor-published) document keeps both checkboxes enabled and off', async () => {
     vi.mocked(apiPublicShare.listShares).mockResolvedValue({
       shares: [],
-      inherited_from: { document_id: 'parent', title: 'Folder' },
+      inherited_from: { document_id: 'parent', title: 'Folder' }, expired_on: null,
     });
     await renderWith({ isOwner: true, docId: 'doc-1' });
     await flush();
@@ -231,7 +233,7 @@ describe('General access two-checkbox wiring', () => {
 describe('Comments on the public link', () => {
   it('is offered only on the document\'s own share', async () => {
     vi.mocked(apiPublicShare.listShares).mockResolvedValue({
-      shares: [], inherited_from: { document_id: 'parent', title: 'Folder' },
+      shares: [], inherited_from: { document_id: 'parent', title: 'Folder' }, expired_on: null,
     });
     await renderWith({ isOwner: true, docId: 'doc-1' });
     await flush();
@@ -239,7 +241,7 @@ describe('Comments on the public link', () => {
   });
 
   it('ticking it turns comments on for that share', async () => {
-    vi.mocked(apiPublicShare.listShares).mockResolvedValue({ shares: [makeShare('sh-1', 'doc')], inherited_from: null });
+    vi.mocked(apiPublicShare.listShares).mockResolvedValue({ shares: [makeShare('sh-1', 'doc')], inherited_from: null, expired_on: null });
     await renderWith({ isOwner: true, docId: 'doc-1' });
     await flush();
     const box = container.querySelector('input[data-label="accessAllowComments"]') as HTMLInputElement;
@@ -250,7 +252,7 @@ describe('Comments on the public link', () => {
   });
 
   it('a failed toggle surfaces a toast and re-syncs from the server', async () => {
-    vi.mocked(apiPublicShare.listShares).mockResolvedValue({ shares: [makeShare('sh-1', 'doc')], inherited_from: null });
+    vi.mocked(apiPublicShare.listShares).mockResolvedValue({ shares: [makeShare('sh-1', 'doc')], inherited_from: null, expired_on: null });
     vi.mocked(apiPublicShare.updateShareComments).mockRejectedValue(new Error('boom'));
     await renderWith({ isOwner: true, docId: 'doc-1' });
     await flush();
@@ -418,7 +420,7 @@ describe('General access link plaque', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
 
     vi.mocked(apiPublicShare.listShares).mockResolvedValue({
-      shares: [makeShare('sh-1', 'doc')], inherited_from: null,
+      shares: [makeShare('sh-1', 'doc')], inherited_from: null, expired_on: null,
     });
     await renderWith({ isOwner: true, docId: 'doc-1' });
     await flush(); // listShares effect → shared plaque renders

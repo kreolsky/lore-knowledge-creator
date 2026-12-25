@@ -32,11 +32,10 @@ the shape. Current per-project shape (owned by frontend ui-store.ts):
 
 Legacy keys (rightPanelTab, rightPanelOpen, chatSessionByDoc, chatSessionByRef,
 currentReferenceByDoc, talkToDocuments, refPreviewMode) at top level are ignored
-by the client and stripped on next save (clean-slate refactor 2026-05-05;
-chatSessionByRef dropped 2026-07-08 — the AI-chat list is now project-wide, so
-there is no per-reference restore path). talkToDocuments no longer exists client-
-side at all (write-only state removed 2026-07-16) — it stays listed here because
-prefs blobs written before that date can still carry it.
+by the client and stay in the row, since PATCH merges. The AI-chat list is
+project-wide, so there is no per-reference restore path (chatSessionByRef).
+talkToDocuments no longer exists client-side at all — it stays listed here
+because older prefs blobs can still carry it.
 """
 
 from fastapi import APIRouter, Depends
@@ -82,4 +81,38 @@ async def save_preferences(
         "WHERE user_id = $uid AND project_id = $pid",
         {"uid": uid, "pid": project_id, "prefs": body.preferences},
     )
+    return {"success": True}
+
+
+class PatchPreferences(BaseModel):
+    values: dict = {}
+    documents: dict = {}
+    removed_documents: list[str] = []
+    collapse: list[str] = []
+    expand: list[str] = []
+
+
+# INVARIANT(data-loss): one statement merges into the stored row; keys the client did not send survive.
+# Why: other tabs and the server itself (doc_notify, last_accessed_doc_id) write the same
+# row, and a read-then-write here would drop whatever they saved in between.
+_MERGE_PREFERENCES = """
+INSERT INTO user_preferences { user_id: $uid, project_id: $pid, preferences: $fresh, updated_at: time::now() }
+ON DUPLICATE KEY UPDATE updated_at = time::now(), preferences = object::extend(preferences, object::extend($values, {
+    documents: object::from_entries(array::filter(
+        object::entries(object::extend(preferences.documents ?? {}, $documents)), |$e| $e[0] NOT IN $removed_documents)),
+    collapsedDocIds: array::complement(array::union(preferences.collapsedDocIds ?? [], $collapse), $expand)
+}))
+"""
+
+
+@router.patch("/api/preferences/{project_id}")
+async def patch_preferences(
+    project_id: str,
+    body: PatchPreferences,
+    user: dict = Depends(get_current_user),
+    db: AsyncSurreal = Depends(get_db),
+):
+    """Merge a client's changes: top-level values, whole document entries, folds as operations."""
+    fresh = {**body.values, "documents": body.documents, "collapsedDocIds": body.collapse}
+    await db.query(_MERGE_PREFERENCES, {"uid": user["user_id"], "pid": project_id, "fresh": fresh, **body.model_dump()})
     return {"success": True}

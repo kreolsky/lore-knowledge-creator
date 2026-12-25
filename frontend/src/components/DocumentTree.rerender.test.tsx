@@ -76,7 +76,7 @@ beforeEach(async () => {
     ...(await importOriginal<typeof import('../store/ui-store')>()),
     useUIStore: (selector?: (s: any) => any) => {
       const state = {
-        collapsedDocIds: [],
+        collapsedDocIds: [], projectPrefsLoaded: true,
         toggleDocExpanded: () => {},
         expandDocs: () => {},
         setSidebarTab: () => {},

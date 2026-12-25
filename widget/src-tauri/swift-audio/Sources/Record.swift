@@ -5,8 +5,9 @@ import Foundation
 
 private let systemAudioHint = "Allow Lore Recorder in System Settings → Privacy & Security → Screen & System Audio Recording."
 
-func runRecord(path: String, systemAudio: Bool) -> Never {
-    let recording = Recording(url: URL(fileURLWithPath: path), wantsTap: systemAudio)
+/// `listenFor`: bundle-ID prefixes of the app whose sound is reported as `heard`.
+func runRecord(path: String, systemAudio: Bool, listenFor: [String]?) -> Never {
+    let recording = Recording(url: URL(fileURLWithPath: path), wantsTap: systemAudio, listenFor: listenFor)
     recording.start()
     onStdinClosed { recording.stop() }
     // WHY: logout and shutdown send SIGTERM; the file must be finished then too.
@@ -20,6 +21,8 @@ func runRecord(path: String, systemAudio: Bool) -> Never {
 private final class Recording {
     private let url: URL
     private var wantsTap: Bool
+    private let listenFor: [String]?
+    private var meter: SoundMeter?
     /// Owns the device: start, rebuild and stop happen here, one at a time.
     private let control = DispatchQueue(label: "lore.audio.control")
     /// Owns the file and its converter.
@@ -30,9 +33,10 @@ private final class Recording {
     private var firstCycle = DispatchSemaphore(value: 0)
     private var pendingRebuild: DispatchWorkItem?
 
-    init(url: URL, wantsTap: Bool) {
+    init(url: URL, wantsTap: Bool, listenFor: [String]?) {
         self.url = url
         self.wantsTap = wantsTap
+        self.listenFor = listenFor
     }
 
     func start() {
@@ -42,7 +46,7 @@ private final class Recording {
             guard microphoneAllowed() else {
                 fail("Microphone access is off. Allow Lore Recorder in System Settings → Privacy & Security → Microphone.")
             }
-            if wantsTap { checkSystemAudioPermission() }
+            let measurable = wantsTap && checkSystemAudioPermission()
             do {
                 writer = try TrackWriter(url: url)
                 try open()
@@ -51,6 +55,7 @@ private final class Recording {
             }
             watchDefaultMicrophone()
             emit("ready")
+            listen(measurable: measurable)
         }
     }
 
@@ -67,14 +72,27 @@ private final class Recording {
         }
     }
 
-    private func checkSystemAudioPermission() {
+    private func listen(measurable: Bool) {
+        guard let listenFor else { return }
+        // WHY: without a sure permission the tap may be silent, and a call would pass for dictation.
+        guard measurable else {
+            log("taken for a call: the app's sound cannot be measured")
+            return emit("heard")
+        }
+        meter = SoundMeter(prefixes: listenFor) { emit("heard") }
+        meter?.start()
+    }
+
+    /// True only when the permission is known to be granted.
+    private func checkSystemAudioPermission() -> Bool {
         switch systemAudioPermission() {
-        case .granted: break
+        case .granted: return true
         case .unknown: log("the system audio permission could not be checked; recording both sides")
         case .refused:
             wantsTap = false
             emit("warning: System audio access is off, recording the microphone only. \(systemAudioHint)")
         }
+        return false
     }
 
     /// Open the capture device; a failing tap falls back to the microphone alone.

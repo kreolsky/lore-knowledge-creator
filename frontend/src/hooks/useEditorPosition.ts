@@ -43,7 +43,7 @@ export function useEditorPosition({ editorViewRef, activeItemRef }: UseEditorPos
   useEffect(() => {
     // INVARIANT: order is load-bearing — snapshot live editor state into the
     // cache (bypasses the 500ms editor-observer debounce), then flush cache
-    // into Zustand, then ship Zustand to server via keepalive PUT.  Why: the order is load-bearing: snapshot live state (bypassing the 500ms observer debounce) → flush to Zustand → keepalive PUT, so the position ships even during teardown.
+    // into Zustand, then ship Zustand to server via keepalive PATCH.  Why: the order is load-bearing: snapshot live state (bypassing the 500ms observer debounce) → flush to Zustand → keepalive PATCH, so the position ships even during teardown.
     const handler = () => {
       const view = editorViewRef.current;
       const id = getItemId(activeItemRef.current);

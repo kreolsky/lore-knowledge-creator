@@ -27,6 +27,9 @@ _EXT_TO_MIME: dict[str, str] = {
 
 MAX_RETRIES = 3
 
+# 4xx answers that can change on a repeat; any other 4xx is a verdict on the request.
+_RETRYABLE_4XX = frozenset({408, 429})
+
 # STT HTTP budget: a ~1h upload transcribes for tens of minutes — the shared
 # pool client ("transcription", SYSTEM: http-clients) is built with this bound;
 # the worker warms it at startup.
@@ -52,7 +55,8 @@ async def transcribe_audio(abs_path: Path) -> str:
     """Call Whisper STT API and return transcribed text.
 
     Sends audio in its original format with retry and exponential backoff.
-    Raises RuntimeError if all retries fail.
+    A 4xx other than 408/429 fails at once: the same bytes get the same answer.
+    Raises RuntimeError on such a refusal or once all retries fail.
     """
     send_mime = _EXT_TO_MIME.get(abs_path.suffix.lower(), "application/octet-stream")
 
@@ -84,6 +88,8 @@ async def transcribe_audio(abs_path: Path) -> str:
             if response.status_code >= 400:
                 last_detail = f"HTTP {response.status_code}: {response.text[:500]}"
                 logger.warning("Transcription attempt %d/%d failed: %s", attempt, MAX_RETRIES, last_detail)
+                if response.status_code < 500 and response.status_code not in _RETRYABLE_4XX:
+                    break
             else:
                 return response.json()["text"]
         except Exception as e:
@@ -91,4 +97,4 @@ async def transcribe_audio(abs_path: Path) -> str:
             logger.warning("Transcription attempt %d/%d failed: %s", attempt, MAX_RETRIES, last_detail)
         if attempt < MAX_RETRIES:
             await asyncio.sleep(attempt ** 2)
-    raise RuntimeError(f"Transcription failed after {MAX_RETRIES} attempts — last: {last_detail}")
+    raise RuntimeError(f"Transcription failed after {attempt} attempt(s) — last: {last_detail}")

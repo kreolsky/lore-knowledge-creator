@@ -36,6 +36,18 @@ func runWatch() -> Never {
 }
 
 private func audioHolders() throws -> [Holder] {
+    try audioProcesses().compactMap { process, id in
+        // A process that ends between the listing and the read simply holds nothing.
+        let input = (try? readValue(process, kAudioProcessPropertyIsRunningInput, UInt32(0))) == 1
+        let output = (try? readValue(process, kAudioProcessPropertyIsRunningOutput, UInt32(0))) == 1
+        guard input || output else { return nil }
+        return Holder(id: id.isEmpty ? "unknown" : id, input: input, output: output)
+    }
+    .sorted { ($0.id, $0.input ? 0 : 1, $0.output ? 0 : 1) < ($1.id, $1.input ? 0 : 1, $1.output ? 0 : 1) }
+}
+
+/// Every process known to Core Audio with its bundle ID, empty when it has none.
+func audioProcesses() throws -> [(object: AudioObjectID, id: String)] {
     let system = AudioObjectID(kAudioObjectSystemObject)
     var addr = address(kAudioHardwarePropertyProcessObjectList)
     var size: UInt32 = 0
@@ -44,13 +56,5 @@ private func audioHolders() throws -> [Holder] {
     try check(AudioObjectGetPropertyData(system, &addr, 0, nil, &size, &processes), "Listing audio processes")
     processes.removeLast(processes.count - Int(size) / MemoryLayout<AudioObjectID>.size)
 
-    return processes.compactMap { process in
-        // A process that ends between the listing and the read simply holds nothing.
-        let input = (try? readValue(process, kAudioProcessPropertyIsRunningInput, UInt32(0))) == 1
-        let output = (try? readValue(process, kAudioProcessPropertyIsRunningOutput, UInt32(0))) == 1
-        guard input || output else { return nil }
-        let id = (try? readString(process, kAudioProcessPropertyBundleID)) ?? ""
-        return Holder(id: id.isEmpty ? "unknown" : id, input: input, output: output)
-    }
-    .sorted { ($0.id, $0.input ? 0 : 1, $0.output ? 0 : 1) < ($1.id, $1.input ? 0 : 1, $1.output ? 0 : 1) }
+    return processes.map { ($0, (try? readString($0, kAudioProcessPropertyBundleID)) ?? "") }
 }

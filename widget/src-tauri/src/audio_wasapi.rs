@@ -61,6 +61,8 @@ impl AudioRecorder {
     pub fn start(
         &self,
         record_system_audio: bool,
+        // Calls are detected only on the Mac, so nobody waits for an app to be heard.
+        _listen_for: &[&str],
         on_event: impl Fn(RecorderEvent) + Send + 'static,
     ) -> Result<Started, String> {
         // WHY: held until the session is stored, so a microphone lost right after the start

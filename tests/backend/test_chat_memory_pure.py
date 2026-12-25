@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from chat_memory import (
     HEADER,
     _regime_lines,
+    fill_chats,
     render_block,
 )
 
@@ -34,6 +35,15 @@ def test_whole_chats_until_the_one_crossing_the_budget():
     assert head + sum(cost[:-1]) < 2500 <= head + sum(cost)  # stops right after the crossing chat
     assert render_block([_chat(0, 40)] + chats[1:], 10)[0].count("(chat ") == 1
     assert render_block([], 8000) == ("", [])
+    # Excerpts that already spent the budget still leave the newest chat in, and only it;
+    # a topic they quote is not listed again, its chat goes with it — unless it is the newest.
+    picked = [c | {"last_at": datetime(2026, 11, 14 - n, tzinfo=timezone.utc), "document_id": f"d{n}"}
+              for n, c in enumerate([_chat(0, 1), _chat(1, 1), _chat(2, 2), _chat(3, 1)])]
+    fill = fill_chats(picked[0], picked, frozenset({"m00", "m10", "m20"}), {"d3"})
+    assert [(c["sid"], len(c["topics"])) for c in fill] == [("c0", 0), ("c3", 1), ("c2", 1)], \
+        "the newest stays first with chat_memory_order: document too"
+    block, shown = render_block(fill, 100, regimes="REG", similar="SIM " * 400)
+    assert block.startswith("REG\n\nSIM ") and [c["sid"] for c in shown] == ["c0"]
 
 
 def _regime(n: int, expires=None, error: bool = False) -> dict:

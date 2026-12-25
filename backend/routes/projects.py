@@ -10,7 +10,7 @@ from documents.service import last_doc_rule, live_doc_ids
 from fastapi import APIRouter, Depends, HTTPException, Query
 from model_access import PUBLIC_SUBJECT, own_group_subject, user_subjects
 from project_members_service import group_member_ids
-from share_guard import system_root_id
+from share_guard import LIVE_SHARE_SQL, system_root_id
 from sort_keys import key_between
 from surrealdb import AsyncSurreal, RecordID
 from textmatch import FTS_SCORE_SQL, anchor_pattern, fts_any_token_pred, fts_operand
@@ -481,7 +481,7 @@ async def get_project(project_id: str, user: dict = Depends(get_current_user), d
     if record.get("owner_id") == user["user_id"]:
         share_rows = await db.query(
             "SELECT document_id, scope FROM document_shares "
-            "WHERE project_id = $pid AND deleted_at IS NONE",
+            f"WHERE project_id = $pid AND {LIVE_SHARE_SQL}",
             {"pid": project_id},
         )
         if share_rows:

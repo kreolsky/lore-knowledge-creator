@@ -67,7 +67,7 @@ export const RECALL_KIND = 'lore-recall'
 /** The two kinds of a persona's backend-built block, each at most one node per surface. */
 export type MemoryKind = typeof MEMORY_KIND | typeof RECALL_KIND
 export const MEMORY_OFF_NOTE = 'No conversation memory from past chats for this persona.'
-export const RECALL_OFF_NOTE = 'No excerpts of earlier conversations are recalled for this persona.'
+export const RECALL_OFF_NOTE = 'The excerpts of earlier conversations recalled here for the previous persona were removed.'
 
 /** The payload's `preload_skills`: non-empty strings, deduplicated in order —
  * each an exact skill name or a prefix mask (`main-*`, skills.ts

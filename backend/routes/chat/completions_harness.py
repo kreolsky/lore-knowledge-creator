@@ -42,8 +42,10 @@ import settings
 from agent_config_load import instance_skill_disabled
 from agent_skills import DEFAULT_SKILLS_MASK
 from chat_auto_recall import (
+    RecallResult,
     build_recall_block,
     gate_reason,
+    no_recall,
     query_pieces,
     recall_landings,
     settle_query_embedding,
@@ -63,6 +65,7 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from persona_settings import skill_hidden_by_persona
 
+from config import count_tokens_approx
 from db import get_db
 from routes.chat.completions_turn import prepare_agent_turn
 from routes.chat.fanout import ensure_fanout
@@ -234,9 +237,10 @@ def _persona_switched(stored: dict | None, persona_id: str) -> bool:
     return recorded is not None and recorded != persona_id
 
 
-def _recall_exclude(stored: dict | None, keep_tool_trace: bool) -> set[str]:
+def _recall_exclude(stored: dict | None, memory: dict | None, keep_tool_trace: bool) -> set[str]:
     """User message ids already in the model's context: every landing's quotes ∪
-    the agent's own chat-recall reads (`seen`) — those only while the persona
+    the exchanges the memory block quotes (`memory.quoted`; the caller passes None on
+    the turn that replaces that block) ∪ the agent's own chat-recall reads (`seen`) — those only while the persona
     keeps its tool trace: with `keep_tool_trace: false` a finished turn's tool
     results leave the model view (harness-driver/plugin/src/tool-trace.ts), so
     those exchanges are NOT in context and may be recalled.
@@ -245,6 +249,7 @@ def _recall_exclude(stored: dict | None, keep_tool_trace: bool) -> set[str]:
     out = set((stored or {}).get("seen") or []) if keep_tool_trace else set()
     for landing in recall_landings(stored):
         out.update(landing.get("quoted") or [])
+    out.update((memory or {}).get("quoted") or [])
     return out
 
 
@@ -353,23 +358,24 @@ async def _attach_chat_memory(turn: "_AgentTurn", plan) -> None:
 
 async def _memory_then_recall(turn: "_AgentTurn", plan, db, persona_id: str,
                               stored: dict | None, off: dict) -> None:
-    """The memory block (built or kept), then auto-recall.
+    """The start turn — the memory block is built, the similar exchanges INSIDE it, no
+    landing — or a later one: the block is kept and auto-recall may land.
 
     WHY the recall prepared first: its query embedding is an HTTP call and runs as a
-    task while the memory block's Surreal reads do — they share no transport; the
+    task while the Surreal reads before the search do — they share no transport; the
     `finally` leaves no embedding task pending on any exit."""
-    sid = turn.session_id
-    prep = await _prepare_auto_recall(turn, plan, db, persona_id)
+    start = _memory_needs_build(stored) or _persona_switched(stored, persona_id)
+    prep = await _prepare_auto_recall(turn, plan, db, persona_id, start)
     try:
-        if _memory_needs_build(stored) or _persona_switched(stored, persona_id):
-            await _build_chat_memory(turn, plan, db, persona_id, off)
+        if start:
+            await _build_chat_memory(turn, plan, db, persona_id, off, prep)
         else:
             logger.info("chat memory kept session=%s persona=%r: already received %d chats, %d regimes",
-                        sid, persona_id, len(stored.get("chats") or []), stored.get("regimes") or 0)
-        if prep is not None:
-            await _attach_auto_recall(turn, plan, db, persona_id, prep)
+                        turn.session_id, persona_id, len(stored.get("chats") or []), stored.get("regimes") or 0)
+            if isinstance(prep, _RecallPrep):
+                await _attach_auto_recall(turn, plan, db, persona_id, prep)
     finally:
-        if prep is not None and prep.vectors is not None:
+        if isinstance(prep, _RecallPrep) and prep.vectors is not None:
             settle_query_embedding(prep.vectors)
 
 
@@ -406,9 +412,20 @@ async def _previous_exchange(db, sid: str, own_id: str) -> tuple[str | None, str
     return user.get("content") or "", answer
 
 
-async def _recall_gate(db, sid: str, persona, persona_id: str, stored: dict | None) -> bool:
-    """WHEN a recall is attempted: under `chat_recall_max` landings and within
-    the chat row's first `chat_recall_turns` user messages; a refusal logs why."""
+async def _in_recall_window(db, sid: str, persona) -> bool:
+    """Whether this send is among the chat row's first `chat_recall_turns` user messages.
+    WHY the start turn is not exempt: a chat with nothing to remember stays a start turn
+    on every message (_memory_needs_build) and would search forever."""
+    if await _earlier_user_messages(db, sid) < persona.chat_recall_turns:
+        return True
+    logger.info("chat auto-recall skipped session=%s: past its first %d user messages",
+                sid, persona.chat_recall_turns)
+    return False
+
+
+def _recall_tokens_left(sid: str, persona, persona_id: str, stored: dict | None) -> int:
+    """What the current landings left of `chat_recall_budget`, the chat's total (a landing
+    recorded without `tokens` counts as 0); 0 = no landing may be added, with the reason logged."""
     # WHY an untagged landing stops recall: a record written before the persona
     # tag can never take a further landing — the CAS in _RECORD_REBUILDS needs
     # `persona_id = $p` and the plugin never adds beside an untagged node
@@ -416,21 +433,18 @@ async def _recall_gate(db, sid: str, persona, persona_id: str, stored: dict | No
     if (stored or {}).get("message_id") and (stored or {}).get("persona_id") is None:
         logger.info("chat auto-recall skipped session=%s persona=%r: untagged landing "
                     "(record predates the persona tag)", sid, persona_id)
-        return False
-    landed = len(recall_landings(stored))
-    if landed >= persona.chat_recall_max:
-        logger.info("chat auto-recall skipped session=%s persona=%r: max %d landings reached",
-                    sid, persona_id, persona.chat_recall_max)
-        return False
-    if await _earlier_user_messages(db, sid) >= persona.chat_recall_turns:
-        logger.info("chat auto-recall skipped session=%s: past its first %d user messages",
-                    sid, persona.chat_recall_turns)
-        return False
-    return True
+        return 0
+    spent = sum(landing.get("tokens") or 0 for landing in recall_landings(stored))
+    if spent >= persona.chat_recall_budget:
+        logger.info("chat auto-recall skipped session=%s persona=%r: %d of %d tokens already recalled",
+                    sid, persona_id, spent, persona.chat_recall_budget)
+        return 0
+    return persona.chat_recall_budget - spent
 
 
 class _RecallPrep(NamedTuple):
     stored: dict | None
+    budget: int  # a later turn's tokens left; the start turn spends the memory budget instead
     previous_user: str | None
     previous_answer: str | None
     vectors: asyncio.Task | None
@@ -443,18 +457,21 @@ def _recall_failed(turn: "_AgentTurn") -> None:
                           "detail": "Earlier conversations close to this message could not be recalled"})
 
 
-async def _prepare_auto_recall(turn: "_AgentTurn", plan, db, persona_id: str) -> _RecallPrep | None:
-    """Whether recall is attempted this turn (a budget, _recall_gate), with its query
-    inputs: the previous exchange outside `message` mode, and the query embedding
-    started as a task when its pieces need no model call (query_pieces) and the
-    message passes gate_reason. None = no attempt; a failure warns (_recall_failed)."""
+async def _prepare_auto_recall(
+    turn: "_AgentTurn", plan, db, persona_id: str, start: bool,
+) -> "_RecallPrep | str":
+    """This turn's recall attempt with its query inputs — the previous exchange outside
+    `message` mode, and the query embedding started as a task when its pieces need no model
+    call (query_pieces) and the message passes gate_reason — or why there is none: `off` (no
+    budget, past the window, on a later turn nothing left to spend) or `failed` (warned)."""
     persona = plan.persona
     if persona.chat_recall_budget <= 0:
-        return None
+        return "off"
     stored = plan.recall_record or turn.session.get("recall")
     sid = turn.session_id
-    if not await _recall_gate(db, sid, persona, persona_id, stored):
-        return None
+    left = persona.chat_recall_budget if start else _recall_tokens_left(sid, persona, persona_id, stored)
+    if left <= 0 or not await _in_recall_window(db, sid, persona):
+        return "off"
     text = turn.body.messages[-1].content
     mode = persona.chat_recall_query
     try:
@@ -464,46 +481,50 @@ async def _prepare_auto_recall(turn: "_AgentTurn", plan, db, persona_id: str) ->
         vectors = await start_query_embedding(pieces) if pieces else None
     except Exception:  # noqa: BLE001 — a query, a settings load
         _recall_failed(turn)
-        return None
-    return _RecallPrep(stored, previous_user, previous_answer, vectors)
+        return "failed"
+    return _RecallPrep(stored, left, previous_user, previous_answer, vectors)
+
+
+async def _search_recall(turn: "_AgentTurn", plan, db, persona_id: str, prep: _RecallPrep,
+                         *, budget: int, exclude: set[str]) -> RecallResult:
+    """One recall attempt over the turn's message (chat_auto_recall.py decides WHAT).
+
+    WHY a failed recall does not fail the turn: the block is agent-only context,
+    and a turn warning says it did not happen — the person must not read
+    silence as "never discussed". Nothing is recorded for it, so a later turn
+    tries again.
+    """
+    persona = plan.persona
+    try:
+        result = await build_recall_block(
+            db, session_id=turn.session_id, session=turn.session,
+            user_id=turn.user.get("user_id", ""), project_id=turn.project_id or "",
+            persona_id=persona_id, text=turn.body.messages[-1].content,
+            budget=budget, mode=persona.chat_recall_query,
+            previous_user=prep.previous_user, previous_answer=prep.previous_answer,
+            exclude=exclude, vectors=prep.vectors,
+        )
+    except Exception:  # noqa: BLE001 — the embedding call, the 3 s bound, a query
+        _recall_failed(turn)
+        return no_recall("failed")
+    _turn_warning(turn, "persona_recall_query", result.warning)
+    return result
 
 
 async def _attach_auto_recall(turn: "_AgentTurn", plan, db, persona_id: str,
                               prep: _RecallPrep) -> None:
-    """Auto-recall, memory ON: on the chat row's first `chat_recall_turns` user
-    messages, until `chat_recall_max` recalls have landed for the current
-    persona — the block into `plan`, the pending record written by
-    run_harness_turn once the send is accepted (chat_auto_recall.py decides WHAT
-    is recalled, _prepare_auto_recall decides WHEN). With all defaults (5, 1, `message`) this is
-    the original sequence: the first 5 messages, one landing.
-
-    WHY a failed recall does not fail the turn: the block is agent-only context,
-    and a turn warning says it did not happen — the person must not read
-    silence as "never discussed". The row stays unrecorded, so the next turn
-    tries again.
-    """
-    persona = plan.persona
+    """Auto-recall on a later turn: a landing of its own, within what is left of the
+    chat's `chat_recall_budget` — the block into `plan`, the pending record written by
+    run_harness_turn once the send is accepted (_prepare_auto_recall decides WHEN)."""
     stored = prep.stored
-    sid = turn.session_id
-    landings = recall_landings(stored)
-    try:
-        result = await build_recall_block(
-            db, session_id=sid, session=turn.session,
-            user_id=turn.user.get("user_id", ""), project_id=turn.project_id or "",
-            persona_id=persona_id, text=turn.body.messages[-1].content,
-            budget=persona.chat_recall_budget, mode=persona.chat_recall_query,
-            previous_user=prep.previous_user, previous_answer=prep.previous_answer,
-            exclude=_recall_exclude(stored, persona.keep_tool_trace), vectors=prep.vectors,
-        )
-    except Exception:  # noqa: BLE001 — the embedding call, the 3 s bound, a query
-        _recall_failed(turn)
-        return
-    _turn_warning(turn, "persona_recall_query", result.warning)
+    result = await _search_recall(
+        turn, plan, db, persona_id, prep, budget=prep.budget,
+        exclude=_recall_exclude(stored, turn.session.get("memory"), plan.persona.keep_tool_trace))
     plan.recall_block = result.block
     if result.block:
         # WHY the stored message_id too: a compaction empties `landings` but the
         # newest node may survive — a same-persona block must append, never be dropped.
-        plan.recall_append = bool(landings) or bool((stored or {}).get("message_id"))
+        plan.recall_append = bool(recall_landings(stored)) or bool((stored or {}).get("message_id"))
         plan.recall_record = _recall_record(stored, turn.user_msg_id, persona_id, result)
 
 
@@ -512,7 +533,7 @@ def _recall_record(stored: dict | None, message_id: str, persona_id: str, result
     plugin left the surface on a persona switch (_recall_after_switch). The new
     node is the newest, so `off_at` goes. `seen` is the tool route's own field:
     the write keeps the row's (_RECORD_VALUES)."""
-    landing = {"message_id": message_id, "quoted": list(result.quoted)}
+    landing = {"message_id": message_id, "quoted": list(result.quoted), "tokens": result.tokens}
     return {"message_id": message_id, "persona_id": persona_id, "chats": result.chats,
             "landings": recall_landings(stored) + [landing]}
 
@@ -539,24 +560,34 @@ def _recall_after_switch(stored: dict | None, persona_id: str, message_id: str) 
     return out
 
 
-async def _build_chat_memory(turn: "_AgentTurn", plan, db, persona_id: str, off: dict) -> None:
-    """Build the persona's block into `plan` with its pending record (`off` + the
-    chats it showed)."""
+async def _build_chat_memory(turn: "_AgentTurn", plan, db, persona_id: str, off: dict,
+                             prep: "_RecallPrep | str") -> None:
+    """The start turn: the persona's block — regimes, the exchanges close to the message,
+    recent chats, all inside `chat_memory_budget` — into `plan` with its pending record
+    (`off` + the chats it carries and the exchanges it quotes). `prep` a string = no
+    search, and why; the block is then regimes and recent chats."""
     persona = plan.persona
     regimes, regimes_count = await _regimes_section(turn, plan)
+    if isinstance(prep, _RecallPrep):
+        # WHY memory=None: this block replaces the one those quotes sat in.
+        recall = await _search_recall(
+            turn, plan, db, persona_id, prep,
+            budget=persona.chat_memory_budget - count_tokens_approx(regimes),
+            exclude=_recall_exclude(prep.stored, None, persona.keep_tool_trace))
+    else:
+        recall = no_recall(prep)
     try:
         plan.memory_block, record = await build_memory_block(
             db, session_id=turn.session_id, session=turn.session,
             user_id=turn.user.get("user_id", ""), project_id=turn.project_id or "",
             persona_id=persona_id, budget=persona.chat_memory_budget,
-            order=persona.chat_memory_order,
+            order=persona.chat_memory_order, recall=recall,
             regimes=regimes, regimes_count=regimes_count,
         )
     except Exception:
         logger.exception("chat memory block failed session=%s", turn.session_id)
         return
-    plan.memory_record = off | {"chats": record["chats"],
-                                "regimes": regimes_count}
+    plan.memory_record = off | record | {"regimes": regimes_count}
     logger.info("chat memory built session=%s persona=%r chats=%d regimes=%d block_chars=%d",
                 turn.session_id, persona_id, len(record["chats"]),
                 regimes_count, len(plan.memory_block or ""))

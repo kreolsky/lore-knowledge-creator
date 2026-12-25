@@ -102,7 +102,7 @@ services:
       - secrets:/secrets
 
   surreal:
-    image: surrealdb/surrealdb:v4.0.2
+    image: surrealdb/surrealdb:v4.1.5
     # WHY --import-file and no --user/--pass: the image has no shell to read a
     # file into a flag, and --user/--pass only create a root user when none
     # exists. The import runs on every start and OVERWRITEs the root user and the
@@ -116,6 +116,12 @@ services:
       # number stops the server from starting. The parameter allow-list stays unset
       # because parameter values hold document text.
       SURREAL_SLOW_QUERY_LOG_THRESHOLD: "500ms"
+      # WHY set: unset, the engine takes about half of the memory it can see for
+      # its cache, and in a nested container it may see the whole physical host.
+      # 1 GiB cache and 256 MiB write buffer suit a 4-8 GB machine. Raise them in
+      # .env for a bigger one. Bytes only: any other spelling is silently ignored.
+      SURREAL_SURREALKV_BLOCK_CACHE_CAPACITY: ${SURREAL_BLOCK_CACHE_BYTES:-1073741824}
+      SURREAL_SURREALKV_MAX_MEMTABLE_SIZE: ${SURREAL_MEMTABLE_BYTES:-268435456}
     # WHY the label: init.surql is imported only when surreal STARTS, and an `up`
     # that changes only secrets-init does not recreate this container — a new
     # statement in init.surql (a user the backend signs in as) would never run

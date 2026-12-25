@@ -4,8 +4,10 @@
  * `<input type=date>` renders mm/dd/yyyy and starts weeks on Sunday). Dates are
  * calendar days in UTC. Typed text is committed through `onChange` only when it is
  * a real date inside `min`..`max`; anything else turns the field red and commits
- * nothing, so the caller never acts on a half-typed value. Grid days outside
- * `min`..`max` are disabled; today is outlined.
+ * nothing, so the caller never acts on a half-typed value. An empty `value` means
+ * "no date": the empty field is then valid, but clearing a set date is not — the
+ * caller offers its own clear control. Grid days outside `min`..`max` are disabled;
+ * `today` (default: the UTC day) is outlined and opens the grid when there is no value.
  */
 
 import { useState, type ChangeEvent } from 'react';
@@ -20,6 +22,8 @@ interface DateFieldProps {
   onChange: (value: string) => void;
   min?: string;
   max?: string;
+  today?: string;
+  disabled?: boolean;
   ariaLabel: string;
 }
 
@@ -56,12 +60,14 @@ function gridDays(first: number): number[] {
   return Array.from({ length: 42 }, (_, i) => first + (i - lead) * DAY_MS);
 }
 
-export function DateField({ value, onChange, min, max, ariaLabel }: DateFieldProps) {
+export function DateField({
+  value, onChange, min, max, today = iso(Date.now()), disabled, ariaLabel,
+}: DateFieldProps) {
   const { t, language } = useTranslation();
   const [text, setText] = useState(value);
   const [shownValue, setShownValue] = useState(value);
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState(() => monthStart(isRealDate(value) ? value : iso(Date.now())));
+  const [view, setView] = useState(() => monthStart(isRealDate(value) ? value : today));
 
   // WHY: adopt an external value change (a preset) during render, not in an effect —
   // an effect would paint one frame of the old text under the new range.
@@ -70,7 +76,7 @@ export function DateField({ value, onChange, min, max, ariaLabel }: DateFieldPro
     setText(value);
   }
 
-  const valid = isRealDate(text) && inRange(text, min, max);
+  const valid = (!text && !value) || (isRealDate(text) && inRange(text, min, max));
 
   const onText = (e: ChangeEvent<HTMLInputElement>) => {
     const next = e.target.value.trim();
@@ -79,11 +85,10 @@ export function DateField({ value, onChange, min, max, ariaLabel }: DateFieldPro
   };
 
   const onOpenChange = (v: boolean) => {
-    if (v) setView(monthStart(isRealDate(value) ? value : iso(Date.now())));
+    if (v) setView(monthStart(isRealDate(value) ? value : today));
     setOpen(v);
   };
 
-  const today = iso(Date.now());
   const weekdayFmt = new Intl.DateTimeFormat(language, { weekday: 'short', timeZone: 'UTC' });
   const monthFmt = new Intl.DateTimeFormat(language, { month: 'long', year: 'numeric', timeZone: 'UTC' });
   const viewMonth = new Date(view).getUTCMonth();
@@ -94,6 +99,7 @@ export function DateField({ value, onChange, min, max, ariaLabel }: DateFieldPro
         value={text}
         onChange={onText}
         invalid={!valid}
+        disabled={disabled}
         placeholder="YYYY-MM-DD"
         maxLength={10}
         inputMode="numeric"
@@ -106,7 +112,7 @@ export function DateField({ value, onChange, min, max, ariaLabel }: DateFieldPro
         keyboardNav={false}
         align="right"
         panelClassName="p-2 border border-border"
-        trigger={<IconButton aria-label={ariaLabel}><CalendarDays size={14} /></IconButton>}
+        trigger={<IconButton aria-label={ariaLabel} disabled={disabled}><CalendarDays size={14} /></IconButton>}
       >
         {({ close }) => (
           <div className="w-[15rem]">
@@ -137,7 +143,7 @@ export function DateField({ value, onChange, min, max, ariaLabel }: DateFieldPro
                     disabled={!enabled}
                     aria-pressed={selected}
                     aria-label={day}
-                    onClick={() => { onChange(day); close(); }}
+                    onClick={() => { setText(day); onChange(day); close(); }}
                     className={`h-[30px] text-ui-xs tabular-nums border-none cursor-pointer ${tone}${mark} disabled:opacity-30 disabled:cursor-default disabled:hover:bg-transparent`}
                   >
                     {new Date(ms).getUTCDate()}

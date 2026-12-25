@@ -1961,6 +1961,48 @@
         "title": "PatchMember",
         "type": "object"
       },
+      "PatchPreferences": {
+        "properties": {
+          "collapse": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Collapse",
+            "type": "array"
+          },
+          "documents": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Documents",
+            "type": "object"
+          },
+          "expand": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Expand",
+            "type": "array"
+          },
+          "removed_documents": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Removed Documents",
+            "type": "array"
+          },
+          "values": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "title": "PatchPreferences",
+        "type": "object"
+      },
       "PatchProject": {
         "properties": {
           "audiences": {
@@ -5458,6 +5500,18 @@
               }
             ],
             "title": "Allow Comments"
+          },
+          "expires_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires On"
           },
           "scope": {
             "anyOf": [
@@ -13434,6 +13488,68 @@
         },
         "summary": "Get Preferences"
       },
+      "patch": {
+        "description": "Merge a client's changes: top-level values, whole document entries, folds as operations.",
+        "operationId": "patch_preferences_api_preferences__project_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "lore_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lore Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchPreferences"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Preferences"
+      },
       "put": {
         "description": "Save (upsert) UI preferences for the current user in a project.\n\nH-10: Single UPSERT query eliminates the SELECT→CREATE race condition.",
         "operationId": "save_preferences_api_preferences__project_id__put",
@@ -13920,7 +14036,7 @@
     },
     "/api/projects/{project_id}/documents/{document_id}/shares": {
       "get": {
-        "description": "Full-access: list active shares for this document, INCLUDING the token.\n\nARCH (plan \"iridescent-wibbling-heron\"): LIST is readable by any `full`\nmember (non-owner full sees the Access tab sub-sections read-only); only\nmint (POST) and revoke (DELETE) are owner-only. The token is included in\nthe response so the UI can render a copyable link plaque (DECISION-PIN: the\ntoken IS the public URL, not a secret — re-sending it is the intended UX).\n\n`inherited_from` names the nearest ancestor whose subtree share publishes this\ndocument when it has NO own row. Computed by the SAME `_find_share_row` walk\nthe anonymous resolve funnel runs (routes/public_share.py) — one ancestor-walk,\nnever forked, so the owner's read and the anonymous read cannot drift. Null when\nthe doc has its own row (own row wins) or no covering share anywhere. The Access\nsummary needs it so it never says \"Not shared\" for a document anonymously\nreadable via a parent.",
+        "description": "Full-access: list active shares for this document, INCLUDING the token.\n\nARCH (plan \"iridescent-wibbling-heron\"): LIST is readable by any `full`\nmember (non-owner full sees the Access tab sub-sections read-only); only\nmint (POST) and revoke (DELETE) are owner-only. The token is included in\nthe response so the UI can render a copyable link plaque (DECISION-PIN: the\ntoken IS the public URL, not a secret — re-sending it is the intended UX).\n\n`inherited_from` names the nearest ancestor whose subtree share publishes this\ndocument when it has NO own row. Computed by the SAME `_find_share_row` walk\nthe anonymous resolve funnel runs (routes/public_share.py) — one ancestor-walk,\nnever forked, so the owner's read and the anonymous read cannot drift. Null when\nthe doc has its own row (own row wins) or no covering share anywhere. The Access\nsummary needs it so it never says \"Not shared\" for a document anonymously\nreadable via a parent.\n\n`expired_on` is the last day of an own link that its end date turned off\n(`_expired_on`); null while any own share is live.",
         "operationId": "list_shares_api_projects__project_id__documents__document_id__shares_get",
         "parameters": [
           {
@@ -16975,7 +17091,7 @@
         "summary": "Delete Share"
       },
       "patch": {
-        "description": "Owner-only: atomically change a share's scope (doc ↔ subtree) and/or\nits allow_comments flag; an omitted field is left as it is.\n\nWHY one UPDATE, not revoke-then-create: revoke+create is non-atomic — a\nfailure between them leaves the document silently unshared while the owner\nbelieves they only widened the scope. A single owner-gated UPDATE keeps the\nrow's created_at / created_by audit trail and the canonical /docs/<id> URL\n(the link people already hold never changes on a scope change).",
+        "description": "Owner-only: atomically change a share's scope (doc ↔ subtree), its\nallow_comments flag and/or its end date; an omitted field is left as it is.\n\nWHY one UPDATE, not revoke-then-create: revoke+create is non-atomic — a\nfailure between them leaves the document silently unshared while the owner\nbelieves they only widened the scope. A single owner-gated UPDATE keeps the\nrow's created_at / created_by audit trail and the canonical /docs/<id> URL\n(the link people already hold never changes on a scope change).",
         "operationId": "update_share_api_shares__share_id__patch",
         "parameters": [
           {

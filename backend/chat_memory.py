@@ -1,11 +1,12 @@
 """Conversation memory — the block of a persona's chats with this user, built until the chat has received memory.
 
-Order: by last message, newest first; a persona with `chat_memory_order: document`
-puts the chats under the current document's subtree first.
-
 The block OPENS with «In effect now» (`regimes_under`): the `type: regime` documents
 under the persona's regimes folder whose `expires_at` has not passed — current
-truth, taken when the chat starts; it costs the same budget as the chats below it.
+truth, taken when the chat starts. Then the earlier exchanges close to the message
+that starts the chat (chat_auto_recall, run by the turn path and passed in ready), then
+the chats' topics while the budget lasts: the newest chat, then the rest by last
+message, newest first; a persona with `chat_memory_order: document` puts the chats
+under the current document's subtree before the others. One budget holds all three.
 
 # ARCH: the block is built ONLY from `visible_sessions` (see SYSTEM: chat-recall,
 # chat_sessions/recall_search.py) — the security function is called unchanged,
@@ -18,18 +19,22 @@ truth, taken when the chat starts; it costs the same budget as the chats below i
 """
 import logging
 from datetime import date, datetime, timedelta, timezone
+from typing import TYPE_CHECKING
 
 from chat_sessions.conversation import (
     conversation_session_ids,
     last_message_at,
     newest_branch_per_thread,
 )
-from chat_sessions.recall_search import root_documents, visible_sessions
+from chat_sessions.recall_search import MESSAGE_FIELDS, root_documents, visible_sessions
 
 from config import count_tokens_approx
-from db import get_db
+from db import get_db, parse_iso
 from doc_properties import FRONTMATTER_RE, visible_header_docs
 from scope import subtree_doc_ids
+
+if TYPE_CHECKING:  # no runtime import — chat_auto_recall imports THIS module
+    from chat_auto_recall import RecallResult
 
 logger = logging.getLogger(__name__)
 
@@ -44,9 +49,19 @@ HEADER = (
     "One exception: what a line carries after `·` — `about: attitude («quote»)` — is the user's "
     "own words, quoted from that chat; rely on it as said THEN, for exactly what it names. "
     "Without such a mark, assume no like or dislike.\n"
-    "The list is cut to a budget and omits older and not-yet-labelled chats — when the user "
+    "A second exception: lines starting `user (message …)` / `assistant (message …)` are quoted "
+    "originals, clipped — the last messages of a chat; rely on them as said then.\n"
+    "The user's last conversation comes first. The list is cut to a budget and omits older chats "
+    "and other not-yet-labelled ones — when the user "
     "refers to a conversation not listed here, find it with `search_my_chats` or `list_my_chats`."
 )
+
+# The newest chat's unlabelled tail: how many of its last exchanges are quoted.
+TAIL_EXCHANGES = 2
+# A quoted exchange: the user's words, then the answer at half the length — the user's
+# words carry the attitude, the answer what was decided or given; the user's dominate.
+USER_CHARS = 500
+ANSWER_CHARS = 250
 
 # The «In effect now» section: how many regimes get an excerpt of their body,
 # how many lines the section holds at most, and the excerpt's length.
@@ -165,6 +180,28 @@ async def regimes_text(user: dict, project_id: str, folder: str, now: datetime) 
     return "\n".join([_regimes_header(folder, now), *lines]), min(total, REGIME_TITLE_MAX)
 
 
+def _exchange_text(exchange: dict) -> str:
+    user = exchange["user"]
+    lines = [f"user (message {user['id']}) {_day(user.get('created_at'))}: "
+             f"{_clip(user['content'], USER_CHARS)}"]
+    answer = exchange.get("answer")
+    if answer:
+        lines.append(f"assistant (message {answer['id']}): {_clip(answer['content'], ANSWER_CHARS)}")
+    return "\n".join(lines)
+
+
+def _clip(text: str, limit: int) -> str:
+    text = (text or "").strip()
+    return text if len(text) <= limit else text[:limit].rstrip() + " …"
+
+
+def _day(value: object) -> str:
+    """The day a message was said, as an ISO date ("" when the row carries none)."""
+    if isinstance(value, str):
+        value = parse_iso(value) if value else None
+    return value.date().isoformat() if isinstance(value, datetime) else ""
+
+
 def _shown_topics(chat: dict) -> list[dict]:
     """The chat's topics the block carries: `smalltalk` (a greeting, chatter with no
     subject) is the chat's map for the human, not memory."""
@@ -190,26 +227,28 @@ def _topic_line(topic: dict) -> str:
 def _chat_text(chat: dict) -> str:
     lines = [f"{chat['date']} · {chat['title'] or 'Untitled'} (chat {chat['sid']})"]
     lines += [_topic_line(t) for t in _shown_topics(chat)]
+    lines += [_exchange_text(e) for e in chat.get("tail") or []]
     return "\n".join(lines)
 
 
 def render_block(
-    chats: list[dict], budget: int, *, regimes: str = "",
+    chats: list[dict], budget: int, *, regimes: str = "", similar: str = "",
 ) -> tuple[str, list[dict]]:
-    """The block for `chats` (already ordered) and the chats it includes: each
+    """The block for `chats` (already ordered) and the chats it lists: each
     chat WHOLE, in order, stopping right after the chat that brings the block
-    to `budget` tokens. `regimes` («In effect now», regimes_text) opens the block
-    and is counted first; with no chats the block is that section alone (""
-    without it). Regimes cost chats, never tokens on top.
+    to `budget` tokens. `regimes` («In effect now», regimes_text) opens the block,
+    `similar` (the excerpts, chat_auto_recall.render_recall) follows, and both are
+    counted first; with no chats the block is those two alone ("" without them).
+    They cost chats, never tokens on top.
 
     WHY whole chats and a budget that is overshot: operator ruling — nothing
     is skipped, or a piece falls out of the thread of the conversation; the
-    first chat always goes in whole, and the HEADER tells the agent to search
-    for what did not fit.
+    HEADER tells the agent to search for what did not fit.
     """
+    opening = [part for part in (regimes, similar) if part]
     if not chats:
-        return regimes, []
-    parts = [regimes, HEADER] if regimes else [HEADER]
+        return "\n\n".join(opening), []
+    parts = [*opening, HEADER]
     shown: list[dict] = []
     used = count_tokens_approx("\n\n".join(parts))
     for chat in chats:
@@ -217,9 +256,74 @@ def render_block(
         parts.append(text)
         shown.append(chat)
         used += count_tokens_approx("\n\n" + text)
+        # INVARIANT: the first chat of the list — fill_chats puts the persona's newest
+        # there — always goes in, over the budget if need be.
+        # Why: operator ruling — the last conversation must be continuable.
         if used >= budget:
             break
     return "\n\n".join(parts), shown
+
+
+def fill_chats(newest: dict | None, picked: list[dict], quoted: frozenset[str],
+               first_docs: set[str]) -> list[dict]:
+    """The chats that fill the block after the excerpts, in order: `newest` first
+    whatever the order setting, then the rest with shown topics by last message,
+    newest first — those under `first_docs` before the others. A topic holding an
+    exchange the excerpts already quote (`quoted`) is left out; a chat left with no
+    topics is dropped, except the newest, which keeps its title line."""
+    def unquoted(chat: dict) -> dict:
+        return chat | {"topics": [t for t in _shown_topics(chat)
+                                  if quoted.isdisjoint(t.get("message_ids") or [])]}
+
+    rest = [unquoted(c) for c in picked if newest is None or c["sid"] != newest["sid"]]
+    rest = sorted((c for c in rest if c["topics"]), key=lambda c: c["last_at"], reverse=True)
+    rest.sort(key=lambda c: c["document_id"] not in first_docs)  # stable: subtree first
+    return ([unquoted(newest)] if newest else []) + rest
+
+
+async def latest_answers(db, asked: list[str], sids: list[str]) -> dict[str, dict]:
+    """`{user message id: its answer}` over the live messages of `sids`. Several
+    replies under one message: the latest with text is the one that stands."""
+    if not asked:
+        return {}
+    rows = await db.query(
+        f"SELECT {MESSAGE_FIELDS} FROM messages WHERE parent_id IN $ids AND role = 'assistant' "
+        "AND deleted_at IS NONE AND chat_id IN $sids ORDER BY created_at",
+        {"ids": asked, "sids": sids},
+    ) or []
+    return {row["parent_id"]: row for row in rows if (row.get("content") or "").strip()}
+
+
+async def _newest_chat(db, picked: list[dict], quoted: frozenset[str]) -> dict | None:
+    """The persona's newest chat, with its unlabelled `tail` — its last TAIL_EXCHANGES
+    exchanges, minus those in `quoted`; None = no other chat. A chat with neither a topic
+    to show nor a live user message (they were deleted) has nothing to continue: the next
+    newest is taken.
+
+    The tail is added when the last user message is in no topic — the labeller has not
+    reached it: a chat with no topics yet, or one continued after labelling — and always
+    when the chat has no topic to show, or its entry would be a bare title.
+    WHY no check of what was said (its length, a greeting): operator ruling — the recent
+    chats fill the rest anyway, and a word count dropped a real short request."""
+    for chat in sorted(picked, key=lambda c: c["last_at"], reverse=True):
+        # INVARIANT(security): the tail reads only the sid persona_chats returned, live rows only.
+        # Why: visible_sessions is the one wall between members and around deleted chats
+        # (persona_chats), and a deleted message must not come back as a quote.
+        last = await db.query(
+            f"SELECT {MESSAGE_FIELDS} FROM messages WHERE chat_id = $sid AND role = 'user' "
+            f"AND deleted_at IS NONE ORDER BY created_at DESC LIMIT {TAIL_EXCHANGES}",
+            {"sid": chat["sid"]},
+        ) or []
+        topics = _shown_topics(chat)
+        if not topics and not last:
+            continue
+        labelled = {mid for t in chat["topics"] for mid in t.get("message_ids") or []}
+        if topics and (not last or last[0]["id"] in labelled):
+            return chat | {"tail": []}
+        last = [m for m in reversed(last) if m["id"] not in quoted]
+        answers = await latest_answers(db, [m["id"] for m in last], [chat["sid"]])
+        return chat | {"tail": [{"user": m, "answer": answers.get(m["id"])} for m in last]}
+    return None
 
 
 async def _persona_candidates(
@@ -284,43 +388,46 @@ async def persona_chats(
 
 async def build_memory_block(
     db, *, session_id: str, session: dict, user_id: str, project_id: str,
-    persona_id: str, budget: int, order: str, regimes: str = "", regimes_count: int = 0,
+    persona_id: str, budget: int, order: str, recall: "RecallResult",
+    regimes: str = "", regimes_count: int = 0,
 ) -> tuple[str, dict]:
     """The persona's conversation-memory block for this chat and its record
-    `{chats: [{sid, date}]}` — the chats the block carries, empty when nothing
-    was shown.
+    `{chats: [{sid, date}], quoted: [user message ids]}` — every chat the block
+    carries, quoted or listed, once; and every exchange it quotes, so a later recall
+    never repeats it.
     `regimes` (the «In effect now» section, `regimes_count` lines, for the log)
-    opens it, and is the whole block when no chat is shown.
+    opens it, `recall` (the excerpts close to the message, already cut to the budget
+    by the caller) follows, fill_chats takes what is left.
 
     Chats come from `visible_sessions` minus this conversation, keep those that
     are BOUND to `persona_id` (by default the start persona; the owner may
     re-bind), one per thread — its newest branch (newest_branch_per_thread,
     the labeller's pick) — and only those with topics the block shows (no
-    `smalltalk`-only chat), by last message newest first; `order="document"`
-    puts the ones under the current document's subtree first.
+    `smalltalk`-only chat), the newest chat excepted (_newest_chat).
     """
     # see INVARIANT in chat_memory.persona_chats
     picked, viewer_doc, visible = await persona_chats(
         db, session_id=session_id, session=session, user_id=user_id,
         project_id=project_id, persona_id=persona_id)
-    if not visible:
-        logger.info("chat memory block chat=%s persona=%s: no other visible chats regimes=%d",
-                    session_id, persona_id, regimes_count)
-        return regimes, {"chats": []}
-    if not picked:
-        logger.info("chat memory block chat=%s persona=%s: visible=%d, none bound to this persona regimes=%d",
-                    session_id, persona_id, visible, regimes_count)
-        return regimes, {"chats": []}
     for chat in picked:
         chat["date"] = chat["last_at"].date().isoformat() if chat["last_at"] else ""
-    chats = sorted((c for c in picked if _shown_topics(c)), key=lambda c: c["last_at"], reverse=True)
-    if order == "document" and viewer_doc:
-        subtree = set(await subtree_doc_ids(viewer_doc, project_id))
-        chats.sort(key=lambda c: c["document_id"] not in subtree)  # stable: subtree first
-    block, shown = render_block(chats, budget, regimes=regimes)
+    similar = frozenset(recall.quoted)
+    newest = await _newest_chat(db, picked, similar)
+    first_docs = set(await subtree_doc_ids(viewer_doc, project_id)) \
+        if order == "document" and viewer_doc and picked else set()
+    chats = fill_chats(newest, picked, similar, first_docs)
+    block, shown = render_block(chats, budget, regimes=regimes, similar=recall.block)
+    tail = [e["user"]["id"] for e in (newest or {}).get("tail") or []]
+    tokens = count_tokens_approx(block)
     logger.info(
-        "chat memory block chat=%s persona=%s candidates=%d labelled=%d regimes=%d tokens=%d",
-        session_id, persona_id, len(picked), len(chats), regimes_count,
-        count_tokens_approx(block),
+        "chat memory block chat=%s persona=%s visible=%d candidates=%d fill=%d/%d regimes=%d tokens=%d "
+        "best=%s similar_tokens=%d fill_tokens=%d tail=%d reason=%s",
+        session_id, persona_id, visible, len(picked), len(shown), len(chats), regimes_count, tokens,
+        "-" if recall.best_score is None else f"{recall.best_score:.3f}", recall.tokens,
+        max(tokens - count_tokens_approx(regimes) - recall.tokens, 0), bool(tail), recall.reason,
     )
-    return block, {"chats": [{"sid": c["sid"], "date": c["date"]} for c in shown]}
+    carried: dict[str, str] = {}
+    for chat in [*recall.chats, *shown]:
+        carried.setdefault(chat["sid"], chat["date"])
+    return block, {"chats": [{"sid": sid, "date": day} for sid, day in carried.items()],
+                   "quoted": [*recall.quoted, *tail]}

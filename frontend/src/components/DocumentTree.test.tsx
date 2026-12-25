@@ -109,7 +109,7 @@ beforeEach(async () => {
   vi.doMock('../store/ui-store', () => ({
     useUIStore: (selector?: (s: any) => any) =>
       selector
-        ? selector({ collapsedDocIds: __collapsedDocIds, toggleDocExpanded: () => {}, isPublicShare: __isPublicShare, documents: __docUi })
+        ? selector({ collapsedDocIds: __collapsedDocIds, projectPrefsLoaded: true, toggleDocExpanded: () => {}, isPublicShare: __isPublicShare, documents: __docUi })
         : { isPublicShare: __isPublicShare },
   }));
 

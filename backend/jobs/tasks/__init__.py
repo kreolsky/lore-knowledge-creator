@@ -37,6 +37,7 @@ from jobs.tasks.cp_migrations import backfill_cp_blobs_task, nullout_inline_cont
 from jobs.tasks.digest import digest_task
 from jobs.tasks.embed import EMBED_MAX_TRIES, embed_document_task, embed_sweep_task
 from jobs.tasks.extract import extract_task
+from jobs.tasks.fts_compact import FTS_COMPACT_TIMEOUT_S, fts_compact_task
 from jobs.tasks.help import help_seed_task, help_sweep_task
 from jobs.tasks.media import (
     _post_to_converter,
@@ -83,6 +84,9 @@ __all__ = [
     "thumbnail_task",
     # surplus document chunks
     "purge_document_chunks_task",
+    # full-text index watchdog
+    "fts_compact_task",
+    "FTS_COMPACT_TIMEOUT_S",
     # Lore guide
     "help_seed_task",
     "help_sweep_task",

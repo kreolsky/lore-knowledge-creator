@@ -4,6 +4,7 @@ import { t } from '../../../i18n';
 import { apiClient } from '../../../api/client';
 import { emit } from '../../../events';
 import { useAppStore } from '../../../store/app-store';
+import { useUIStore } from '../../../store/ui-store';
 import type { Document } from '../../../types';
 import { copyWithToast } from './copy';
 
@@ -36,6 +37,7 @@ export function createDocumentFromReply(content: string, showToast: ShowToast): 
     if (!freshDocs.some(d => d.document_id === newDoc.document_id)) {
       setDocuments([...freshDocs, newDoc]);
     }
+    useUIStore.getState().expandDocs([currentDocument.document_id]);
     emit('navigate-to-document', { documentId: newDoc.document_id });
   }).catch(() => {
     showToast(t('failedToCreateDocument'), 'error');

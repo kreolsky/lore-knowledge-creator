@@ -49,7 +49,7 @@ async def _run_turn(
         "routes.chat.completions_turn._build_current_document_section",
         new=AsyncMock(return_value=None),
     ), patch(
-        "routes.chat.completions_turn.fetch_one", new=fetch,
+        "user_timezone.fetch_one", new=fetch,
     ):
         return await prepare_agent_turn(
             session=session if session is not None else {"document_id": "d1"},

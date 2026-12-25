@@ -45,7 +45,7 @@ export function registerEditorHostReset(scope: ResetScope, clear: () => void): v
  *   here and one as a caller-side sibling.
  *
  * scope:'user' (logout / setCurrentUser(null) / PinLock / UserControls) clears the
- *   per-user in-memory caches ONLY: checkpointDedup + positionCache + lastSavedBlobs.
+ *   per-user in-memory caches ONLY: checkpointDedup + positionCache + the prefs channels.
  *   Why: both caches are module-level Maps keyed by document/user and are never
  *   cleared on logout otherwise → cross-user stale-state leak.
  *

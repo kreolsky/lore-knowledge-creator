@@ -44,7 +44,7 @@ export function useAccessTabState(
       try {
         const [keysResp, shares] = await Promise.all([
           apiClient.get(`/api-keys?document_id=${docId}`).catch(() => ({ keys: [] })),
-          listShares(projectId, docId).catch(() => ({ shares: [], inherited_from: null })),
+          listShares(projectId, docId).catch(() => ({ shares: [], inherited_from: null, expired_on: null })),
         ]);
         if (cancelled) return;
         const keys: ApiKeyRow[] = (keysResp?.keys ?? []) as ApiKeyRow[];

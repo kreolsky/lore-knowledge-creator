@@ -34,6 +34,7 @@ import embeddings  # noqa: F401 — load-bearing bus-subscription import (see ab
 from jobs.pool import TRANSCRIPTION_QUEUE
 from jobs.tasks import (
     EMBED_MAX_TRIES,
+    FTS_COMPACT_TIMEOUT_S,
     auto_backup_handoff_task,
     auto_backup_last_session_task,
     auto_backup_loss_task,
@@ -49,6 +50,7 @@ from jobs.tasks import (
     embed_document_task,
     embed_sweep_task,
     extract_task,
+    fts_compact_task,
     generate_image_task,
     help_seed_task,
     help_sweep_task,
@@ -398,6 +400,8 @@ class WorkerSettings:
         # :30s (arq cron params are ints or omitted-for-every — a "*" string
         # crashes the cron loop at boot), offset from the minute-0/15/45 slots.
         _cron(pipeline_schedule_tick_task, second=30, max_tries=1),
+        # Full-text index watchdog, every minute at :45s, offset from the tick above.
+        _cron(fts_compact_task, second=45, max_tries=1, timeout=FTS_COMPACT_TIMEOUT_S),
     ]
 
 

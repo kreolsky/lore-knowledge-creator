@@ -73,14 +73,13 @@ class PersonaSettings:
     # The compass (`compass`): one short line repeated in every turn's ground
     # (completions_turn.prepare_agent_turn), stripped. None = no line.
     compass: str | None = None
-    # 0 = auto-recall OFF; a positive int = ON with this token budget. It works
+    # 0 = auto-recall OFF, the start block's search included; a positive int = ON, the
+    # total its later landings may add to one chat. It works
     # only while memory is ON: the recalled exchanges are found through the
     # memory block's own candidates (chat_auto_recall.py).
     chat_recall_budget: int = 0
     # Auto-recall is attempted on the chat row's first N user messages.
-    chat_recall_turns: int = 5
-    # How many recalls may land in one chat (an empty attempt does not count).
-    chat_recall_max: int = 1
+    chat_recall_turns: int = 10
     # How the recall query is formed (RECALL_QUERY_MODES, chat_auto_recall.py).
     chat_recall_query: str = "message"
     # False = the default `main-*` skills are NOT preloaded; they stay visible
@@ -317,12 +316,8 @@ AGENT_KEYS: dict[str, AgentKey] = {
         admin="AGENT_DEFAULT_CHAT_RECALL_BUDGET", ceiling="CHAT_RECALL_MAX_TOKENS"),
     # The chat row's first N user messages a recall is attempted on.
     "chat_recall_turns": AgentKey(
-        "int", 5, _int_from(1), f"chat_recall_turns must be a positive integer, got {{value!r}} {_INHERITED}",
+        "int", 10, _int_from(1), f"chat_recall_turns must be a positive integer, got {{value!r}} {_INHERITED}",
         admin="AGENT_DEFAULT_CHAT_RECALL_TURNS"),
-    # How many recalls may LAND in one chat; each adds up to chat_recall_budget tokens.
-    "chat_recall_max": AgentKey(
-        "int", 1, _int_from(1), f"chat_recall_max must be a positive integer, got {{value!r}} {_INHERITED}",
-        admin="AGENT_DEFAULT_CHAT_RECALL_MAX", ceiling="CHAT_RECALL_MAX_LANDINGS"),
     "chat_recall_query": AgentKey(
         "choice", "message", lambda value: value in RECALL_QUERY_MODES,
         f"chat_recall_query must be one of {', '.join(RECALL_QUERY_MODES)}, got {{value!r}} {_INHERITED}",
