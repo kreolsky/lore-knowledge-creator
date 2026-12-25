@@ -118,10 +118,12 @@ services:
       SURREAL_SLOW_QUERY_LOG_THRESHOLD: "500ms"
       # WHY set: unset, the engine takes about half of the memory it can see for
       # its cache, and in a nested container it may see the whole physical host.
-      # 1 GiB cache and 256 MiB write buffer suit a 4-8 GB machine. Raise them in
-      # .env for a bigger one. Bytes only: any other spelling is silently ignored.
-      SURREAL_SURREALKV_BLOCK_CACHE_CAPACITY: ${SURREAL_BLOCK_CACHE_BYTES:-1073741824}
-      SURREAL_SURREALKV_MAX_MEMTABLE_SIZE: ${SURREAL_MEMTABLE_BYTES:-268435456}
+      # 256 MiB cache and 64 MiB write buffer are for a 4 GB machine: with 1 GiB and
+      # 256 MiB the server alone reached 2.4 GB under an hour of saves
+      # (docs/audit/2026-12-24-surrealdb-usage.md, Memory). Raise them in .env for
+      # a bigger one. Bytes only: any other spelling is silently ignored.
+      SURREAL_SURREALKV_BLOCK_CACHE_CAPACITY: ${SURREAL_BLOCK_CACHE_BYTES:-268435456}
+      SURREAL_SURREALKV_MAX_MEMTABLE_SIZE: ${SURREAL_MEMTABLE_BYTES:-67108864}
     # WHY the label: init.surql is imported only when surreal STARTS, and an `up`
     # that changes only secrets-init does not recreate this container — a new
     # statement in init.surql (a user the backend signs in as) would never run

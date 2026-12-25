@@ -1,6 +1,6 @@
 /**
  * Toolbar over an artifact (html page) in the window: the Page/Source switch
- * (members who may edit), the html download and the fullscreen toggle (every reader) and the one-click publication (project owner) —
+ * (members who may edit), the html download and the fullscreen toggle (every reader) and the one-click publication (full access) —
  * "Publish", or once a link exists "Published · copy · revoke". Publication is
  * the ordinary doc-scope document_shares link (see SYSTEM: public-share); this
  * is a second trigger for it, not a second mechanism.
@@ -13,7 +13,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Globe, Maximize2, Minimize2 } from 'lucide-react';
 import { Button, DownloadMenu } from '../ui';
 import { useAppStore } from '../../store/app-store';
-import { useIsProjectOwner } from '../../hooks/useIsProjectOwner';
 import { useEvent } from '../../hooks/useEvent';
 import { createShare, listShares, revokeShare, type SharesListResponse } from '../../api/public-share';
 import { deriveShareState } from '../access/share-state';
@@ -59,7 +58,7 @@ function PublishControl({ projectId, documentId }: { projectId: string; document
   const tRef = useRef(t);
   tRef.current = t;
   const showToast = useAppStore(s => s.showToast);
-  const isOwner = useIsProjectOwner();
+  const canShare = useAppStore(s => s.accessLevel === 'full');
   const [shares, setShares] = useState<SharesListResponse | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -72,17 +71,16 @@ function PublishControl({ projectId, documentId }: { projectId: string; document
   }, [projectId, documentId, showToast]);
 
   useEffect(() => {
-    if (isOwner) void refresh();
-  }, [isOwner, refresh]);
+    if (canShare) void refresh();
+  }, [canShare, refresh]);
 
   // A share changed elsewhere (the Access panel, this toolbar's own writers
   // through the same chokepoint) — re-derive from a fresh list.
-  useEvent('shares:changed', () => { void refresh(); });
+  useEvent('shares:changed', () => { if (canShare) void refresh(); });
 
-  // INVARIANT(security): owner only — hidden here AND refused server-side
-  // (routes/document_shares.py, ensure_owner_for_doc). Why: share management is a
-  // project-root concern; hiding alone is not enforcement.
-  if (!isOwner || !shares) return null;
+  // INVARIANT(security): full access only — hidden here AND refused server-side
+  // (routes/document_shares.py). Why: hiding alone is not enforcement.
+  if (!canShare || !shares) return null;
 
   const link = `${window.location.origin}${docUrl(documentId)}`;
   const own = shares.shares[0];

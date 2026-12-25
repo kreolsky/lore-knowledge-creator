@@ -3,9 +3,8 @@
  *
  * SYSTEM: access-panel — the project's access surfaces in one right-tab:
  *   1. General access — anonymous-link share manager (the project's audiences
- *      live in the settings panel's AudienceSection). Read-only by invariant
- *      for everyone-except-owner; the backend enforces owner-only
- *      mint/revoke.
+ *      live in the settings panel's AudienceSection). Full access
+ *      only, enforced by the backend as well.
  *   2. Privacy — the personal page PIN lock, then the document's subtree chat hide
  *      (access/ChatsPrivacySection).
  *   3. Move — move the current document to another project.
@@ -23,9 +22,9 @@
  * ProjectPage). The collapsed-tab tint (red/yellow/blue) is derived in
  * useAccessTabState; this panel owns the management surface.
  *
- * INVARIANT(security): every write affordance is root-only at the API; the UI
- * hides the triggers AND the handlers early-return for non-roots (never rely on
- * hiding alone — CLAUDE.md).  Why: hiding is not enforcement; the API is root-only AND the handlers early-return for non-roots, so a non-root can't trigger a write via devtools.
+ * INVARIANT(security): every write affordance needs full access at the API
+ * (keys on the index doc: project root); the UI hides the triggers as well.
+ * Why: hiding is not enforcement — the API is the authority.
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAppStore } from '../store/app-store';
@@ -97,10 +96,6 @@ export function AccessPanel() {
         {docId && (
           <>
             <SectionHeader
-              // The general-access section above is owner-only; for non-owners the
-              // API section becomes the first one rendered — except on the index,
-              // where the Inbox section precedes it for everyone.
-              first={!isOwner && !isIndex}
               icon={<KeyRound size={11} />}
               title={t('accessApiTitle')}
               description={t('accessApiDesc')}
@@ -154,7 +149,7 @@ function GeneralAccessSection({
 }) {
   const { t } = useTranslation();
   const showToast = useAppStore(s => s.showToast);
-  const isOwner = useIsProjectOwner();
+  const canShare = useAppStore(s => s.accessLevel === 'full');
   const [shares, setShares] = useState<DocumentShare[]>([]);
   const [inheritedFrom, setInheritedFrom] = useState<InheritedFrom | null>(null);
   const [expiredOn, setExpiredOn] = useState<string | null>(null);
@@ -190,11 +185,10 @@ function GeneralAccessSection({
   // cheap and always honest.
   useEvent('shares:changed', () => { if (!ownBatchRef.current) void refreshShares(); });
 
-  // INVARIANT(security): the whole anonymous-share section is root-only.
-  // Why: user decision — share-link management (list/mint/revoke/scope) is a
-  // project-root concern; full-but-not-root collaborators must not see it (the
-  // writes are also root-gated on the backend in routes/document_shares.py).
-  if (!isOwner) return null;
+  // INVARIANT(security): the whole anonymous-share section needs full access.
+  // Why: operator ruling — everyone with full access shares, not only the creator
+  // (routes/document_shares.py enforces the same on the backend).
+  if (!canShare) return null;
 
   const view = deriveShareState(shares, inheritedFrom);
 
@@ -259,7 +253,7 @@ function GeneralAccessSection({
       case 'doc': return t('accessSummaryDoc');
       case 'inherited':
         // INVARIANT(security): never render "Not shared" while a live share resolves.
-        // Why: this panel is the owner's only read on public exposure; a false negative
+        // Why: this panel is the members' only read on public exposure; a false negative
         // misreports access — a security error, not a cosmetic one. A subtree share on
         // an ancestor publishes this doc (_find_share_row in routes/public_share.py).
         return t('accessSummaryInherited', { title: inheritedFrom?.title ?? '' });
@@ -309,6 +303,12 @@ function GeneralAccessSection({
               {summary}
               {view.subtree && ` ${t('accessShareDepthWarning')}`}
             </p>
+
+            {ownShare?.created_by_name && (
+              <p className="text-ui-xs text-text-dim mt-1.5">
+                {t('accessShareOpenedBy', { name: ownShare.created_by_name })}
+              </p>
+            )}
 
             {view.shared && (
               // The link plaque — click to copy (unified toast feedback). The URL is

@@ -328,11 +328,10 @@ export default function ApiKeyManager({ documentId, canCreate = true }: Props) {
               </div>
               <div className="flex items-center gap-0.5 shrink-0">
                 <IconButton
-                  size="sm"
                   title={t('rename')}
                   onClick={() => { setRenamingId(k.key_id); setRenameValue(k.label); }}
                 >
-                  <Pencil size={13} />
+                  <Pencil size={14} />
                 </IconButton>
                 <ArmedDeleteButton onFire={() => handleDelete(k.key_id)} title={t('deleteKey')} />
               </div>

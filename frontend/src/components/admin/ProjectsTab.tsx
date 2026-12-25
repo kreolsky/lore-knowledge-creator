@@ -105,7 +105,6 @@ function ProjectCard({
     <section className={`hover:bg-surface2 transition-colors duration-150 ${expanded ? 'bg-surface2' : 'bg-surface'}`}>
       <div className="py-2.5 px-3.5 flex items-center gap-3">
         <IconButton
-          size="sm"
           onClick={() => onToggleExpand(project.project_id)}
         >
           {expanded
@@ -163,7 +162,6 @@ function ProjectCard({
         )}
 
         <IconButton
-          size="sm"
           title={t('rename')}
           onClick={() => startRename()}
         >
@@ -171,7 +169,6 @@ function ProjectCard({
         </IconButton>
 
         <IconButton
-          size="sm"
           danger
           title={t('deleteProject')}
           onClick={() => startDelete()}
@@ -179,7 +176,7 @@ function ProjectCard({
           <Trash2 size={14} />
         </IconButton>
 
-        {/* Sized like IconButton sm so the card is as tall as a user's/skill's. */}
+        {/* Sized like the IconButtons beside it. */}
         {/* No my_access = the viewer cannot enter (owner/member/public none of
          * those) — render NO link, just the disabled look with the reason;
          * a navigable link would always land on the error page. */}
@@ -191,14 +188,14 @@ function ProjectCard({
             to={`/projects/${project.project_id}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-[22px] h-[22px] border-none bg-transparent text-text-muted flex items-center justify-center transition-all duration-150 hover:bg-surface3 hover:text-text"
+            className="w-[30px] h-[30px] rounded-btn border-none bg-transparent text-text-muted flex items-center justify-center transition-all duration-150 hover:bg-surface3 hover:text-text"
             title={t('openProject')}
           >
             <ExternalLink size={14} />
           </Link>
         ) : (
           <span
-            className="w-[22px] h-[22px] border-none bg-transparent text-text-muted opacity-40 flex items-center justify-center cursor-not-allowed"
+            className="w-[30px] h-[30px] rounded-btn border-none bg-transparent text-text-muted opacity-40 flex items-center justify-center cursor-not-allowed"
             title={t('noProjectAccess')}
           >
             <ExternalLink size={14} />

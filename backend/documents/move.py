@@ -20,6 +20,7 @@ import asyncio
 
 from agent_config_seed import memory_folder_id
 from artifacts import is_artifact_row
+from chat_sessions.recall import schedule_chat_index
 from collab.registry import get_active_session
 from fastapi import HTTPException
 
@@ -204,6 +205,22 @@ async def _rewrite_denormalized(
     )
 
 
+async def _reindex_moved_chats(
+    db, source_project_id: str, target_project_id: str, document_ids: list[str],
+) -> None:
+    """Post both projects' chat reconcile for every owner of a moved AI chat."""
+    # WHY: a turn end reconciles its own chat only, so without these posts a moved
+    # chat would stay unfindable in the target project until the hourly sweep.
+    owners = await db.query(
+        "SELECT VALUE user_id FROM chat_sessions "
+        "WHERE document_id IN $ids AND is_note = false AND deleted_at IS NONE",
+        {"ids": document_ids},
+    ) or []
+    for user_id in sorted(set(owners)):
+        await schedule_chat_index(user_id, source_project_id)
+        await schedule_chat_index(user_id, target_project_id)
+
+
 async def _emit_move_events(
     source_project_id: str, target_project_id: str,
     document_ids: list[str], reference_ids: list[str],
@@ -236,6 +253,7 @@ async def _finish_cross_project_move(
     reference_ids = [did for did, d in docs.items() if is_ref_row(d)]
     all_ids = list(docs.keys())
     await _rewrite_denormalized(db, source_project_id, target_project_id, all_ids)
+    await _reindex_moved_chats(db, source_project_id, target_project_id, all_ids)
 
     # Live collab sessions cache project_id — patch or the next flush writes
     # doc_chunks under the OLD project and nudges the wrong project WS

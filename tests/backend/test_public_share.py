@@ -2,7 +2,7 @@
 (plan "iridescent-wibbling-heron").
 
 Two new subsystems:
-  - SYSTEM: document-shares — owner-gated CRUD (mint/list/revoke share tokens).
+  - SYSTEM: document-shares — full-access CRUD (mint/list/revoke share tokens).
   - SYSTEM: public-share    — anonymous read router (no get_current_user) with a
     single funnel `resolve_share(token)` → (project_id, root, scope, doc_ids);
     every endpoint asserts the requested doc ∈ doc_ids.
@@ -79,29 +79,46 @@ async def _build_tree(client, admin_token, project_id):
     return root, child, grandchild, outside
 
 
-# ─── CRUD: SYSTEM: document-shares (owner-gated) ───────────────────────────
+# ─── CRUD: SYSTEM: document-shares (full access) ───────────────────────────
 
 
+# TEST-WHY: refused-principal — a commentator is refused every share write while a full non-owner manages anyone's link
 @pytest.mark.asyncio
-async def test_non_owner_full_member_cannot_mint(client, admin_user, regular_user, project_with_doc):
-    """INVARIANT: share writes stay owner-only (UI mirrors the API gate)."""
-    pid, idx_id, _ = project_with_doc
+async def test_share_writes_follow_full_access(client, admin_user, regular_user, project_with_doc):
+    pid, _, _ = project_with_doc
     _, admin_token = admin_user
     user_uid, user_token = regular_user
+    doc_id = await _make_doc(client, admin_token, pid, "Shareable", "x")
+    minted = await _mint_share(client, admin_token, pid, doc_id, "doc")
+    shares_url = f"/api/projects/{pid}/documents/{doc_id}/shares"
+    share_url = f"/api/shares/{minted['share_id']}"
+    cookies = {"lore_session": user_token}
 
-    # Make the regular user a `full` project member.
-    await client.post(
-        f"/api/admin/projects/{pid}/members",
-        json={"user_id": user_uid, "access_level": "full"},
-        cookies={"lore_session": admin_token},
-    )
+    async def writes() -> list[int]:
+        return [
+            (await client.post(shares_url, json={"scope": "doc"}, cookies=cookies)).status_code,
+            (await client.patch(share_url, json={"scope": "subtree"}, cookies=cookies)).status_code,
+            (await client.delete(share_url, cookies=cookies)).status_code,
+        ]
 
-    resp = await client.post(
-        f"/api/projects/{pid}/documents/{idx_id}/shares",
-        json={"scope": "doc"},
-        cookies={"lore_session": user_token},
+    async def join(level: str) -> None:
+        resp = await client.post(
+            f"/api/admin/projects/{pid}/members",
+            json={"user_id": user_uid, "access_level": level},
+            cookies={"lore_session": admin_token},
+        )
+        assert resp.status_code < 300, resp.text
+
+    await join("commentator")
+    assert await writes() == [403, 403, 403]
+    await client.delete(
+        f"/api/admin/projects/{pid}/members/{user_uid}", cookies={"lore_session": admin_token},
     )
-    assert resp.status_code == 403, f"non-owner full member must NOT mint: {resp.text}"
+    await join("full")
+    assert await writes() == [200, 200, 200]
+    left = (await client.get(shares_url, cookies=cookies)).json()["shares"]
+    assert [s["created_by"] for s in left] == [user_uid]
+    assert left[0]["created_by_name"]
 
 
 # ─── Anonymous reads: SYSTEM: public-share ─────────────────────────────────
@@ -746,25 +763,6 @@ async def _patch_share_scope(client, token: str, share_id: str, scope: str):
 
 
 @pytest.mark.asyncio
-async def test_non_owner_cannot_patch_share_scope(client, admin_user, regular_user, project_with_doc):
-    """INVARIANT: scope writes stay owner-only — the patch is a write affordance."""
-    pid, _, _ = project_with_doc
-    _, admin_token = admin_user
-    user_uid, user_token = regular_user
-    await client.post(
-        f"/api/admin/projects/{pid}/members",
-        json={"user_id": user_uid, "access_level": "full"},
-        cookies={"lore_session": admin_token},
-    )
-    # An ORDINARY doc — the fixture index is the project's face now and is
-    # unpublishable, so it cannot play "publishable doc" here.
-    doc_id = await _make_doc(client, admin_token, pid, "Shareable", "x")
-    minted = await _mint_share(client, admin_token, pid, doc_id, "doc")
-    resp = await _patch_share_scope(client, user_token, minted["share_id"], "subtree")
-    assert resp.status_code == 403, f"non-owner full must NOT patch scope: {resp.text}"
-
-
-@pytest.mark.asyncio
 async def test_list_shares_reports_inherited_from_subtree_ancestor(client, admin_user, project_with_doc):
     """INVARIANT(security): the Access summary must NOT say "Not shared" for a doc that
     resolves to a live share. A subtree share on an ancestor publishes this document
@@ -810,7 +808,7 @@ async def _expiry_reads(client, token: str, pid: str, root: str, child: str, sha
     }
 
 
-# TEST-WHY: refused-principal — an outsider holding an ended link, and a full member who is not the owner setting its date
+# TEST-WHY: refused-principal — an outsider holding an ended link, and a commentator setting its date
 @pytest.mark.asyncio
 async def test_share_past_its_end_date_is_refused_everywhere(
     client, admin_user, regular_user, project_with_doc,
@@ -824,7 +822,7 @@ async def test_share_past_its_end_date_is_refused_everywhere(
     user_uid, user_token = regular_user
     await client.post(
         f"/api/admin/projects/{pid}/members",
-        json={"user_id": user_uid, "access_level": "full"},
+        json={"user_id": user_uid, "access_level": "commentator"},
         cookies={"lore_session": admin_token},
     )
     root, child, _, _ = await _build_tree(client, admin_token, pid)

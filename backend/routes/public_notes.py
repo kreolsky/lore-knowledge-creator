@@ -36,7 +36,7 @@ from note_anchors import (
 )
 from pydantic import BaseModel, field_validator, model_validator
 
-from access import can_write_note
+from access import can_write_note, recompute_project_access
 from auth import _browser_scheme_is_https
 from db import SAFE_ID_RE, extract_id, fetch_one, get_db, serialize_record
 from models import SessionCreate, resolve_message_author
@@ -268,9 +268,13 @@ async def _anchor_fields(document_id: str, body: PublicNoteCreate) -> tuple[dict
 
 
 async def _flag_inbox(ctx: dict, session_id: str, document_id: str) -> None:
-    """Mark the new guest note for the share's creator, else the project owner."""
+    """Mark the new guest note for the share's creator, else the project owner.
+
+    # WHY the access check: a link outlives its author's membership, and a flag on
+    # someone who can no longer open the project is a note nobody hears about.
+    """
     recipient = ctx.get("created_by")
-    if not recipient:
+    if not recipient or not await recompute_project_access(ctx["project_id"], recipient):
         project = await fetch_one("projects", ctx["project_id"]) or {}
         recipient = project.get("owner_id")
     if recipient:

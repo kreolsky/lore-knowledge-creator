@@ -125,7 +125,7 @@ function UserCard({ user, currentUserId, expanded, onToggleExpand, onSave, onDel
     // surface2); an expanded card holds that tone while open.
     <section className={`hover:bg-surface2 transition-colors duration-150 ${expanded ? 'bg-surface2' : 'bg-surface'}`}>
       <div className="flex items-center py-2.5 px-3.5 gap-3">
-        <IconButton size="sm" onClick={onToggleExpand} title={t('editNameEmail')}>
+        <IconButton onClick={onToggleExpand} title={t('editNameEmail')}>
           {expanded
             ? <ChevronDown size={14} />
             : <ChevronRight size={14} />}
@@ -307,7 +307,7 @@ function UserEditPanel({ user, canDelete, isSelf, onSave, onCancel, onDelete, is
         <Button variant="ghost" onClick={onCancel}>{t('cancel')}</Button>
         {saved && <span className="text-sm font-bold text-green">{t('saved')}</span>}
         <span className="flex-1" />
-        {canDelete && <ArmedDeleteButton size="md" onFire={onDelete} title={t('deleteUser')} />}
+        {canDelete && <ArmedDeleteButton onFire={onDelete} title={t('deleteUser')} />}
       </div>
     </div>
   );

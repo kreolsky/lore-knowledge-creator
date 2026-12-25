@@ -52,6 +52,7 @@ from files_util import (
 from markdown_normalize import normalize_markdown
 from share_guard import refuse_under_system_root
 from tiers import require_tier, require_voice_for_audio_ref
+from titles import refuse_long_title
 
 from access import require_full_project_access
 from models import ToolImportFile, ToolReprocessReference, is_ref_row
@@ -122,17 +123,20 @@ async def _decode_base64(content_base64: str) -> bytes:
     max_decoded_mb = max(caps.values())
     if len(content_base64) > max_decoded_mb * 1024 * 1024 * 4 // 3:
         raise HTTPException(status_code=413, detail="File too large")
+    # WHY a thread: the regex and the decode are pure CPU over a multi-MB string
+    # and would freeze every request of the single web process.
     try:
-        return base64.b64decode(re.sub(r"\s+", "", content_base64))
+        return await asyncio.to_thread(
+            lambda: base64.b64decode(re.sub(r"\s+", "", content_base64)))
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid base64 content")
 
 
 async def _resolve_attachment(
     ctx: dict, message_id: str, index: int, filename: str,
-) -> tuple[str, str]:
+) -> tuple[bytes, str]:
     """Resolve `message_id` + `attachment_index` (one image attached to a chat
-    message) to (content_base64, filename). In-chat-agent ONLY — the address is
+    message) to (data, filename). In-chat-agent ONLY — the address is
     never advertised over MCP and MCP sets no session_id.
 
     # ARCH: the attachment is resolved here from the persisted message row, not
@@ -206,45 +210,45 @@ async def _resolve_attachment(
     # Example: character_art.png + jpeg bytes → character_art.jpg.
     stem = os.path.splitext(os.path.basename((filename or "").strip()))[0]
     resolved_filename = f"{stem}.{ext}" if stem else f"chat-image-{index}.{ext}"
-    return payload, resolved_filename
+    return await _decode_base64(payload), resolved_filename
 
 
-def _categorise_upload_bytes(raw: bytes, filename: str) -> tuple[str | None, str | None]:
-    """bytes → the import dispatcher's input form: (content, content_base64),
+def _categorise_upload_bytes(raw: bytes, filename: str) -> tuple[str | None, bytes | None]:
+    """bytes → the import dispatcher's input form: (content, data),
     exactly one populated.
 
     # ARCH: shared by BOTH external byte channels (agent workspace file, widget
     multipart), so they route a file to _import_document identically.
 
-    # WHY branch on category: `content_base64` in _import_document means
+    # WHY branch on category: `data` in _import_document means
     binary/.docx (it never runs normalize_markdown). A text/.md file MUST go
     through `content` so is_text_bytes + the conditional normalize_markdown run.
     The category is read from the EXTENSION (see _sandbox_path_max_bytes).
 
     An extension that claims text but whose bytes are binary (is_text_bytes
-    fails) is handed to base64 so _import_document rejects it with its own
+    fails) is handed over as `data` so _import_document rejects it with its own
     message rather than a confusing UTF-8 decode error.
     """
     mime = mime_for_filename(filename)
     if mime in (DOCX_MIME, ARCHIVE_MIME):
-        # archive binary → the binary save path (content_base64). Never the text
+        # archive binary → the binary save path (data). Never the text
         # path: is_text_bytes would happily accept a zip of text files as "text".
-        return None, base64.b64encode(raw).decode()
+        return None, raw
     if detect_media_type(mime) is not None:
-        # image / audio binary → the binary save path (content_base64).
-        return None, base64.b64encode(raw).decode()
+        # image / audio binary → the binary save path (data).
+        return None, raw
     # text / markdown → the text path so normalize_markdown + is_text_bytes run.
     text = is_text_bytes(raw)
     if text is not None:
         return text, None
-    return None, base64.b64encode(raw).decode()
+    return None, raw
 
 
 async def _resolve_sandbox_path(
     ctx: dict, sandbox_path: str, filename: str,
-) -> tuple[str | None, str | None]:
+) -> tuple[str | None, bytes | None]:
     """Resolve `sandbox_path` (a file already in the workspace) to the right import
-    form. Returns (content, content_base64) with exactly one set.
+    form. Returns (content, data) with exactly one set.
 
     # ARCH: the backend reads the workspace file over SFTP — NOT exec, so the
     # bytes bypass MAX_OUTPUT_CHARS and never inflate over base64-on-stdout. The
@@ -398,7 +402,7 @@ async def _import_html_page(
         user=user, scope_root=scope_root, media_type=ARTIFACT_MEDIA_TYPE,
     )
     return {
-        "status": "applied", "document_id": created["doc_id"],
+        "status": "applied", "document_id": created["doc_id"], "title": created["title"],
         "sort_key": created.get("sort_key"), "image_references": [],
     }
 
@@ -409,7 +413,7 @@ async def _import_document(
     binary_allowed: bool,
     filename: str,
     content: str | None,
-    content_base64: str | None,
+    data: bytes | None,
     title: str,
     parent_id: str | None,
     document_id: str | None,
@@ -427,7 +431,7 @@ async def _import_document(
 
     Format dispatch (mirrors routes.files.extract_text_for_insert):
       - `content` (text)  → is_text_bytes gate → conditional normalize_markdown.
-      - `content_base64`  → `.zip` extension → archive reference (media_type
+      - `data` (bytes)    → `.zip` extension → archive reference (media_type
         "file"); else ZIP magic (validate_magic/DOCX_MIME) → sync docx converter
         → normalize_markdown (always for docx); else binary image/audio
         (reference-only, gated by `binary_allowed`).
@@ -455,8 +459,7 @@ async def _import_document(
     # file is .md/.markdown. It also gates the GFM-table → object conversion at
     # the record factories below; `.txt` and other text never convert.
     markdown_body = False
-    if content_base64 is not None:
-        raw = await _decode_base64(content_base64)
+    if data is not None:
         # INVARIANT (zip/docx collision): archive dispatch runs on the EXTENSION
         # and BEFORE the docx magic check — .zip and .docx share the PK\x03\x04
         # signature, so magic-first would funnel every archive into the docx
@@ -468,15 +471,15 @@ async def _import_document(
                     status_code=400, detail=_BINARY_NOT_A_DOCUMENT_DETAIL,
                 )
             return await _create_binary_reference(
-                raw, filename, resolved_title, document_id, project_id, user,
+                data, filename, resolved_title, document_id, project_id, user,
                 author_name=author_name,
             )
-        if validate_magic(raw, DOCX_MIME):
+        if validate_magic(data, DOCX_MIME):
             # .docx path (ZIP container) — SYNC converter, always normalize.
             max_docx_mb = await settings.get("MAX_DOCX_SIZE_MB")
-            if len(raw) > max_docx_mb * 1024 * 1024:
+            if len(data) > max_docx_mb * 1024 * 1024:
                 raise HTTPException(status_code=413, detail=f"File too large (max {max_docx_mb}MB)")
-            text = normalize_markdown(await _convert_docx_sync(raw, filename))
+            text = normalize_markdown(await _convert_docx_sync(data, filename))
             markdown_body = True
         else:
             # binary image/audio — reference-only path.
@@ -485,7 +488,7 @@ async def _import_document(
                     status_code=400, detail=_BINARY_NOT_A_DOCUMENT_DETAIL,
                 )
             return await _create_binary_reference(
-                raw, filename, resolved_title, document_id, project_id, user,
+                data, filename, resolved_title, document_id, project_id, user,
                 author_name=author_name,
             )
     else:
@@ -528,6 +531,7 @@ async def _import_document(
         rid = created["doc_id"]
         return {
             "status": "applied", "reference_id": rid, "document_id": rid,
+            "title": created["title"],
             "image_references": image_refs,
         }
     created = await create_document_via_collab(
@@ -536,7 +540,7 @@ async def _import_document(
         import_tables=markdown_body,
     )
     return {
-        "status": "applied", "document_id": created["doc_id"],
+        "status": "applied", "document_id": created["doc_id"], "title": created["title"],
         "sort_key": created.get("sort_key"), "image_references": image_refs,
     }
 
@@ -558,24 +562,28 @@ async def tool_import_file(
     """
     user = ctx["user"]
     await require_full_project_access(ctx["project_id"], user, "create")
-    # content/content_base64 are produced INTERNALLY by the two byte channels
+    refuse_long_title(
+        body.title.strip(), action="import_file", target=body.parent_id,
+        remedy="Nothing was imported. Send a short name, or omit title to use the file name.",
+    )
+    # content/data are produced INTERNALLY by the two byte channels
     # (the model cannot author bytes).
-    content_base64: str | None = None
+    data: bytes | None = None
     filename = body.filename
     # Resolution order: message_id + attachment_index (a stored chat image) →
-    # sandbox_path (a workspace file). Each produces (content, content_base64)
+    # sandbox_path (a workspace file). Each produces (content, data)
     # with exactly one populated; the XOR model validator guarantees only one
     # input form was supplied.
     content: str | None = None
     if body.attachment_index is not None:
         # An image is never a document: a non-reference call is rejected below
         # by binary_allowed=False.
-        content_base64, filename = await _resolve_attachment(
+        data, filename = await _resolve_attachment(
             ctx, body.message_id or "", body.attachment_index, filename,
         )
     elif body.sandbox_path is not None:
-        # text → content, binary/docx → content_base64 (see _categorise_upload_bytes).
-        content, content_base64 = await _resolve_sandbox_path(
+        # text → content, binary/docx → data (see _categorise_upload_bytes).
+        content, data = await _resolve_sandbox_path(
             ctx, body.sandbox_path, filename,
         )
     # parent_id is BOTH placements (tree parent for a document, host for a
@@ -604,7 +612,7 @@ async def tool_import_file(
         binary_allowed=is_reference,
         filename=filename,
         content=content,
-        content_base64=content_base64,
+        data=data,
         title=body.title,
         parent_id=None if is_reference else body.parent_id,
         document_id=body.parent_id if is_reference else None,

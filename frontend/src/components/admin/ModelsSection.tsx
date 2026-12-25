@@ -170,7 +170,7 @@ export function ModelsSection() {
               className={`hover:bg-surface2 transition-colors duration-150 ${open ? 'bg-surface2' : 'bg-surface'}`}
             >
               <div className="py-2.5 px-3.5 flex items-center gap-3">
-                <IconButton size="sm" onClick={() => setExpanded(open ? null : model.id)}>
+                <IconButton onClick={() => setExpanded(open ? null : model.id)}>
                   {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                 </IconButton>
                 <span className={`text-sm font-medium truncate ${model.in_gateway === false ? 'text-text-dim' : 'text-text'}`}>
@@ -199,7 +199,7 @@ export function ModelsSection() {
                 />
               </div>
               {open && (
-                <div className="px-3.5 pb-3 pl-12 flex flex-col gap-1.5">
+                <div className="px-3.5 pb-3 pl-14 flex flex-col gap-1.5">
                   {groups.length === 0 && <p className="text-xs text-text-dim">{t('adminGroupsEmpty')}</p>}
                   {groups.map(g => (
                     <FieldCheckbox

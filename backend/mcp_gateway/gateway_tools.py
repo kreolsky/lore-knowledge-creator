@@ -40,6 +40,7 @@ from documents.service import assert_parent_valid
 from fastapi import HTTPException
 from share_guard import refuse_under_system_root
 from tiers import require_tier, require_voice_for_audio_ref
+from titles import refuse_long_title
 
 from access import require_full_project_access
 from mcp_gateway.dispatch import _require_writable
@@ -171,7 +172,12 @@ async def _dispatch_attach_file(args: dict, ctx: dict) -> dict:
     filename, attach_to, mime, kind, max_mb = await _resolve_attach_inputs(args)
     await _authorize_upload_mint(attach_to, ctx)
 
-    title = str(args.get("title") or "").strip() or filename
+    title = str(args.get("title") or "").strip()
+    refuse_long_title(
+        title, action="attach_file", target=attach_to,
+        remedy="Nothing was attached. Send a short name, or omit title to use the file name.",
+    )
+    title = title or filename
     token, expires_iso, _jti = await mint_upload_token(
         project_id=ctx["project_id"], document_id=attach_to, filename=filename,
         title=title, mime=mime, user_id=ctx["user_id"],
@@ -404,6 +410,10 @@ async def _authorize_artifact_create(parent_id: str, args: dict, ctx: dict) -> d
     title = str(args.get("title") or "").strip()
     if not title:
         raise HTTPException(status_code=400, detail="title is required to create a page")
+    refuse_long_title(
+        title, action="upload_artifact", target=parent_id,
+        remedy="Nothing was created. Send a short name in title; the page itself goes in the file.",
+    )
     assert_artifact_creatable(parent_id, False)
     parent = resolve_scoped_parent(ctx.get("scope_root"), parent_id)
     await require_doc_in_scope(ctx.get("scope_root"), parent)

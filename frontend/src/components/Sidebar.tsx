@@ -22,16 +22,16 @@ import { useShallow } from 'zustand/react/shallow';
 import { apiClient } from '../api/client';
 import { emit } from '../events';
 import { useEvent } from '../hooks/useEvent';
+import { useTreeRefetch } from '../hooks/useTreeRefetch';
 import { useDocumentRoute } from '../hooks/useDocumentRoute';
 import { DeleteModal } from './DeleteModal';
 import { ParentPickerPopup } from './ParentPickerPopup';
 import { DocumentTree } from './DocumentTree';
-import type { Document, DocumentTreeNode } from '../types';
+import type { DocumentTreeNode } from '../types';
 import { docUrl } from '../utils/routing';
 import { buildParentMap, childrenMap, descendantIds } from '../utils/document-hierarchy';
 import { useTranslation } from '../i18n';
 
-const TREE_REFETCH_DEBOUNCE_MS = 300;
 
 export function Sidebar() {
   const { t } = useTranslation();
@@ -119,28 +119,7 @@ export function Sidebar() {
   // carry the tree-derived fields (inherited public_share / key_capabilities) or
   // every emitter's full column set — a fresh page opened as text, with no publish
   // control, until a reload. The partial row stays as the instant paint.
-  const treeRefetchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(treeRefetchTimer.current), []);
-  const scheduleTreeRefetch = useCallback(() => {
-    if (isPublicShare || !projectId) return;
-    clearTimeout(treeRefetchTimer.current);
-    // WHY: an agent run creates documents in bursts — one tree read per burst.
-    treeRefetchTimer.current = setTimeout(() => {
-      apiClient.get(`/projects/${projectId}`).then((data) => {
-        if (useAppStore.getState().currentProject?.project_id !== projectId) return;
-        setDocuments(data.documents);
-        // A document opened from the partial row before this read landed gets its full row.
-        const cur = useAppStore.getState().currentDocument;
-        const full = cur && !cur.project_id
-          ? (data.documents as Document[]).find(d => d.document_id === cur.document_id)
-          : undefined;
-        if (cur && full) useAppStore.getState().setCurrentDocument({ ...full, content: cur.content });
-      }).catch((err) => {
-        console.error('Failed to refetch the document tree', err);
-        useAppStore.getState().showToast(tRef.current('failedToLoadTree'), 'error');
-      });
-    }, TREE_REFETCH_DEBOUNCE_MS);
-  }, [projectId, setDocuments, isPublicShare]);
+  const scheduleTreeRefetch = useTreeRefetch(projectId, isPublicShare);
 
   // WHY: never unfolds the parent (the creation call does): this frame reaches everyone, so a
   // colleague's or an agent's document would open, and save as open, a folder this person folded.

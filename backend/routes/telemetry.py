@@ -35,7 +35,8 @@ MAX_BATCH = 50
 _WARN_COLLAB_KINDS = {"close", "gave-up", "server-reap", "edit-dead-doc", "edit-unsent"}
 _WARN_PERF_KINDS = {"lag", "history-large"}
 # The chat store wiped behind the panel's scope tracker (empty history until F5).
-_WARN_CLIENT_KINDS = {"chat-reset", "chat-scope-empty"}
+# "long-title": a name over the limit, refused in the browser before any request.
+_WARN_CLIENT_KINDS = {"chat-reset", "chat-scope-empty", "long-title"}
 
 
 class TelemetryEvent(BaseModel):

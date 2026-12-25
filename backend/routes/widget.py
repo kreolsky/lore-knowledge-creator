@@ -175,14 +175,14 @@ async def widget_upload(
     document_id = ctx["scope_root"]
 
     original_name = await _require_upload_voice_tier(file, ctx)
-    data = await _read_capped(file, await _sandbox_path_max_bytes(original_name))
-    content, content_base64 = _categorise_upload_bytes(data, original_name)
+    raw = await _read_capped(file, await _sandbox_path_max_bytes(original_name))
+    content, data = _categorise_upload_bytes(raw, original_name)
     result = await _import_document(
         is_reference=True,
         binary_allowed=True,
         filename=original_name,
         content=content,
-        content_base64=content_base64,
+        data=data,
         title=original_name,
         parent_id=None,
         document_id=document_id,
@@ -205,9 +205,8 @@ async def _read_capped(file: UploadFile, max_bytes: int) -> bytes:
     """Read the multipart part in chunks, refusing it with 413 past max_bytes.
 
     # WHY: a bare file.read() buffers the whole part before any size check, and
-    the dispatcher then holds it again as base64 and decoded bytes — an
-    oversized recording would cost several times its size in the web process
-    before _import_document's own cap could refuse it. The cap is the same
+    an oversized recording would sit in the web process's memory in full before
+    _import_document's own cap could refuse it. The cap is the same
     extension-derived one the sandbox byte channel applies.
     """
     chunks: list[bytes] = []

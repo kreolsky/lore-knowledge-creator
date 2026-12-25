@@ -128,7 +128,7 @@ async def _write_report(binding: DigestBinding, content: str, until: datetime) -
         "document_created",
         project_id=binding.project_id,
         document_id=doc_uid,
-        title=title,
+        title=record["title"],
         parent_id=parent_id,
         sort_key=record.get("sort_key"),
     )

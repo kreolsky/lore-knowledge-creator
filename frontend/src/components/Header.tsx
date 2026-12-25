@@ -10,6 +10,7 @@
 
 import { useEffect, useMemo } from 'react';
 import { withOptimistic } from '../utils/optimistic';
+import { refuseLongTitle } from '../utils/title-limit';
 import { useLocation, Link } from 'react-router-dom';
 import { useAppStore } from '../store/app-store';
 import { useUIStore } from '../store/ui-store';
@@ -117,7 +118,7 @@ export function Header() {
       await renameFocusedTable(currentTable.document_id, currentTable.table_id, currentTableLabel, newTitle, t('tableRenameFailed'));
       return;
     }
-    if (!activeItem || !newTitle.trim() || newTitle === activeItem.title) return;
+    if (!activeItem || !newTitle.trim() || newTitle === activeItem.title || refuseLongTitle(newTitle, currentReference?.reference_id ?? currentDocument?.document_id ?? '')) return;
 
     if (currentReference) {
       await withOptimistic(

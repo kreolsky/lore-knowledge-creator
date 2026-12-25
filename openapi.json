@@ -837,7 +837,7 @@
           "title": {
             "anyOf": [
               {
-                "maxLength": 256,
+                "maxLength": 500,
                 "minLength": 1,
                 "type": "string"
               },
@@ -14036,7 +14036,7 @@
     },
     "/api/projects/{project_id}/documents/{document_id}/shares": {
       "get": {
-        "description": "Full-access: list active shares for this document, INCLUDING the token.\n\nARCH (plan \"iridescent-wibbling-heron\"): LIST is readable by any `full`\nmember (non-owner full sees the Access tab sub-sections read-only); only\nmint (POST) and revoke (DELETE) are owner-only. The token is included in\nthe response so the UI can render a copyable link plaque (DECISION-PIN: the\ntoken IS the public URL, not a secret — re-sending it is the intended UX).\n\n`inherited_from` names the nearest ancestor whose subtree share publishes this\ndocument when it has NO own row. Computed by the SAME `_find_share_row` walk\nthe anonymous resolve funnel runs (routes/public_share.py) — one ancestor-walk,\nnever forked, so the owner's read and the anonymous read cannot drift. Null when\nthe doc has its own row (own row wins) or no covering share anywhere. The Access\nsummary needs it so it never says \"Not shared\" for a document anonymously\nreadable via a parent.\n\n`expired_on` is the last day of an own link that its end date turned off\n(`_expired_on`); null while any own share is live.",
+        "description": "Full-access: list active shares for this document, INCLUDING the token.\n\nThe token is included in the response so the UI can render a copyable link\nplaque (DECISION-PIN: the token IS the public URL, not a secret — re-sending\nit is the intended UX). `created_by_name` is who opened the link, null when\nthe account is gone.\n\n`inherited_from` names the nearest ancestor whose subtree share publishes this\ndocument when it has NO own row. Computed by the SAME `_find_share_row` walk\nthe anonymous resolve funnel runs (routes/public_share.py) — one ancestor-walk,\nnever forked, so the member's read and the anonymous read cannot drift. Null when\nthe doc has its own row (own row wins) or no covering share anywhere. The Access\nsummary needs it so it never says \"Not shared\" for a document anonymously\nreadable via a parent.\n\n`expired_on` is the last day of an own link that its end date turned off\n(`_expired_on`); null while any own share is live.",
         "operationId": "list_shares_api_projects__project_id__documents__document_id__shares_get",
         "parameters": [
           {
@@ -14097,7 +14097,7 @@
         "summary": "List Shares"
       },
       "post": {
-        "description": "Owner-only: mint a public share for this document. Returns the plaintext\ntoken (it is also persisted verbatim — see DECISION-PIN in schema.surql).",
+        "description": "Full-access: mint a public share for this document. Returns the plaintext\ntoken (it is also persisted verbatim — see DECISION-PIN in schema.surql).",
         "operationId": "create_share_api_projects__project_id__documents__document_id__shares_post",
         "parameters": [
           {
@@ -17039,7 +17039,7 @@
     },
     "/api/shares/{share_id}": {
       "delete": {
-        "description": "Owner-only: revoke (soft-delete) a share by id.\n\nThe share row carries its own `project_id`; we re-fetch the project and\nre-apply the owner guard so the deleter must own the share's project (not\njust any project). Uniform 404 on missing / already-deleted / cross-project\nrows — no existence oracle for anonymous tokens.",
+        "description": "Full-access: revoke (soft-delete) a share by id.\n\nThe share row carries its own `project_id`; the guard runs against THAT\nproject, so the deleter needs full access to it (not just to any project).\n404 for a missing row and for a caller with no access to its project.",
         "operationId": "delete_share_api_shares__share_id__delete",
         "parameters": [
           {
@@ -17091,7 +17091,7 @@
         "summary": "Delete Share"
       },
       "patch": {
-        "description": "Owner-only: atomically change a share's scope (doc ↔ subtree), its\nallow_comments flag and/or its end date; an omitted field is left as it is.\n\nWHY one UPDATE, not revoke-then-create: revoke+create is non-atomic — a\nfailure between them leaves the document silently unshared while the owner\nbelieves they only widened the scope. A single owner-gated UPDATE keeps the\nrow's created_at / created_by audit trail and the canonical /docs/<id> URL\n(the link people already hold never changes on a scope change).",
+        "description": "Full-access: atomically change a share's scope (doc ↔ subtree), its\nallow_comments flag and/or its end date; an omitted field is left as it is.\n\nWHY one UPDATE, not revoke-then-create: revoke+create is non-atomic — a\nfailure between them leaves the document silently unshared while the member\nbelieves they only widened the scope. A single gated UPDATE keeps the\nrow's created_at / created_by audit trail and the canonical /docs/<id> URL\n(the link people already hold never changes on a scope change).",
         "operationId": "update_share_api_shares__share_id__patch",
         "parameters": [
           {

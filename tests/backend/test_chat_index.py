@@ -126,6 +126,21 @@ async def test_unindexed_during_the_last_pass_leaves_in_the_same_run(test_db, em
     assert await _chunks(test_db) == []
 
 
+# TEST-WHY: recurring-regression — a run scoped to one chat must still purge another chat marked «Не запоминать» while it was queued.
+async def test_scoped_run_with_the_rerun_flag_purges_another_chat(test_db, embed):
+    await _session(test_db, "a")
+    await _session(test_db, "b")
+    await _msg(test_db, "ma", "a", "open line")
+    await _msg(test_db, "mb", "b", "a private line")
+    await _run()
+    await test_db.query("UPDATE type::record('chat_sessions', 'b') SET unindexed = true")
+    await index_chat_messages({}, UID, PID, "a")
+    assert len(await _chunks(test_db, chat_id="b")) == 1  # scoped, no flag: b is not read
+    redis = AsyncMock(getdel=AsyncMock(side_effect=[b"1", None, None]))
+    await index_chat_messages({"job_id": "queued", "redis": redis}, UID, PID, "a")
+    assert {r["chat_id"] for r in await _chunks(test_db)} == {"a"}
+
+
 # TEST-WHY: recurring-regression — the same toggle on the last topics pass must post a continuation that prunes the chat's toc.
 async def test_unindexed_during_the_last_topics_pass_posts_a_continuation(test_db, posted):
     async def _toggle():

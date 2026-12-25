@@ -249,7 +249,7 @@ def resolve_merges(table) -> list[dict]:
     the table is not v2 or carries no ``merges`` map."""
     parts = _v2_parts(table)
     merges = table.get("merges") if parts is not None else None
-    if not isinstance(merges, Map):
+    if not isinstance(merges, Map) or not len(merges):
         return []
     row_ids, col_ids = ordered_ids(table)
     return resolve_merge_entries(row_ids, col_ids, {str(k): v for k, v in merges.items()})
@@ -330,12 +330,15 @@ def _table_columns_and_rows(table) -> tuple[list[int], list[list[str]]]:
     if parts is None:
         return [], []
     cols, rows, cells = parts
-    col_ids = ordered_axis_ids(cols)
-    widths = [int(cols[cid]["w"]) for cid in col_ids]
-    matrix = [
-        [str(cells[k]) if (k := cell_key(rid, cid)) in cells else "" for cid in col_ids]
-        for rid in ordered_axis_ids(rows)
-    ]
+    # WHY: pycrdt opens a transaction per read unless one is open; one around the whole
+    #   matrix makes a large table about a third cheaper to read.
+    with table.doc.transaction():
+        col_ids = ordered_axis_ids(cols)
+        widths = [int(cols[cid]["w"]) for cid in col_ids]
+        matrix = [
+            [str(cells[k]) if (k := cell_key(rid, cid)) in cells else "" for cid in col_ids]
+            for rid in ordered_axis_ids(rows)
+        ]
     return widths, matrix
 
 

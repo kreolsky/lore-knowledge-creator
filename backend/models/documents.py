@@ -7,11 +7,12 @@ from pydantic import (
     BaseModel,
     Field,
 )
+from titles import TITLE_MAX
 
 
 class CreateDocument(BaseModel):
     project_id: str
-    title: str | None = Field(default=None, min_length=1, max_length=256)
+    title: str | None = Field(default=None, min_length=1, max_length=TITLE_MAX)
     path: str | None = None
     parent_id: str | None = None
     content: str | None = Field(default=None, max_length=500_000)

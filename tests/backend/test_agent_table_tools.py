@@ -367,7 +367,7 @@ async def test_import_file_md_table_becomes_object_with_mention_edge(
     async def _import(filename: str) -> str:
         result = await _import_document(
             is_reference=False, binary_allowed=False, filename=filename,
-            content=body, content_base64=None, title="Imported",
+            content=body, data=None, title="Imported",
             parent_id=None, document_id=None, project_id=pid, user=user,
             scope_root=None,
         )

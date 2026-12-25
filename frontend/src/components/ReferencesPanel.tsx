@@ -23,6 +23,7 @@ import { publicReferencesByDoc } from '../api/public-share';
 import { useEditorView } from '../editor/active-editor';
 import { emit } from '../events';
 import { withOptimistic } from '../utils/optimistic';
+import { refuseLongTitle } from '../utils/title-limit';
 import { referenceFileUrl, getPublicFileContext } from '../utils/reference-url';
 import { publicPanelReferences } from '../utils/public-ref-scope';
 import { Reference } from '../types';
@@ -399,6 +400,7 @@ export function ReferencesPanel() {
     if (useAppStore.getState().accessLevel !== 'full') { setRenamingId(null); return; }
 
     setRenamingId(null);
+    if (refuseLongTitle(trimmed, ref.reference_id)) return;
     const isCurrent = currentReference?.reference_id === ref.reference_id;
     const setter = (r: Reference) => {
       updateReference(r.reference_id, r);

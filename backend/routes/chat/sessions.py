@@ -13,6 +13,7 @@ import logging
 import settings
 from chat_sessions.create import create_session_command
 from chat_sessions.delete import delete_session_command
+from chat_sessions.recall import schedule_chat_index
 from chat_sessions.update import update_session_command
 from driver.timeline import (
     DriverChildRefused,
@@ -354,4 +355,8 @@ async def delete_session(session_id: str, user: dict = Depends(get_current_user)
             continue
         await delete_session_command(db, rid, row)
         await _teardown_harness(rid, row)
+    # WHY: a turn end reconciles its own chat only, so without this post the
+    # deleted text would stay in chat_chunks until the hourly sweep.
+    if session.get("is_note") is not True:
+        await schedule_chat_index(session["user_id"], session["project_id"])
     return {"success": True}

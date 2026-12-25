@@ -154,7 +154,7 @@ async def run_extractor(
         "document_created",
         project_id=extract_id(project_id),
         document_id=doc_uid,
-        title=title,
+        title=record["title"],
         parent_id=parent_id,
         sort_key=record.get("sort_key"),
     )

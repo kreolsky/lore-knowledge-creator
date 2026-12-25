@@ -415,7 +415,7 @@ export function PersonalKeysSection() {
                   className={`hover:bg-surface2 transition-colors duration-150 ${open ? 'bg-surface2' : 'bg-surface'}`}
                 >
                   <div className="py-2.5 px-3.5 flex items-center gap-3">
-                    <IconButton size="sm" onClick={() => { setExpanded(open ? null : row.name); setMsg(null); }}>
+                    <IconButton onClick={() => { setExpanded(open ? null : row.name); setMsg(null); }}>
                       {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                     </IconButton>
                     <span className="text-sm font-medium font-mono text-text truncate">{row.name}</span>
@@ -431,7 +431,6 @@ export function PersonalKeysSection() {
                       disabled={busy === row.name}
                     />
                     <IconButton
-                      size="sm"
                       danger
                       filled={armedDelete === row.name}
                       title={t('delete')}
@@ -443,7 +442,7 @@ export function PersonalKeysSection() {
                     </IconButton>
                   </div>
                   {row.description && (
-                    <p className="text-xs text-text-dim truncate pl-12 pr-3.5 pb-2 -mt-1">{row.description}</p>
+                    <p className="text-xs text-text-dim truncate pl-14 pr-3.5 pb-2 -mt-1">{row.description}</p>
                   )}
                   {open && (
                     <div className="border-t border-border py-2 px-3.5">
@@ -458,7 +457,7 @@ export function PersonalKeysSection() {
                     </div>
                   )}
                   {!row.is_set && !open && (
-                    <p className="text-xs text-red truncate pl-12 pr-3.5 pb-2 -mt-1">{t('secretReenter')}</p>
+                    <p className="text-xs text-red truncate pl-14 pr-3.5 pb-2 -mt-1">{t('secretReenter')}</p>
                   )}
                   <KeyPageConnections pages={pages} secretName={row.name} />
                   {msg?.id === row.name && !open && <p className="text-xs px-3.5 pb-2 text-red">{msg.text}</p>}

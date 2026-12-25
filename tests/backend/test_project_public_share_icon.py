@@ -1,8 +1,8 @@
-"""Owner-only public-share coverage on the document tree (plan "orange-tree-icon").
+"""Full-access public-share coverage on the document tree (plan "orange-tree-icon").
 
 GET /api/projects/{id} annotates each doc with `public_share: true` when it is
-covered by a live anonymous public link (document_shares) — but ONLY for the
-project owner. The coverage mirrors the anonymous resolve funnel
+covered by a live anonymous public link (document_shares) — but ONLY for a
+caller with full access. The coverage mirrors the anonymous resolve funnel
 (public_share.py `_find_share_row`): doc-scope → own doc only; subtree-scope →
 root + all descendants; a doc-scope ancestor propagates nothing; the
 agent-config subtree is excluded even with a pre-guard row. Derived IN-PROCESS

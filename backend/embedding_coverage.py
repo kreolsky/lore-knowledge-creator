@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from itertools import batched
 
 import settings
 from agent_config_seed import HELP_ID_PREFIX
@@ -43,6 +44,9 @@ from artifacts import ARTIFACT_CONTENT_GATE
 from models.references import is_ref_row
 
 logger = logging.getLogger(__name__)
+
+# Document texts read per query by the chunkability check.
+CONTENT_BATCH = 100
 
 # The SQL prefilter of the "needs an embed" predicate — the CANDIDATE half only.
 # Chunk membership is deliberately NOT here; see EMBEDDED_IDS_SQL below.
@@ -126,30 +130,38 @@ async def _chunk_limits() -> dict[str, int]:
     }
 
 
-async def chunkable_candidates(db, project_id: str | None = None) -> list[dict]:
-    """`{id, project_id, is_reference, embedded, failed, stale}` per live
-    document that the embedder WOULD chunk — the ONE population every
-    embed-facing number is over: the sweep's "needs an embed" list and the
-    admin stats numerators (see the WHY in routes/admin_embeddings.py).
+async def documents_missing_embed(db, project_id: str | None = None) -> list[dict]:
+    """`{id, project_id, is_reference, embedded, failed, stale}` per live document
+    that should have chunks and has none (`embedded` False) — or whose last embed
+    `failed` (stale chunks, needs a retry) — or whose chunks sit on a model that is
+    not the current one (`stale`: a swapped-out EMBEDDING_MODEL, or NONE =
+    "unknown, pre-column": nothing re-embeds an UNEDITED document, so the miss must
+    be derived, not edited into existence).
 
-    Candidates pass the SQL prefilter (CANDIDATE_WHERE), then the exact
-    chunkability check (`chunk_markdown`, the function the embedder runs) — an
-    embed-only document produces no chunks by design and is not in this
-    population at all: not missing, not stale, never a negative. The flags are
-    folded from the hoisted EMBEDDED_IDS_SQL / STALE_MODEL_IDS_SQL reads
-    (`stale` = chunks on a model that is not the current one, NONE included).
-    `project_id=None` spans the whole corpus.
+    The ONE population every embed-facing number is over: the sweep's "needs an
+    embed" list and the admin stats numerators (see the ARCH in
+    routes/admin_embeddings.py). Candidates pass the SQL prefilter
+    (CANDIDATE_WHERE), then the exact chunkability check (`chunk_markdown`, the
+    function the embedder runs) — an embed-only document produces no chunks by
+    design and is not in this population at all: not missing, not stale, never a
+    negative. `project_id=None` spans the whole corpus.
 
-    # DEBT: candidate bodies are materialized to run chunk_markdown over them
-    # (~79MB on prod 2026-12-21, ~10.8s of CPU per pass before the artifact gate;
-    # the pass now runs in a thread, off the event loop). Why deferred: the exact
-    # check is what keeps un-chunkable documents out of the sweep, and no cheaper
-    # predicate reproduces it; revisit with a persisted chunkability flag if the
-    # pass still costs seconds.
+    # DEBT: the bodies of the documents in this population are read on every pass to
+    # run chunk_markdown over them — all of them after an EMBEDDING_MODEL swap, and
+    # un-chunkable documents every time. Why deferred: the exact check is what keeps
+    # un-chunkable documents out of the sweep, and no cheaper predicate reproduces
+    # it; revisit with a persisted chunkability flag if the pass still costs seconds.
     """
+    flagged = await _flagged_documents(db, project_id)
+    missing = [d for d in flagged if not d["embedded"] or d["failed"] or d["stale"]]
+    chunkable = await _chunkable_ids(db, [d["id"] for d in missing])
+    return [d for d in missing if d["id"] in chunkable]
+
+
+async def _flagged_documents(db, project_id: str | None) -> list[dict]:
+    """Every CANDIDATE_WHERE document of a live project with its coverage flags, no text."""
     embedded: set[str] = set(await db.query(EMBEDDED_IDS_SQL) or [])
     model = await settings.get("EMBEDDING_MODEL")
-    limits = await _chunk_limits()
     stale: set[str] = set(
         await db.query(STALE_MODEL_IDS_SQL, {"model": model}) or []
     )
@@ -157,26 +169,10 @@ async def chunkable_candidates(db, project_id: str | None = None) -> list[dict]:
 
     where_project = "AND project_id = $pid " if project_id else ""
     rows = await db.query(
-        "SELECT meta::id(id) AS id, project_id, content, embedding_status, "
+        "SELECT meta::id(id) AS id, project_id, embedding_status, "
         f"is_reference FROM documents WHERE {CANDIDATE_WHERE} {where_project}",
         {"pid": project_id} if project_id else {},
     ) or []
-    # WHY a thread: the chunker pass is pure CPU over the whole corpus — on the loop
-    # it froze every request of the single web worker (admin stats) and every job of
-    # the worker (hourly sweep). The DB reads above stay on the loop (one shared
-    # connection); only the pure fold, over already-fetched rows, leaves it.
-    return await asyncio.to_thread(
-        _fold_chunkable, rows, embedded, stale, live_projects, limits
-    )
-
-
-def _fold_chunkable(
-    rows: list[dict], embedded: set[str], stale: set[str],
-    live_projects: set[str], limits: dict[str, int],
-) -> list[dict]:
-    """The pure half of chunkable_candidates: flag each chunkable live-project row."""
-    from markdown_chunker import chunk_markdown
-
     return [
         {
             "id": r["id"],
@@ -189,26 +185,30 @@ def _fold_chunkable(
         for r in rows
         # Dead project → not a candidate, whatever the document row says.
         if r["project_id"] in live_projects
-        and chunk_markdown(r.get("content") or "", **limits)
     ]
 
 
-async def documents_missing_embed(db, project_id: str | None = None) -> list[dict]:
-    """`{id, project_id}` per live document that should have chunks and has
-    none — or whose last embed failed (stale chunks, needs a retry) — or
-    whose chunks sit on a model that is not the current one (a swapped-out
-    EMBEDDING_MODEL, or NONE = "unknown, pre-column": nothing re-embeds an
-    UNEDITED document, so the miss must be derived, not edited into existence).
+async def _chunkable_ids(db, document_ids: list[str]) -> set[str]:
+    """The ids whose current text the embedder would turn into at least one chunk."""
+    from markdown_chunker import chunk_markdown
 
-    `project_id=None` spans the whole corpus (the historical sweep behaviour);
-    a scoped call narrows to one project. The population is
-    `chunkable_candidates` — see there for why the chunker check is part of it.
-    """
-    return [
-        {"id": c["id"], "project_id": c["project_id"]}
-        for c in await chunkable_candidates(db, project_id)
-        if not c["embedded"] or c["failed"] or c["stale"]
-    ]
+    limits = await _chunk_limits()
+
+    def _chunkable(rows: list[dict]) -> set[str]:
+        return {r["id"] for r in rows if chunk_markdown(r.get("content") or "", **limits)}
+
+    out: set[str] = set()
+    for batch in batched(document_ids, CONTENT_BATCH):
+        rows = await db.query(
+            "SELECT meta::id(id) AS id, content "
+            "FROM $ids.map(|$x| type::record('documents', $x)) WHERE deleted_at IS NONE",
+            {"ids": list(batch)},
+        ) or []
+        # WHY a thread: the chunker pass is pure CPU — on the loop it froze every
+        # request of the single web worker (admin stats) and every job of the worker
+        # (hourly sweep).
+        out |= await asyncio.to_thread(_chunkable, rows)
+    return out
 
 
 def _parents_by_kind(parents: list[dict]) -> dict[str, list[str]]:

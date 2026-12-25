@@ -39,7 +39,9 @@ __all__ = [
 # The frontend extLink pattern (frontend/src/components/editor/link-patterns.ts)
 # verbatim: `[{1,2}label]{1,2}(http…)\]?` — wiki-collapsible brackets and the
 # trailing `]` of the wiki-close form are matched, the (label, url) groups kept.
-_EXTERNAL_LINK_RE = re.compile(r"\[{1,2}([^\]]+)\]{1,2}\((http[^)]+)\)\]?")
+# WHY: every link pattern starts with a literal `[` — an optional or counted first item
+#   makes `re` try a match at every character, which holds the event loop on a long text.
+_EXTERNAL_LINK_RE = re.compile(r"\[\[?([^\]]+)\]{1,2}\((http[^)]+)\)\]?")
 
 
 # WHY: the doc-form lookahead is projected at import time from the canonical
@@ -49,11 +51,11 @@ _EXTERNAL_LINK_RE = re.compile(r"\[{1,2}([^\]]+)\]{1,2}\((http[^)]+)\)\]?")
 #   `ref:` form is matched separately because SCHEME_TABLE classifies `ref:` as
 #   is_doc_mention == False.
 _DOC_LINK_RE = re.compile(
-    r'(!?)\[(?:[^\]]+)\]\((?!'
+    r'\[(?:[^\]]+)\]\((?!'
     + "|".join(p for p, _is_transclusion, is_doc_mention in SCHEME_TABLE if not is_doc_mention)
     + r')(?:doc:)?([^)]+)\)'
 )
-_REF_LINK_RE = re.compile(r'(!?)\[(?:[^\]]*)\]\(ref:([^)]+)\)')
+_REF_LINK_RE = re.compile(r'\[(?:[^\]]*)\]\(ref:([^)]+)\)')
 
 
 def _content_links(content: str) -> list[tuple[str, str, str]]:
@@ -68,9 +70,12 @@ def _content_links(content: str) -> list[tuple[str, str, str]]:
     links: list[tuple[str, str, str]] = []
     for scheme, pattern in (("doc", _DOC_LINK_RE), ("ref", _REF_LINK_RE)):
         for m in pattern.finditer(content):
-            tid = link_target_id(m.group(2))
+            tid = link_target_id(m.group(1))
             if SAFE_ID_RE.match(tid):
-                links.append((scheme, tid, KIND_TRANSCLUSION if m.group(1) else KIND_MENTION))
+                # WHY: at offset 0 `content[-1]` would be the LAST character of the text.
+                start = m.start()
+                is_embed = start > 0 and content[start - 1] == "!"
+                links.append((scheme, tid, KIND_TRANSCLUSION if is_embed else KIND_MENTION))
     return links
 
 

@@ -27,7 +27,7 @@ async def read_workspace_file(ctx: dict, rel_path: str, *, max_bytes: int) -> by
     # in imports.py: the gate then cannot be forgotten by a future second caller of
     # the primitive, and imports.py imports ONE function instead of a function plus
     # the guard it must remember to pair with it. The endpoint's own access check
-    # is untouched — content_base64 legitimately serves keys this gate would refuse,
+    # is untouched — the attachment form serves keys this gate would refuse,
     # so the gate rides on the FORM (only when sandbox_path is set), not the endpoint.
 
     # INVARIANT(security): symlink escape is caught here by the realpath prefix

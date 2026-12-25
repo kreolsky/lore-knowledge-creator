@@ -12,6 +12,7 @@ from uuid import uuid4
 import artifacts
 from fastapi import HTTPException
 from markdown_normalize import normalize_list_spacing, unwrap_placeholder_brackets
+from titles import shorten_title
 
 import event_bus
 from agent import doc_state
@@ -180,7 +181,7 @@ async def create_document_via_collab(
     from scope import require_doc_in_scope, resolve_scoped_parent
 
     is_artifact = media_type == artifacts.ARTIFACT_MEDIA_TYPE
-    title = (title or "").strip()
+    title = shorten_title((title or "").strip())
     if not title:
         raise HTTPException(status_code=400, detail="title is required")
     if is_artifact:
@@ -251,7 +252,7 @@ async def create_document_via_collab(
     # anchor-form `converted` text would hide cell links = data loss.
     if content and not is_artifact:
         await doc_state.finalize_content_mutation(doc_id, content, project_id)
-    result = {"doc_id": doc_id, "sort_key": payload.get("sort_key")}
+    result = {"doc_id": doc_id, "title": title, "sort_key": payload.get("sort_key")}
     if tables_out:
         result["tables"] = tables_out
     return result
@@ -295,7 +296,7 @@ async def create_reference_via_collab(
 
     from scope import require_doc_in_scope
 
-    title = (title or "").strip()
+    title = shorten_title((title or "").strip())
     if not title:
         raise HTTPException(status_code=400, detail="title is required")
     # WHY: a reference attaches to a real host. The tool layer already 422s a
@@ -342,7 +343,7 @@ async def create_reference_via_collab(
         # create_document_via_collab; the birth emit + this content_flushed
         # collapse in the embedding debounce (one embed).
         await doc_state.finalize_content_mutation(ref_id, content, project_id)
-    result = {"doc_id": ref_id}
+    result = {"doc_id": ref_id, "title": title}
     if tables_out:
         result["tables"] = tables_out
     return result

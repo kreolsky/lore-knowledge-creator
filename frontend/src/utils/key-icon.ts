@@ -13,7 +13,7 @@
 export interface KeyDocFlags {
   widget: boolean;
   agent: boolean;
-  /** Doc covered by a live anonymous public share (owner-only server flag). */
+  /** Doc covered by a live anonymous public share (full-access server flag). */
   public?: boolean;
 }
 

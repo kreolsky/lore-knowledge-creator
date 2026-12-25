@@ -423,7 +423,7 @@ export default function TranscriptionAgentConfigManager({ documentId }: Props) {
             <div className="mt-3 text-ui-2xs text-text-muted">{t('digestLockedHint')}</div>
           )}
           <div className="flex items-center gap-2 mt-3 pt-3 border-t border-border-soft">
-            <ArmedDeleteButton size="md" onFire={() => handleDelete(row)} />
+            <ArmedDeleteButton onFire={() => handleDelete(row)} />
             <span className="text-ui-2xs text-text-muted">
               {row.saving ? t('saving') : incomplete ? t('pipelineDraftHint') : row.config && row.rev === row.savedRev ? t('saved') : ''}
             </span>

@@ -22,6 +22,7 @@ from cp_store import (
 from fastapi import HTTPException
 from markdown_grammar import EMBED_RE
 from sort_keys import key_before, key_between
+from titles import refuse_long_title, shorten_title
 
 import event_bus
 from db import (
@@ -122,6 +123,8 @@ async def create_document(uid: str, data: dict, *, user_id: str | None = None, u
     # a project belongs nowhere).
     if not data.get("project_id"):
         raise ValueError(f"create_document({uid}): project_id is required")
+    if data.get("title"):
+        data["title"] = shorten_title(data["title"])
     if data.get("sort_key") is None:
         data["sort_key"] = await top_sibling_key(
             data["project_id"], data.get("parent_id"),
@@ -186,7 +189,7 @@ async def rename_document(*, document_id: str, title: str) -> dict:
     Contract:
       1. fetch_one; gone (missing or soft-deleted) → 404 "Document not found";
       2. strip; empty → 400 "title is required" (vocabulary parity with
-         collab_writes create);
+         collab_writes create); over TITLE_MAX → 400, the old title stays;
       3. same-title short-circuit → no UPDATE, no events, unchanged=True
          (parity with _baseline_or_reject's equality exit);
       4. UPDATE title + updated_at (the STRIPPED title is what is stored);
@@ -199,6 +202,11 @@ async def rename_document(*, document_id: str, title: str) -> dict:
     new = (title or "").strip()
     if not new:
         raise HTTPException(status_code=400, detail="title is required")
+    refuse_long_title(
+        new, action="rename", target=document_id,
+        remedy="The document keeps its old title. Send a short name; if this text belongs "
+               "in the document, write it into the body with edit_document.",
+    )
     is_reference = is_ref_row(row)
     if new == (row.get("title") or ""):
         return {
@@ -834,6 +842,7 @@ async def create_reference_row(
     # WHY: exactly one reference_created emit per creation — a caller that also
     # emits makes the project collab bridge insert the ref twice in the panel.
     """
+    title = shorten_title(title)
 
     # Refs get a key at birth like every live row — the TOP key of the host's
     # reference group (newest-first: a new reference lands at the top of its

@@ -1,4 +1,4 @@
-/** Public share API — anonymous read client + owner-gated share CRUD.
+/** Public share API — anonymous read client + full-access share CRUD.
  *
  * SYSTEM: public-share (FE) — the anonymous read-only surface for a published
  * doc/subtree, plus the owner-facing mint/list/revoke wrappers used by the
@@ -168,7 +168,7 @@ export async function deletePublicNote(documentId: string, sessionId: string): P
   await apiClient.delete(`/public/documents/${documentId}/notes/${sessionId}`);
 }
 
-/** Owner-facing share management (used by the Access tab). */
+/** Member-facing share management (used by the Access tab). */
 export interface DocumentShare {
   share_id: string;
   scope: 'doc' | 'subtree';
@@ -180,6 +180,8 @@ export interface DocumentShare {
   created_at: string;
   created_at_fmt?: string;
   created_by?: string | null;
+  /** Who opened the link; null when the account is gone. */
+  created_by_name?: string | null;
 }
 
 /** The nearest ancestor whose subtree share publishes a doc that has no own row.
@@ -218,19 +220,19 @@ export async function revokeShare(shareId: string): Promise<void> {
   emit('shares:changed', {});
 }
 
-/** Atomically change a share's scope (doc ↔ subtree). Owner-only server-side. */
+/** Atomically change a share's scope (doc ↔ subtree). Full access only, server-side. */
 export async function updateShareScope(shareId: string, scope: 'doc' | 'subtree'): Promise<void> {
   await apiClient.patch(`/shares/${shareId}`, { scope });
   emit('shares:changed', {});
 }
 
-/** Turn comments on a public link on or off. Owner-only server-side. */
+/** Turn comments on a public link on or off. Full access only, server-side. */
 export async function updateShareComments(shareId: string, allowComments: boolean): Promise<void> {
   await apiClient.patch(`/shares/${shareId}`, { allow_comments: allowComments });
   emit('shares:changed', {});
 }
 
-/** Set a link's last day (`YYYY-MM-DD`), or clear it with null. Owner-only server-side. */
+/** Set a link's last day (`YYYY-MM-DD`), or clear it with null. Full access only, server-side. */
 export async function updateShareExpiry(shareId: string, expiresOn: string | null): Promise<void> {
   await apiClient.patch(`/shares/${shareId}`, { expires_on: expiresOn });
   emit('shares:changed', {});

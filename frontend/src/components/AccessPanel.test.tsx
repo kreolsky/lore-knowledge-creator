@@ -140,13 +140,14 @@ afterEach(() => {
   vi.doUnmock('../store/app-store');
 });
 
-function renderWith({ isOwner, docId }: { isOwner: boolean; docId: string | null }) {
+function renderWith({ isOwner, docId, accessLevel = 'full' }: { isOwner: boolean; docId: string | null; accessLevel?: string }) {
   const uid = 'u-me';
   const appState = {
     currentProject: { project_id: 'p1', owner_id: isOwner ? uid : 'someone-else', index_doc_id: null },
     currentDocument: docId ? { document_id: docId } : null,
     currentUser: { user_id: uid },
     documents: [],
+    accessLevel,
     showToast,
   };
   vi.doMock('../store/app-store', () => ({
@@ -172,8 +173,13 @@ describe('AccessPanel smoke', () => {
     expect(container.querySelector('[data-testid="api-keys"]')).toBeTruthy();
   });
 
-  it('non-owner: the owner-only General-access section is NOT rendered (UI hides it)', async () => {
+  it('General access follows full access, not ownership', async () => {
     await renderWith({ isOwner: false, docId: 'doc-1' });
+    expect(container.querySelector('[data-section="accessGeneralTitle"]')).toBeTruthy();
+  });
+
+  it('below full access the General-access section is not rendered', async () => {
+    await renderWith({ isOwner: false, docId: 'doc-1', accessLevel: 'commentator' });
     expect(container.querySelector('[data-section="accessGeneralTitle"]')).toBeNull();
   });
 });

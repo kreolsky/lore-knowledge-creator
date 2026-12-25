@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass
 
 from markdown_grammar import EMBED_RE
+from titles import TITLE_MAX
 
 from deps import extract_headings
 from transclusion_grammar import parse_target
@@ -385,7 +386,10 @@ def _breadcrumb_text(title: str, chunk: Chunk) -> str:
     mixing weight that depends on a query type we do not know. Prefixing the subject
     into the same vector lets cosine do the mixing.
     """
-    path = [p for p in (title, *chunk.heading_path) if p]
+    # WHY every part is cut to TITLE_MAX: a heading or an old title is one line of any
+    # length; uncut, the embeddings API refuses every chunk and the document drops out
+    # of semantic search.
+    path = [p[:TITLE_MAX] for p in (title, *chunk.heading_path) if p]
     if not path:
         return chunk.content
     return " > ".join(path) + "\n\n" + chunk.content

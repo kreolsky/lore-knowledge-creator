@@ -383,7 +383,7 @@ def _public_share_coverage(
 
     # WHY(coverage): mirrors the resolve funnel (public_share.py
     # `_find_share_row`). Why: the tree indicator must agree with the anonymous
-    # read perimeter, or the owner sees an "orange" doc that 404s when opened
+    # read perimeter, or a member sees an "orange" doc that 404s when opened
     # anonymously. So: doc-scope covers its own doc only; subtree-scope covers
     # the share root + all descendants; a doc-scope ancestor propagates nothing;
     # and the agent-config subtree is excluded even with a pre-guard row (the
@@ -472,13 +472,13 @@ async def get_project(project_id: str, user: dict = Depends(get_current_user), d
 
     # Doc-tree public-share indicator: a document
     # covered by a live anonymous public link (document_shares) paints its tree
-    # icon ORANGE — owner-only.
-    # INVARIANT(security): emitted only to projects.owner_id == caller. Why:
-    # mint/revoke is owner-gated (INVARIANT(security) in routes/document_shares.py),
-    # so a non-owner cannot act on the information and keeps today's payload
-    # unchanged. Precedence vs the key indicator (red/blue) is resolved in the
+    # icon ORANGE — full access only.
+    # INVARIANT(security): emitted only to a caller with full access. Why:
+    # mint/revoke needs full access (INVARIANT(security) in routes/document_shares.py),
+    # so anyone else cannot act on the information. Precedence vs the key indicator (red/blue) is resolved in the
     # frontend (utils/key-icon.ts): agent > public > widget.
-    if record.get("owner_id") == user["user_id"]:
+    my_access = await get_project_access(project_id, user)
+    if my_access == "full":
         share_rows = await db.query(
             "SELECT document_id, scope FROM document_shares "
             f"WHERE project_id = $pid AND {LIVE_SHARE_SQL}",
@@ -491,7 +491,7 @@ async def get_project(project_id: str, user: dict = Depends(get_current_user), d
                     d["public_share"] = True
 
     project_data = serialize_record(record, "project_id")
-    project_data["my_access"] = await get_project_access(project_id, user)
+    project_data["my_access"] = my_access
     project_data["is_owner_like"] = await is_project_root(record, user)
 
     user_id = user["user_id"]

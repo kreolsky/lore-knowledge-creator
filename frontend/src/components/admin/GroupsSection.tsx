@@ -186,7 +186,7 @@ export function GroupsSection() {
         className={`hover:bg-surface2 transition-colors duration-150 ${open ? 'bg-surface2' : 'bg-surface'}`}
       >
         <div className="py-2.5 px-3.5 flex items-center gap-3">
-          <IconButton size="sm" onClick={() => setExpanded(open ? null : group.id)}>
+          <IconButton onClick={() => setExpanded(open ? null : group.id)}>
             {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           </IconButton>
           <span className="text-sm font-medium text-text truncate">{groupLabel(group, t)}</span>
@@ -202,7 +202,7 @@ export function GroupsSection() {
           )}
         </div>
         {open && (
-          <div className="px-3.5 pb-3 pl-12 flex flex-col gap-2">
+          <div className="px-3.5 pb-3 pl-14 flex flex-col gap-2">
             <p className="text-xs text-text-dim">
               {t('adminGroupModels')}: {group.models.length ? group.models.join(', ') : t('adminGroupNoModels')}
             </p>

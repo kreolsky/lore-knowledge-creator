@@ -1,6 +1,6 @@
-"""Document shares — anonymous read-only public link CRUD (owner-gated).
+"""Document shares — anonymous read-only public link CRUD (full access).
 
-# SYSTEM: document-shares — owner-gated CRUD for anonymous read-only links.
+# SYSTEM: document-shares — full-access CRUD for anonymous read-only links.
 
 A `document_shares` row publishes ONE document (scope='doc') or its whole
 subtree (scope='subtree') as an anonymous, read-only link; `allow_comments`
@@ -17,17 +17,16 @@ while breaking the "re-send the link anytime" UX).
 # existing owner-guards into one ambiguous ACL table trades clarity for a wider
 # security surface. The contract + UI unify; storage stays purpose-built.
 #
-# INVARIANT(security): share writes (mint/revoke/scope/comments/end date) are OWNER-ONLY; LIST is
-# full-access (non-owner `full` sees the Access tab sub-sections read-only).
-# Why: "Доступ для всех только чтение" is a project-wide broadcast — only the
-# owner decides who can mint/revoke a public link. The token itself is not a
-# secret (it IS the public URL), so a full member seeing it in the list cannot
-# do anything the URL did not already grant.
+# INVARIANT(security): share writes and LIST need FULL project access, however granted.
+# Why: operator ruling — everyone with full access shares, not only the creator. A
+# document has one public address, so there are no "own" and "foreign" links: a full
+# member manages any of them, and a link outlives its author's membership.
 """
 import secrets
 from datetime import date, datetime, time, timedelta, timezone
 from uuid import uuid4
 
+from chat_sessions.authors import user_names
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from share_guard import LIVE_SHARE_SQL, is_unshareable
@@ -35,7 +34,7 @@ from surrealdb import AsyncSurreal
 from user_timezone import resolve_user_timezone
 
 import event_bus
-from access import ensure_owner_for_doc, require_project_owner
+from access import get_project_access, require_project_full
 from auth import get_current_user
 from db import build_set_clause, create_record, fetch_one, get_db, serialize_record
 from routes._guards import guard_row
@@ -72,12 +71,9 @@ class UpdateShareBody(BaseModel):
 async def _ensure_full_for_doc(project_id: str, document_id: str, user: dict) -> None:
     """Validate the caller has FULL access to the project and the doc belongs to it.
 
-    Used by LIST shares: the plan lets a non-owner `full` user SEE the Access tab
-    sub-sections read-only, so the share list (metadata only — tokens are stripped
-    by the serializer) must be readable by any full member. Writes (mint/revoke)
-    stay owner-only via ensure_owner_for_doc.
+    The gate of mint and list. A doc of another project gives the same 404 as a
+    missing one — no existence oracle.
     """
-    from access import get_project_access
     await guard_row("projects", project_id, not_found="Project not found")
     if await get_project_access(project_id, user) != "full":
         raise HTTPException(status_code=403, detail="Write access required")
@@ -91,7 +87,7 @@ async def _inherited_from(document_id: str, project_id: str) -> dict | None:
 
     # INVARIANT(security): the summary never reads "Not shared" while a live share
     # resolves.
-    # Why: this panel is the owner's only read on public exposure; a false negative
+    # Why: this panel is the members' only read on public exposure; a false negative
     # there is a security misreport, not a cosmetic one. Only walk ancestors when
     # there is no own row (an own row, any scope, already wins in _find_share_row,
     # so inherited_from is null then).
@@ -148,11 +144,11 @@ async def create_share(
     project_id: str, document_id: str, body: CreateShareBody,
     user: dict = Depends(get_current_user),
 ):
-    """Owner-only: mint a public share for this document. Returns the plaintext
+    """Full-access: mint a public share for this document. Returns the plaintext
     token (it is also persisted verbatim — see DECISION-PIN in schema.surql)."""
     if body.scope not in ("doc", "subtree"):
         raise HTTPException(status_code=400, detail="scope must be 'doc' or 'subtree'")
-    await ensure_owner_for_doc(project_id, document_id, user)
+    await _ensure_full_for_doc(project_id, document_id, user)
 
     # INVARIANT(security, ancestry): the whole agent-config subtree is
     # unpublishable — it is the agent's operating state, not a reader document.
@@ -197,16 +193,15 @@ async def list_shares(
 ):
     """Full-access: list active shares for this document, INCLUDING the token.
 
-    ARCH (plan "iridescent-wibbling-heron"): LIST is readable by any `full`
-    member (non-owner full sees the Access tab sub-sections read-only); only
-    mint (POST) and revoke (DELETE) are owner-only. The token is included in
-    the response so the UI can render a copyable link plaque (DECISION-PIN: the
-    token IS the public URL, not a secret — re-sending it is the intended UX).
+    The token is included in the response so the UI can render a copyable link
+    plaque (DECISION-PIN: the token IS the public URL, not a secret — re-sending
+    it is the intended UX). `created_by_name` is who opened the link, null when
+    the account is gone.
 
     `inherited_from` names the nearest ancestor whose subtree share publishes this
     document when it has NO own row. Computed by the SAME `_find_share_row` walk
     the anonymous resolve funnel runs (routes/public_share.py) — one ancestor-walk,
-    never forked, so the owner's read and the anonymous read cannot drift. Null when
+    never forked, so the member's read and the anonymous read cannot drift. Null when
     the doc has its own row (own row wins) or no covering share anywhere. The Access
     summary needs it so it never says "Not shared" for a document anonymously
     readable via a parent.
@@ -223,7 +218,9 @@ async def list_shares(
         {"did": document_id, "pid": project_id},
     )
     shares = [serialize_record(r, "share_id") for r in (rows or [])]
+    names = await user_names(db, {s["created_by"] for s in shares if s.get("created_by")})
     for share in shares:
+        share["created_by_name"] = names.get(share.get("created_by")) or None
         share["allow_comments"] = bool(share.get("allow_comments"))
         share["expires_on"] = share.get("expires_on")
 
@@ -238,17 +235,17 @@ async def update_share(
     user: dict = Depends(get_current_user),
     db: AsyncSurreal = Depends(get_db),
 ):
-    """Owner-only: atomically change a share's scope (doc ↔ subtree), its
+    """Full-access: atomically change a share's scope (doc ↔ subtree), its
     allow_comments flag and/or its end date; an omitted field is left as it is.
 
     WHY one UPDATE, not revoke-then-create: revoke+create is non-atomic — a
-    failure between them leaves the document silently unshared while the owner
-    believes they only widened the scope. A single owner-gated UPDATE keeps the
+    failure between them leaves the document silently unshared while the member
+    believes they only widened the scope. A single gated UPDATE keeps the
     row's created_at / created_by audit trail and the canonical /docs/<id> URL
     (the link people already hold never changes on a scope change).
 
-    INVARIANT(security): owner-only, enforced by require_project_owner.
-    Why: the UI hides the control for non-owners too, but hiding is not
+    INVARIANT(security): full access only, enforced by require_project_full.
+    Why: the UI hides the control from everyone else too, but hiding is not
     enforcement — the API is the authority (CLAUDE.md).
     """
     sets = {k: v for k, v in (("scope", body.scope), ("allow_comments", body.allow_comments))
@@ -266,10 +263,8 @@ async def update_share(
     # oracle, and an ended row cannot come back beside a newer one.
     if not rows:
         raise HTTPException(status_code=404, detail="Share not found")
-    project = await guard_row(
-        "projects", rows[0]["project_id"], not_found="Share not found",
-    )
-    await require_project_owner(project, user)
+    await guard_row("projects", rows[0]["project_id"], not_found="Share not found")
+    await require_project_full(rows[0]["project_id"], user)
     if "expires_on" in body.model_fields_set:
         sets |= await _expiry_columns(body.expires_on, user)
     assignments = build_set_clause(sets, none_as_NONE=True)
@@ -287,12 +282,11 @@ async def update_share(
 
 @router.delete("/api/shares/{share_id}")
 async def delete_share(share_id: str, user: dict = Depends(get_current_user), db: AsyncSurreal = Depends(get_db)):
-    """Owner-only: revoke (soft-delete) a share by id.
+    """Full-access: revoke (soft-delete) a share by id.
 
-    The share row carries its own `project_id`; we re-fetch the project and
-    re-apply the owner guard so the deleter must own the share's project (not
-    just any project). Uniform 404 on missing / already-deleted / cross-project
-    rows — no existence oracle for anonymous tokens.
+    The share row carries its own `project_id`; the guard runs against THAT
+    project, so the deleter needs full access to it (not just to any project).
+    404 for a missing row and for a caller with no access to its project.
     """
     rows = await db.query(
         "SELECT project_id FROM document_shares WHERE id = type::record('document_shares', $id)",
@@ -300,10 +294,8 @@ async def delete_share(share_id: str, user: dict = Depends(get_current_user), db
     )
     if not rows:
         raise HTTPException(status_code=404, detail="Share not found")
-    project = await guard_row(
-        "projects", rows[0]["project_id"], not_found="Share not found",
-    )
-    await require_project_owner(project, user)
+    await guard_row("projects", rows[0]["project_id"], not_found="Share not found")
+    await require_project_full(rows[0]["project_id"], user)
     await db.query(
         "UPDATE type::record('document_shares', $id) SET deleted_at = time::now() "
         "WHERE deleted_at IS NONE",

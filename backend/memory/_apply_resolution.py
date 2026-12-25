@@ -20,6 +20,7 @@ from typing import NamedTuple
 
 from agent import collab_writes, doc_state
 from fastapi import HTTPException
+from titles import shorten_title
 
 from db import fetch_one, get_db
 from memory.facts import (
@@ -223,7 +224,7 @@ async def _persist_mem(doc_id: str, mem: dict, *, title: str | None = None) -> N
     if title is not None:
         await db.query(
             "UPDATE type::record('documents', $id) SET mem = $mem, title = $title",
-            {"id": doc_id, "mem": mem, "title": title},
+            {"id": doc_id, "mem": mem, "title": shorten_title(title)},
         )
     else:
         await db.query(

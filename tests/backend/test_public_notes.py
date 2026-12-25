@@ -106,7 +106,7 @@ async def test_readonly_member_cannot_create_note_commentator_can(
 
 
 @pytest.mark.asyncio
-async def test_allow_comments_defaults_off_and_only_the_owner_toggles_it(
+async def test_allow_comments_defaults_off_and_a_commentator_cannot_toggle_it(
     client, admin_user, regular_user, project_with_doc,
 ):
     pid, _, _ = project_with_doc
@@ -122,7 +122,7 @@ async def test_allow_comments_defaults_off_and_only_the_owner_toggles_it(
     )
     assert listed.json()["shares"][0]["allow_comments"] is False
 
-    await _grant(pid, uid, "full")
+    await _grant(pid, uid, "commentator")
     resp = await client.patch(
         f"/api/shares/{share_id}", json={"allow_comments": True}, cookies={"lore_session": token},
     )

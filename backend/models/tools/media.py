@@ -21,7 +21,7 @@ class ToolImportFile(BaseModel):
     # ARCH: ONE tool for documents and references, discriminated by
     # `node_type`. Boundary: "text I authored" → create_document; "bytes I am
     # importing" → import_file. `_import_document`'s internal `content` /
-    # `content_base64` parameters serve sandbox files (`_resolve_sandbox_path`),
+    # `data` parameters serve sandbox files (`_resolve_sandbox_path`),
     # never the model — a model cannot emit multi-MB base64 into a tool call.
 
     # Exactly one input form: `sandbox_path` (a workspace file, console-only) OR

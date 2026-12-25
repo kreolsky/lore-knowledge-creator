@@ -11,6 +11,7 @@ from api_key_auth import agent_author_name
 from artifacts import ARTIFACT_MEDIA_TYPE, assert_artifact_creatable
 from documents.service import assert_parent_valid
 from fastapi import Depends, HTTPException
+from titles import refuse_long_title
 
 from models import ToolCreateDocument
 from routes.tool_api._common import (
@@ -29,6 +30,10 @@ async def tool_create_document(
     body: ToolCreateDocument, ctx: dict = Depends(get_agent_context),
 ):
     user = ctx["user"]
+    refuse_long_title(
+        body.title.strip(), action="create_document", target=body.parent_id,
+        remedy="Nothing was created. Send a short name in title and the text in content.",
+    )
     # No early access check here: the ONE full-access gate runs inside
     # _apply_create_document_direct / _apply_create_reference_direct (the
     # shared primitives skills.py also calls). A non-full principal with an

@@ -22,6 +22,7 @@ import { emit } from '../events';
 import { useEvent } from '../hooks/useEvent';
 import { ancestorIds } from '../utils/document-hierarchy';
 import { isArtifactDoc } from '../utils/artifact';
+import { refuseLongTitle } from '../utils/title-limit';
 import { Button, InlineRenameInput } from './ui';
 import { DocumentTreeNode } from '../types';
 import { useTranslation } from '../i18n';
@@ -121,7 +122,7 @@ const DocumentTreeItem = memo(function DocumentTreeItem({
     const trimmed = renameValue.trim();
     if (!trimmed) { setIsRenaming(false); return; }
     if (trimmed === doc.title) { setIsRenaming(false); return; }
-    if (useAppStore.getState().accessLevel !== 'full') return;
+    if (useAppStore.getState().accessLevel !== 'full' || refuseLongTitle(trimmed, doc.document_id)) return;
     try {
       const updatedDoc = await apiClient.patch(`/documents/${doc.document_id}`, { title: trimmed });
       const { setDocuments, setCurrentDocument, documents } = useAppStore.getState();

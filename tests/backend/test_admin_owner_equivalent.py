@@ -5,7 +5,7 @@ Covers:
   call (the live-membership re-check).
 - admin elevation in get_project_access / get_document_access, the
   is_project_root predicate.
-- the owner surface (members/invites/shares) opens to admin-members via
+- the owner surface (members/invites) opens to admin-members via
   require_project_owner.
 - note-chat moderation — admin-member is root.
 - the is_owner_like payload flag + truthful my_access in every project payload.
@@ -205,21 +205,6 @@ async def test_full_nonowner_forbidden_on_every_owner_route(client, test_db, ao_
         assert r.status_code == 403
         r = await client.delete(
             f"/api/projects/{w['pid']}/invites?email=x@y.com", cookies=c)
-        assert r.status_code == 403
-        # shares mint / scope-update / revoke (owner mints the row first)
-        r = await client.post(
-            f"/api/projects/{w['pid']}/documents/{w['did']}/shares",
-            json={"scope": "doc"},
-            cookies={"lore_session": w["owner_tok"]},
-        )
-        share_id = r.json()["share_id"]
-        r = await client.post(
-            f"/api/projects/{w['pid']}/documents/{w['did']}/shares",
-            json={"scope": "doc"}, cookies=c)
-        assert r.status_code == 403
-        r = await client.patch(f"/api/shares/{share_id}", json={"scope": "subtree"}, cookies=c)
-        assert r.status_code == 403
-        r = await client.delete(f"/api/shares/{share_id}", cookies=c)
         assert r.status_code == 403
     finally:
         await _revoke(pm)

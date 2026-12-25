@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 
 from chat_sessions.recall import schedule_chat_index
-from embedding_coverage import LIVE_PROJECTS_SQL, chunkable_candidates
+from embedding_coverage import LIVE_PROJECTS_SQL, documents_missing_embed
 from fastapi import APIRouter, Body, Depends
 from pydantic import BaseModel
 from surrealdb import AsyncSurreal
@@ -22,7 +22,7 @@ router = APIRouter(prefix="/api/admin/embeddings", tags=["admin-embeddings"])
 
 
 # ARCH: every stats numerator is derived from ONE population — embedding_coverage
-# .chunkable_candidates, the same list /embed-missing and the hourly sweep enqueue
+# .documents_missing_embed, the same list /embed-missing and the hourly sweep enqueue
 # from — never from its own COUNT query. Why: a subset-by-construction is the only
 # thing that keeps these numbers non-negative AND drainable. Two defects came from
 # a second predicate here: refs_total filtered media_type = 'markdown' while the
@@ -42,7 +42,7 @@ async def get_stats(_: dict = Depends(require_admin), db: AsyncSurreal = Depends
     # check reported an embed-only document as "stale: 1" while /embed-missing,
     # correctly, enqueued 0 — a red number nothing could ever drain (seen on dev: a
     # 198-char doc of three ref nodes, a four-image doc on a NONE-model chunk).
-    candidates = await chunkable_candidates(db)
+    candidates = await documents_missing_embed(db)
 
     # WHY: counted live, never a constant — this field was hardcoded to 0, so 35
     # documents sat embedding_status='failed' with zero chunks, invisible to AI chat
@@ -102,7 +102,7 @@ class EmbedMissingRequest(BaseModel):
 
 
 async def _documents_needing_embed(db, project_id: str | None) -> list[dict]:
-    """`{id, project_id}` per document with NO chunks, a FAILED last embed, or
+    """The document rows with NO chunks, a FAILED last embed, or
     chunks on a stale/unknown model (the post-swap drain population).
 
     # ARCH: three populations, not one — never embedded (no chunks),
@@ -124,8 +124,6 @@ async def _documents_needing_embed(db, project_id: str | None) -> list[dict]:
     # INVARIANT(perf) hoist of the chunk-membership lookup, which took this
     # endpoint's query to 195s on the dev corpus.
     """
-    from embedding_coverage import documents_missing_embed
-
     return await documents_missing_embed(db, project_id)
 
 

@@ -78,7 +78,7 @@ async def _still_embeddable(db, document_id: str) -> bool:
     parent = await _fetch_reembed_parent(db, document_id)
     if parent is None:
         return False
-    # WHY a thread: chunking a large document is pure CPU, see chunkable_candidates.
+    # WHY a thread: chunking a large document is pure CPU, see embedding_coverage._chunkable_ids.
     return bool(await asyncio.to_thread(
         chunk_markdown, parent.get("content") or "", **await _chunk_limits()))
 

@@ -212,8 +212,8 @@ async def is_project_root(project: dict, user: dict) -> bool:
     # ARCH: the member row is the
     # explicit act of joining a project — project administration follows the
     # join, not the instance role. So an admin edits documents on a public
-    # project (public branch → 'full') but cannot invite members or mint share
-    # links there: the owner surface requires the row, `full` write does not.
+    # project (public branch → 'full') but cannot invite members
+    # there: the owner surface requires the row, `full` write does not.
     """
     if not project:
         return False
@@ -455,27 +455,10 @@ async def require_project_owner(project: dict, user: dict) -> None:
     # collaborators. The member row is the explicit act of joining a project —
     # project administration follows the join, not the instance role, so an
     # admin without a row gets `full` write on a public project but no owner
-    # surface (invite/change/remove members, share links).
+    # surface (invite/change/remove members).
     """
     if not await is_project_root(project, user):
         raise HTTPException(status_code=403, detail="Only the project owner can manage access")
-
-
-async def ensure_owner_for_doc(project_id: str, document_id: str, user: dict) -> dict:
-    """Fetch the project (404 if missing), enforce the owner gate, validate the
-    doc belongs to this project (uniform 404 — no existence oracle). Returns project.
-
-    Used by the document-shares routes: the owner guard plus the cross-project
-    check in one place.
-    """
-    project = await fetch_one("projects", project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-    await require_project_owner(project, user)
-    doc = await fetch_one("documents", document_id)
-    if not doc or doc.get("deleted_at") or doc.get("project_id") != project_id:
-        raise HTTPException(status_code=404, detail="Document not found")
-    return project
 
 
 # ─── Email lookup helper ────────────────────────────────────────────────────

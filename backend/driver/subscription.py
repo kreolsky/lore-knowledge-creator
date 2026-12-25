@@ -299,6 +299,7 @@ class _Subscription:
                 await chat_recall.schedule_chat_index(
                     turn.user_id, turn.project_id,
                     turn_end_msg_id=projection.assistant_msg_id,
+                    chat_id=self.lore_session_id,
                 )
             if projection.context_usage:
                 try:

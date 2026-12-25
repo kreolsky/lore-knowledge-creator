@@ -17,6 +17,7 @@
 
 import asyncio
 
+from chat_sessions.recall import schedule_chat_index
 from surrealdb import AsyncSurreal
 from vector_purge import schedule_document_purge
 
@@ -54,17 +55,26 @@ async def _cascade_cleanup_document(db: AsyncSurreal, document_id: str) -> list[
         idempotent=True,
     )
     chat_ids_task = db.query(
-        "SELECT VALUE meta::id(id) FROM chat_sessions WHERE document_id = $did AND deleted_at IS NONE",
+        "SELECT meta::id(id) AS id, user_id, project_id, is_note FROM chat_sessions "
+        "WHERE document_id = $did AND deleted_at IS NONE",
         {"did": document_id},
         idempotent=True,
     )
 
-    ref_doc_id_rows, chat_id_rows = await asyncio.gather(
+    ref_doc_id_rows, chat_rows = await asyncio.gather(
         ref_doc_ids_task, chat_ids_task,
     )
 
     ref_doc_ids = [str(rid) for rid in (ref_doc_id_rows or []) if rid]
-    chat_ids = [str(cid) for cid in (chat_id_rows or []) if cid]
+    chat_rows = chat_rows or []
+    chat_ids = [str(c["id"]) for c in chat_rows]
+    if ref_doc_ids:
+        chat_rows = chat_rows + (await db.query(
+            "SELECT user_id, project_id, is_note FROM chat_sessions "
+            "WHERE document_id IN $rids AND deleted_at IS NONE",
+            {"rids": ref_doc_ids},
+            idempotent=True,
+        ) or [])
 
     # ─── Phase 2: concurrent writes ──────────────────────────────────────────
     write_tasks: list = [
@@ -112,6 +122,12 @@ async def _cascade_cleanup_document(db: AsyncSurreal, document_id: str) -> list[
         write_tasks.append(tombstone_many("chat_sessions", chat_ids))
 
     await asyncio.gather(*write_tasks)
+    # WHY: a turn end reconciles its own chat only, so without this post the text of
+    # the AI chats deleted here would stay in chat_chunks until the hourly sweep.
+    for user_id, project_id in sorted({
+        (c["user_id"], c["project_id"]) for c in chat_rows if c.get("is_note") is not True
+    }):
+        await schedule_chat_index(user_id, project_id)
     return ref_doc_ids
 
 

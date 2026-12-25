@@ -224,7 +224,7 @@ export function McpKeysSection() {
         className={`hover:bg-surface2 transition-colors duration-150 ${open ? 'bg-surface2' : 'bg-surface'}`}
       >
         <div className="py-2.5 px-3.5 flex items-center gap-3">
-          <IconButton size="sm" onClick={() => setExpanded(open ? null : server.id)}>
+          <IconButton onClick={() => setExpanded(open ? null : server.id)}>
             {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           </IconButton>
           <span className="text-sm font-medium font-mono text-text truncate">{server.name}</span>
@@ -244,7 +244,6 @@ export function McpKeysSection() {
           )}
           {deletable && (
             <IconButton
-              size="sm"
               danger
               filled={deleteArmedId === server.id}
               title={t('delete')}
@@ -252,14 +251,14 @@ export function McpKeysSection() {
               onMouseLeave={deleteArmed.disarm}
               disabled={saving}
             >
-              <Trash2 size={13} />
+              <Trash2 size={14} />
             </IconButton>
           )}
         </div>
         {server.title !== server.name && (
-          <p className="text-xs text-text-dim truncate pl-12 pr-3.5 pb-2 -mt-1">{server.title}</p>
+          <p className="text-xs text-text-dim truncate pl-14 pr-3.5 pb-2 -mt-1">{server.title}</p>
         )}
-        {alert && <p className="text-xs text-red truncate pl-12 pr-3.5 pb-2 -mt-1">{alert}</p>}
+        {alert && <p className="text-xs text-red truncate pl-14 pr-3.5 pb-2 -mt-1">{alert}</p>}
         {open && (
           <div className="border-t border-border py-2 px-3.5">
             {server.unavailable && <p className="text-xs text-red">{t('cabinetMcpUnavailable')}</p>}

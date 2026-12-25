@@ -51,7 +51,6 @@ function SkillArmedButton({ kind, onFire, disabled }: { kind: 'reset' | 'delete'
   const action = useArmedAction();
   return (
     <IconButton
-      size="sm"
       danger
       filled={action.armed}
       onClick={() => action.handleClick(onFire)}
@@ -111,7 +110,7 @@ function SkillFileRow({ skillName, path }: { skillName: string; path: string }) 
   };
   return (
     <li>
-      <Button variant="ghost" size="sm" onClick={() => void toggle()}>
+      <Button variant="ghost" onClick={() => void toggle()}>
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />} {path}
       </Button>
       {open && (
@@ -271,7 +270,7 @@ export function SkillsSection() {
             className={`hover:bg-surface2 transition-colors duration-150 ${expanded ? 'bg-surface2' : 'bg-surface'}`}
           >
             <div className="py-2.5 px-3.5 flex items-center gap-3">
-              <IconButton size="sm" onClick={() => (expanded ? closeEditor() : (setEditing(skill.name), setMsg(null)))}>
+              <IconButton onClick={() => (expanded ? closeEditor() : (setEditing(skill.name), setMsg(null)))}>
                 {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
               </IconButton>
               <span className={`text-sm font-medium truncate ${skill.enabled ? 'text-text' : 'text-text-dim'}`}>
@@ -296,7 +295,7 @@ export function SkillsSection() {
               />
             </div>
             {skill.files.length > 0 && (
-              <ul className="px-3.5 pb-2 pl-12 text-xs text-text-dim">
+              <ul className="px-3.5 pb-2 pl-14 text-xs text-text-dim">
                 {skill.files.map(path => <SkillFileRow key={path} skillName={skill.name} path={path} />)}
               </ul>
             )}

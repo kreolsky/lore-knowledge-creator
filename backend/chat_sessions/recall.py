@@ -27,11 +27,17 @@ CHAT_TOPICS_MORE_DEFER = timedelta(seconds=60)
 
 async def schedule_chat_index(
     user_id: str, project_id: str, turn_end_msg_id: str | None = None,
+    chat_id: str | None = None,
 ) -> None:
     """Post the (user, project) reconcile — the chat index AND the chat topics;
     a pending one absorbs this post. `turn_end_msg_id` (the turn-end caller
     only) also posts the deferred idle check, keyed by that assistant message
-    so turn ends never collapse onto each other.
+    so turn ends never collapse onto each other. `chat_id` (the turn end only)
+    narrows the index run to that chat; every other caller changes what other
+    chats' chunks owe and posts a full run.
+
+    WHY one job id for both: a scoped and a full run side by side would write the
+    same message's chunks twice, and nothing removes such duplicates.
 
     WHY: a failed post is logged, never raised — the caller is a user write
     that already succeeded, and the hourly sweeps reconcile whatever a lost
@@ -40,7 +46,8 @@ async def schedule_chat_index(
     if not user_id or not project_id:
         return
     await _post_reconcile("index_chat_messages", user_id, project_id,
-                          f"chat_index:{user_id}:{project_id}")
+                          f"chat_index:{user_id}:{project_id}",
+                          *([chat_id] if chat_id else []))
     await schedule_chat_topics(user_id, project_id)
     if turn_end_msg_id:
         await _post("chat_topics_idle_task", user_id, project_id,
@@ -110,16 +117,19 @@ async def take_topics_first(ctx: dict, user_id: str, project_id: str) -> set[str
     return {m.decode() if isinstance(m, bytes) else str(m) for m in members or ()}
 
 
-async def _post_reconcile(function_name: str, user_id: str, project_id: str, job_id: str) -> None:
+async def _post_reconcile(
+    function_name: str, user_id: str, project_id: str, job_id: str, *extra: str,
+) -> None:
     """Post a (user, project) reconcile; a post arq collapses leaves a rerun flag.
 
     INVARIANT(security): a reconcile post is never lost to a RUNNING reconcile
     of the same pair. Why: arq holds the job id until the run finishes, so the
     post a «Не запоминать» toggle makes mid-run would collapse, and the hidden
     chat's toc / chunks would outlive the toggle until the hourly sweep. The
-    running task consumes the flag (`take_rerun`) and passes again.
+    running task consumes the flag (`take_rerun`) and passes again, over the
+    whole pair even when it started scoped to one chat.
     """
-    if await _post(function_name, user_id, project_id, job_id=job_id):
+    if await _post(function_name, user_id, project_id, *extra, job_id=job_id):
         return
     try:
         pool = await jobs_pool.get_arq_pool()
@@ -131,8 +141,8 @@ async def _post_reconcile(function_name: str, user_id: str, project_id: str, job
 
 async def take_rerun(ctx: dict) -> bool:
     """Consume this job's rerun flag: True when a post collapsed onto it since
-    the last take. A reconcile takes it once at start (a post that collapsed
-    onto the PENDING job is covered by this run) and after every pass. A call
+    the last take, or a run left work behind (`leave_rerun`). A reconcile takes it
+    once at start (a post that collapsed onto the PENDING job) and after every pass. A call
     outside arq (no job id) holds no job a post could collapse onto: False."""
     job_id = ctx.get("job_id")
     if not job_id:
@@ -140,11 +150,22 @@ async def take_rerun(ctx: dict) -> bool:
     return bool(await ctx["redis"].getdel(_rerun_key(job_id)))
 
 
-async def _post(function_name: str, user_id: str, project_id: str, **opts) -> bool:
+async def leave_rerun(ctx: dict) -> None:
+    """Flag this job's next run as owing a full pass (a no-op outside arq)."""
+    job_id = ctx.get("job_id")
+    if not job_id:
+        return
+    try:
+        await ctx["redis"].set(_rerun_key(job_id), 1, ex=3600)
+    except Exception:
+        logger.warning("rerun flag failed job=%s", job_id, exc_info=True)
+
+
+async def _post(function_name: str, user_id: str, project_id: str, *extra: str, **opts) -> bool:
     """Post a job; True when it landed or failed (nothing a rerun flag can add),
     False when arq collapsed it onto an existing job of the same id."""
     try:
-        return await jobs_pool.enqueue(function_name, user_id, project_id, **opts) is not None
+        return await jobs_pool.enqueue(function_name, user_id, project_id, *extra, **opts) is not None
     except Exception:
         logger.warning("%s enqueue failed user=%s project=%s",
                        function_name, user_id, project_id, exc_info=True)

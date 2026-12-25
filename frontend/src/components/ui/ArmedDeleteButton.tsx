@@ -6,7 +6,7 @@ import { useTranslation } from '../../i18n';
 
 const ICON_SIZE = { sm: 12, md: 14 } as const;
 
-export function ArmedDeleteButton({ onFire, disabled, title, size = 'sm' }: {
+export function ArmedDeleteButton({ onFire, disabled, title, size = 'md' }: {
   onFire: () => void;
   disabled?: boolean;
   title?: string;

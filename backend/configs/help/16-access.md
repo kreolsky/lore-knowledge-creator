@@ -12,7 +12,7 @@ Access changes reach open documents at once: a person whose access was revoked l
 
 ## Project root
 
-A project root is the owner, or a member who joined the project (has a member row) and is either an instance administrator or the moderator of the owner's group. A root manages members and invitations, public links, keys on the index document, and moderates notes; such an elevated member also gets full access to the project regardless of their row's role. The moderator of a different group is not a root.
+A project root is the owner, or a member who joined the project (has a member row) and is either an instance administrator or the moderator of the owner's group. A root manages members and invitations, keys on the index document, and moderates notes; such an elevated member also gets full access to the project regardless of their row's role. The moderator of a different group is not a root.
 
 ## Group access
 
@@ -25,7 +25,7 @@ A person's effective access is the highest of their own member row and every gro
 
 ## Public link
 
-In the "Access" tab, "General access" section, you can publish a document by an anonymous link: anyone can read it, even without an account. The "Include subtree" option publishes all nested documents too. If a document is already published through its parent, you will see that.
+In the "Access" tab, "General access" section, anyone with full access to the project can publish a document by an anonymous link: anyone can read it, even without an account. Everyone with full access can also change or revoke a link another member opened; the section shows who opened it, and the tree marks published documents in orange. A link keeps working after its author leaves the project. The "Include subtree" option publishes all nested documents too. If a document is already published through its parent, you will see that.
 
 A published link pasted into a messenger (Telegram, WhatsApp, Slack, Discord, VK and others) unfolds into a card: the document's title, the start of its text and its first picture that the link can show (otherwise the Lore picture). An unpublished or deleted document gives a plain "Lore" card that reveals nothing about it. Messengers cache cards, so an already sent link updates only when the messenger asks again.
 
