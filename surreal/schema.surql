@@ -908,10 +908,13 @@ DEFINE FIELD IF NOT EXISTS kind            ON doc_chunks TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS model           ON doc_chunks TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS updated_at      ON doc_chunks TYPE datetime DEFAULT time::now();
 DEFINE INDEX IF NOT EXISTS doc_chunks_doc_idx  ON doc_chunks FIELDS document_id;
-DEFINE INDEX IF NOT EXISTS doc_chunks_proj_idx ON doc_chunks FIELDS project_id;
+-- WHY (project_id, kind) and no index on project_id alone: the prefix serves every read
+-- by project, and the pair lets retrieval count one kind and read its few rows directly.
+DEFINE INDEX IF NOT EXISTS doc_chunks_proj_kind_idx ON doc_chunks FIELDS project_id, kind;
 -- Vector index for retrieval's per-kind KNN (retrieval._kind_chunk_query): the
 -- KNN operator shares the WHERE with project_id/kind/model, and v4's KnnScan
--- pre-filters through doc_chunks_proj_idx, so the search walks one project.
+-- pre-filters through doc_chunks_proj_kind_idx. A kind with few rows skips this index:
+-- the walk would visit most of the project before finding them.
 -- WHY no CONCURRENTLY (unlike the FULLTEXT indexes): a KNN against a `building`
 -- HNSW index silently returns wrong rows (surrealdb#7543). Built blocking inside
 -- apply_schema, before the app serves, no query can meet a half-built index; the

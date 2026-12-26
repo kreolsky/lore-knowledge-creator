@@ -48,8 +48,18 @@ interface RunSegment {
  * `steering` in the parent; here they are the task rows). */
 const SILENT_KINDS = new Set(['turn-process', 'turn-tail', 'context']);
 
+/** A message the parent agent sent the child. dsh publishes its delegation
+ * prompt as a `turn-trigger` node with an `agent-message` source; logs of
+ * older dsh versions hold it as a `user` node. Any other trigger (a settled
+ * grandchild) is not a task. */
+function isTaskNode(node: ConversationVM): boolean {
+  if (node.kind === 'user' || node.kind === 'steering') return true;
+  const source = (node.data as { source?: { kind?: unknown } } | null | undefined)?.source;
+  return node.kind === 'turn-trigger' && source?.kind === 'agent-message';
+}
+
 /**
- * Split the run at its task rows: a `user`/`steering` node stands alone and
+ * Split the run at its task rows: a task node stands alone and
  * everything after it is that turn's work. dsh's process groups never span a
  * user message (it opens a turn), so each segment folds exactly as it did
  * whole.
@@ -57,7 +67,7 @@ const SILENT_KINDS = new Set(['turn-process', 'turn-tail', 'context']);
 function splitRun(conversation: readonly ConversationVM[]): RunSegment[] {
   const out: RunSegment[] = [];
   for (const node of conversation) {
-    if (node.kind === 'user' || node.kind === 'steering') {
+    if (isTaskNode(node)) {
       out.push({ task: node, nodes: [] });
       continue;
     }
@@ -75,9 +85,14 @@ function hasRunContent(segments: readonly RunSegment[]): boolean {
   return segments.some(s => s.task !== undefined || s.nodes.some(n => !SILENT_KINDS.has(n.kind)));
 }
 
-/** The text of a task row (the `user` node's data: dsh's message with its
+/** The text blocks dsh wraps around a parent's prompt for the model
+ * (continuation-messages.ts createAgentMessage, withResultDeliveryGuidance). */
+const DSH_SENDER_LINE = /^Agent \S+ sent a message: $/;
+const DSH_DELIVERY_GUIDANCE = 'Your final answer is delivered automatically if your parent';
+
+/** The text of a task row (the node's data: dsh's message with its
  * ContentBlock[] `content` — the text blocks; an image block has no row
- * here). */
+ * here), without dsh's own wrapping of an agent's message. */
 function taskText(data: unknown): string {
   const content = (typeof data === 'object' && data !== null
     ? (data as { content?: unknown }).content
@@ -88,6 +103,10 @@ function taskText(data: unknown): string {
     if (typeof block === 'object' && block !== null && (block as { type?: unknown }).type === 'text') {
       parts.push(String((block as { text?: unknown }).text ?? ''));
     }
+  }
+  if ((data as { source?: { kind?: unknown } }).source?.kind === 'agent-message') {
+    if (DSH_SENDER_LINE.test(parts[0] ?? '')) parts.shift();
+    if (parts[parts.length - 1]?.startsWith(DSH_DELIVERY_GUIDANCE)) parts.pop();
   }
   return parts.join('\n\n');
 }

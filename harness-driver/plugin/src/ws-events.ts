@@ -269,6 +269,9 @@ export interface EventsChannel {
    * replayed). Ordering contract: call from a 'watch'-phase sink to land the
    * frame BEFORE the same event's mapped frames (the wire order). */
   push(dshId: string, frame: Record<string, unknown>): void
+  /** Heartbeat the driving session of a working descendant (throttled); a
+   * no-op for a driving session itself. */
+  beatRoot(session: unknown): void
 }
 
 /** Wire `/ws/events` onto the existing server — see the module doc. */
@@ -356,21 +359,25 @@ export function attachEventsChannel(opts: EventsChannelOpts): EventsChannel {
 
   const childActivity = newChildActivityState()
 
+  // WHY: dsh writes nothing to a parent's log while its subagents run, so
+  // the backend's silence budget would kill a parent whose children are
+  // working. A descendant's log event OR live stream chunk heartbeats its
+  // ROOT's subscribers — unsequenced, no payload (the child's own frames still
+  // emit nothing, map.ts ARCH); a child that does neither stops the heartbeat,
+  // so a hung child is still caught by the grace. The chunks count because the
+  // log gets a model step only once it settles: one long answer is silent there.
+  const beatRoot = (session: unknown): void => {
+    const root = childActivityRoot(session, childActivity, Date.now())
+    if (root === null) return
+    for (const [client, subs] of clients) {
+      if (subs.has(root)) deliver(client, root, [{ type: 'lore/child-activity' }])
+    }
+  }
+
   const offTap = tap.subscribe((session, ev) => {
     const sid = String((session as { id?: unknown })?.id ?? '')
     if (!sid) return
-    // WHY: dsh writes nothing to a parent's log while its subagents run, so
-    // the backend's silence budget would kill a parent whose children are
-    // working. A descendant's event heartbeats its ROOT's subscribers —
-    // unsequenced, no payload (the child's own frames still emit nothing,
-    // map.ts ARCH); a child that stops logging stops the heartbeat, so a hung
-    // child is still caught by the grace.
-    const root = childActivityRoot(session, childActivity, Date.now())
-    if (root !== null) {
-      for (const [client, subs] of clients) {
-        if (subs.has(root)) deliver(client, root, [{ type: 'lore/child-activity' }])
-      }
-    }
+    beatRoot(session)
     // Deleting during iteration is this Map's own supported mutation.
     for (const [client, subs] of clients) {
       const state = subs.get(sid)
@@ -381,6 +388,7 @@ export function attachEventsChannel(opts: EventsChannelOpts): EventsChannel {
   }, 'relay')
 
   return {
+    beatRoot,
     push(dshId: string, frame: Record<string, unknown>) {
       for (const [client, subs] of clients) {
         if (!subs.has(dshId)) continue
@@ -408,16 +416,17 @@ export function attachEventsChannel(opts: EventsChannelOpts): EventsChannel {
  * registers this on ctx.on beside the session/event tap; a child (subagent)
  * session's publications address no subscriber (the backend subscribes to
  * driving sessions only) and so emit nothing, the same silence map.ts gives
- * child LOG events.
+ * child LOG events — they only heartbeat the root (`beatRoot`).
  */
 export function relayAssistantStream(
   channel: EventsChannel,
   baselines: SessionStreamBaselines,
 ): (payload: { agent: unknown; frame: unknown }) => void {
   return ({ agent, frame }) => {
-    const sid = String(
-      (agent as { session?: { id?: unknown } } | null | undefined)?.session?.id ?? '')
+    const session = (agent as { session?: { id?: unknown } } | null | undefined)?.session
+    const sid = String(session?.id ?? '')
     if (!sid) return
+    channel.beatRoot(session)
     baselines.accept(sid, frame)
     channel.push(sid, { type: 'dsh_stream', frame })
   }

@@ -45,6 +45,9 @@ from migrations.migrate_chat_recall_max_drop import _migrate_chat_recall_max_dro
 from migrations.migrate_chat_tocs_per_exchange_hash import (
     _migrate_chat_tocs_per_exchange_hash,
 )
+from migrations.migrate_doc_chunks_proj_idx_drop import (
+    _migrate_doc_chunks_proj_idx_drop,
+)
 from migrations.migrate_edge_kinds_backfill import _migrate_edge_kinds_backfill
 from migrations.migrate_knowledge_into_rules import _migrate_knowledge_into_rules
 from migrations.migrate_origin_persona_backfill import _migrate_origin_persona_backfill
@@ -126,6 +129,9 @@ _MIGRATIONS: list[tuple[str, MigrationFn]] = [
     # users.agent_defaults.chat_recall_max: the stored value, the field and its two
     # admin rows. No dependency.
     ("chat_recall_max_drop", _migrate_chat_recall_max_drop),
+    # doc_chunks_proj_idx: replaced by doc_chunks_proj_kind_idx, which apply_schema
+    # has already built by the time this runs. No other dependency.
+    ("doc_chunks_proj_idx_drop", _migrate_doc_chunks_proj_idx_drop),
 ]
 
 

@@ -9,6 +9,7 @@ mocked-DB unit path (previously E2E-only via the subtree-narrow suite).
 
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from helpers import dim_vec
 
 import config
@@ -31,6 +32,21 @@ def _meta(title: str = "T", *, is_reference: bool = False, is_memory: bool = Fal
 # ─── _fetch_relevant_chunks (per-kind queries, scope pushdown) ───────────────
 
 
+def _counted_db(**kw) -> AsyncMock:
+    """A db with rows of every kind: the per-kind count is answered here, every other
+    statement goes to `db.chunk_query` (an AsyncMock built from `kw`)."""
+    db = AsyncMock()
+    db.chunk_query = AsyncMock(**kw)
+
+    async def query(sql, params=None):
+        if sql.startswith("SELECT count()"):
+            return [{"c": 1}]
+        return await db.chunk_query(sql, params)
+
+    db.query = query
+    return db
+
+
 class TestFetchRelevantChunks:
     """One query per SWITCHED-ON kind — the F2 fix. The old single project-wide
     fetch spent one summed LIMIT on whichever kinds happened to rank highest,
@@ -49,58 +65,52 @@ class TestFetchRelevantChunks:
         return _fetch_relevant_chunks(db, "p1", [0.1, 0.2], **kw)
 
     async def test_one_query_per_switched_on_kind(self):
-        db = AsyncMock()
-        db.query = AsyncMock(side_effect=[[], [], []])
+        db = _counted_db(side_effect=[[], [], []])
         await self._fetch(db)
-        assert db.query.call_count == 3
-        kinds = [c.args[1]["kind"] for c in db.query.call_args_list]
+        assert db.chunk_query.call_count == 3
+        kinds = [c.args[1]["kind"] for c in db.chunk_query.call_args_list]
         assert kinds == ["document", "reference", "memory"]
-        for call in db.query.call_args_list:
+        for call in db.chunk_query.call_args_list:
             assert "kind = $kind" in call.args[0]
 
     async def test_memory_only_runs_the_single_memory_query(self):
-        db = AsyncMock()
-        db.query = AsyncMock(return_value=[_row("f1", 0.9)])
+        db = _counted_db(return_value=[_row("f1", 0.9)])
         rows = await self._fetch(db, include_documents=False,
                                  include_references=False)
         assert [r["document_id"] for r in rows] == ["f1"]
-        assert db.query.call_count == 1
-        sql, params = db.query.call_args.args
+        assert db.chunk_query.call_count == 1
+        sql, params = db.chunk_query.call_args.args
         assert params["kind"] == "memory"
 
     async def test_limit_is_per_kind_not_summed(self):
-        db = AsyncMock()
-        db.query = AsyncMock(side_effect=[[], [], []])
+        db = _counted_db(side_effect=[[], [], []])
         await self._fetch(db)
         quotas = [(c.args[1]["kind"], c.args[1]["top_k"])
-                  for c in db.query.call_args_list]
+                  for c in db.chunk_query.call_args_list]
         assert quotas == [("document", 5), ("reference", 4), ("memory", 3)]
 
     async def test_dim_is_the_query_vector_length(self):
-        db = AsyncMock()
-        db.query = AsyncMock(side_effect=[[], [], []])
+        db = _counted_db(side_effect=[[], [], []])
         await self._fetch(db, include_documents=False, include_references=False,
                           top_k_mem=2)
-        _sql, params = db.query.call_args.args
+        _sql, params = db.chunk_query.call_args.args
         assert params["dim"] == 2
-        assert "array::len(embedding) = $dim" in db.query.call_args.args[0]
+        assert "array::len(embedding) = $dim" in db.chunk_query.call_args.args[0]
 
     async def test_stale_model_predicate_excludes_known_stale_only(self):
         """(model = $model OR model IS NONE): NONE is 'unknown, pre-column'
         provenance and stays searchable through the post-swap drain; a row
         stamped with ANOTHER model is KNOWN-stale and never fetched."""
-        db = AsyncMock()
-        db.query = AsyncMock(side_effect=[[], [], []])
+        db = _counted_db(side_effect=[[], [], []])
         await self._fetch(db)
-        sql, params = db.query.call_args.args
+        sql, params = db.chunk_query.call_args.args
         assert "(model = $model OR model IS NONE)" in sql
         assert params["model"], "the current model must ride the params"
 
     async def test_no_narrow_no_scope_clause_on_any_kind_query(self):
-        db = AsyncMock()
-        db.query = AsyncMock(side_effect=[[], [], []])
+        db = _counted_db(side_effect=[[], [], []])
         await self._fetch(db)
-        for call in db.query.call_args_list:
+        for call in db.chunk_query.call_args_list:
             assert "allowed_docs" not in call.args[0]
             assert "allowed_facts" not in call.args[0]
 
@@ -109,8 +119,7 @@ class TestFetchRelevantChunks:
         IS a documents row); MEMORY scopes by placement ($allowed_facts): the
         refs join, the chats join, then the per-kind chunk queries. The old
         OR-of-both clause made every kind's query carry both lists."""
-        db = AsyncMock()
-        db.query = AsyncMock(side_effect=[
+        db = _counted_db(side_effect=[
             ["ref1"],                                   # _allowed_fact_ids: refs
             [],                                         # _allowed_fact_ids: chats
             [{"id": "f1", "mem": {"provenance": {"sources": [
@@ -122,20 +131,20 @@ class TestFetchRelevantChunks:
         ])
         rows = await self._fetch(db, allowed_doc_ids={"d1"})
         assert [r["document_id"] for r in rows] == ["d1", "r1", "f1"]
-        chat_sql = db.query.call_args_list[1].args[0]
+        chat_sql = db.chunk_query.call_args_list[1].args[0]
         assert "FROM chat_sessions" in chat_sql
         assert "document_id IN $targets" in chat_sql
         doc_sql, ref_sql, mem_sql = (
-            c.args[0] for c in db.query.call_args_list[3:]
+            c.args[0] for c in db.chunk_query.call_args_list[3:]
         )
         for sql in (doc_sql, ref_sql):
             assert "document_id IN $allowed_docs" in sql
             assert "allowed_facts" not in sql
         assert "document_id IN $allowed_facts" in mem_sql
         assert "allowed_docs" not in mem_sql
-        mem_params = db.query.call_args_list[-1].args[1]
+        mem_params = db.chunk_query.call_args_list[-1].args[1]
         assert mem_params["allowed_facts"] == ["f1"]
-        assert db.query.call_args_list[3].args[1]["allowed_docs"] == ["d1"]
+        assert db.chunk_query.call_args_list[3].args[1]["allowed_docs"] == ["d1"]
 
 
 # ─── _fetch_relevant_chunks (model/dimension predicate over REAL rows) ───────
@@ -146,9 +155,11 @@ class TestFetchModelPredicateRealRows:
     NONE row survives the drain window. (A wrong-dimension row cannot be stored
     at all under the HNSW index — test_vector_index proves the write raises.)"""
 
+    @pytest.mark.parametrize("exact_kind_max", [0, 2000], ids=["knn", "exact"])
     async def test_stale_excluded_none_and_current_included(self,
                                                             project_with_doc,
-                                                            monkeypatch):
+                                                            monkeypatch,
+                                                            exact_kind_max):
         import settings as settings_mod
 
         import retrieval
@@ -181,15 +192,13 @@ class TestFetchModelPredicateRealRows:
         await chunk("retmodel-c-stale", doc_id, "row-stale", "other-model", dim_vec(1.0))
         await chunk("retmodel-c-current", doc_id, "row-current", current, dim_vec(1.0))
 
-        async def _embed(texts, **kwargs):
-            return [dim_vec(1.0) for _ in texts]
-
-        monkeypatch.setattr(retrieval, "embed_texts", _embed)
-        result = await retrieval.retrieve_context(
-            pid, "row", include_documents=True, include_references=False,
-            include_memory=False, top_k_docs=10, top_k_refs=10,
+        monkeypatch.setattr(retrieval, "EXACT_KIND_MAX", exact_kind_max)
+        rows = await retrieval._fetch_relevant_chunks(
+            db, pid, dim_vec(1.0), include_documents=True, include_references=False,
+            include_memory=False, top_k_docs=10, top_k_refs=10, top_k_mem=10,
+            allowed_doc_ids=None,
         )
-        snippets = [h.snippet for h in result.hits]
+        snippets = [r["content"] for r in rows]
         try:
             assert "row-none" in snippets, "a NONE-model row vanished from search"
             assert "row-current" in snippets, "a current-model row vanished from search"

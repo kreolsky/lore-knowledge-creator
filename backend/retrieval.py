@@ -33,7 +33,12 @@ from models import is_ref_row
 
 logger = logging.getLogger(__name__)
 
-
+# Up to this many rows of a kind in a project, the kind is ranked by exact cosine
+# instead of the HNSW walk.
+# WHY: the walk cannot stop until it has met enough rows of the kind, so a rare one, or
+# one far from the question, makes it visit most of the project (0.4-1 s on prod); exact
+# cost grows with the kind's own rows, and stays near 50 ms at 2000 (gray).
+EXACT_KIND_MAX = 2000
 
 
 @dataclass
@@ -303,11 +308,22 @@ async def _narrow_scope(
     )
 
 
+async def _count_kind_rows(db, project_id: str, kind: str) -> int:
+    """How many chunks of `kind` the project has, before any scope — an upper bound."""
+    counted = await db.query(
+        "SELECT count() AS c FROM doc_chunks "
+        "WHERE project_id = $pid AND kind = $kind GROUP ALL",
+        {"pid": project_id, "kind": kind},
+    )
+    return counted[0]["c"] if counted else 0
+
+
 async def _kind_chunk_query(
     db, project_id: str, query_vec: list[float], *,
     kind: str, top_k: int, model: str, scope: str, scope_params: dict,
 ) -> list[dict]:
-    """One kind's top-`top_k` chunks by cosine.
+    """One kind's top-`top_k` chunks by cosine: exact for a kind with few rows in the
+    project, through the vector index for a larger one, no search for an absent one.
 
     The model + dimension legs are the shared MODEL_DIM_GUARD_SQL fragment
     (embeddings.py — the ONE source of their WHY, shared with the memory
@@ -319,21 +335,31 @@ async def _kind_chunk_query(
     # Why deferred: archived means hidden from the LIST, not removed from the corpus;
     # whether it should also mean "don't cite" waits on the archive UX stabilizing.
     """
+    kind_rows = await _count_kind_rows(db, project_id, kind)
+    if not kind_rows:
+        return []
     # WHY the KNN operator in the SAME WHERE as the filters: v4 evaluates the
     # whole predicate inside the HNSW walk (KnnScan pre-filtered by
-    # doc_chunks_proj_idx), so the k nearest are k nearest OF THIS kind in
+    # doc_chunks_proj_kind_idx), so the k nearest are k nearest OF THIS kind in
     # THIS scope — a KNN in a subquery with the filters outside would starve a
     # selective kind exactly like the old post-LIMIT split. `score` stays the
     # exact cosine, so the cuts downstream read an unchanged scale.
     # WHY k/ef interpolated: the KNN operator's parser takes integer literals
     # only (`<|$k,$ef|>` is a parse error); int() keeps the splice a number.
+    knn = (
+        "" if kind_rows <= EXACT_KIND_MAX
+        else f"embedding <|{int(top_k)},{KNN_EF}|> $q AND "
+    )
+    # INVARIANT(security): the exact and the KNN form differ by the KNN operator alone — project,
+    # kind, model/dimension guard and scope are one shared text.
+    # Why: a filter present in one form only would make access or staleness depend on
+    # how many rows a project has.
     rows = await db.query(
         "SELECT meta::id(id) AS id, document_id, heading, content, "
         "offset_start, offset_end, content_version, "
         "vector::similarity::cosine(embedding, $q) AS score "
         "FROM doc_chunks "
-        f"WHERE embedding <|{int(top_k)},{KNN_EF}|> $q "
-        "AND project_id = $pid AND kind = $kind "
+        f"WHERE {knn}project_id = $pid AND kind = $kind "
         + MODEL_DIM_GUARD_SQL
         + scope
         + "ORDER BY score DESC LIMIT $top_k",
@@ -358,9 +384,7 @@ async def _fetch_relevant_chunks(
     # majority — memory-only search on a document-heavy project returned 2
     # facts at top_k=8 (gray, F2): raw chunks consumed the LIMIT before any
     # fact was seen. Filtering `kind` BEFORE the LIMIT gives each included kind
-    # its own full quota; `all` runs three scans of disjoint kinds (cosine
-    # work unchanged, the row filter triples — measured before considering a
-    # composite index).
+    # its own full quota; `all` runs three searches over disjoint kinds.
     # WHY: `allowed_doc_ids` (None = whole project) is a subtree narrow pushed
     # into the SQL, not a post-filter. A post-filter fetches top-k project-wide
     # first, so out-of-scope chunks consume the top-k slots before the in-scope

@@ -23,8 +23,9 @@ class TestRetrieveContext:
     @patch("retrieval.get_db", new_callable=AsyncMock)
     async def test_retrieve_per_kind_dropoff(self, mock_get_db, mock_embed):
         # One query PER KIND: the doc scan and the reference scan are separate
-        # statements (kind split happens in SQL, pre-LIMIT), then the parent-meta
-        # join. Per-kind drop-off still applies within each kind's hits.
+        # statements (kind split happens in SQL, pre-LIMIT), each after a count of the
+        # kind's rows, then the parent-meta join. Per-kind drop-off still applies
+        # within each kind's hits.
         mock_embed.return_value = [[0.5] * 128]
         doc_chunks = [
             {"id": "c1", "document_id": "d1", "heading": None, "content": "doc text",
@@ -42,7 +43,9 @@ class TestRetrieveContext:
             {"id": "ref2", "title": "Ref2", "is_reference": True, "content_version": 0},
         ]
         mock_db = AsyncMock()
-        mock_db.query = AsyncMock(side_effect=[doc_chunks, ref_chunks, parent_meta])
+        mock_db.query = AsyncMock(side_effect=[
+            [{"c": 1}], doc_chunks, [{"c": 2}], ref_chunks, parent_meta,
+        ])
         mock_get_db.return_value = mock_db
 
         result = await retrieve_context("proj1", "query", top_k_docs=8, top_k_refs=8, include_documents=True,

@@ -17,6 +17,7 @@ import { AlertTriangle, ArrowUpRight, Brain, FileText, ShieldAlert } from 'lucid
 import { ToolPlate } from '../../ToolPlate';
 import { ToolPresentation, asLorePresentation } from '../../ToolPresentation';
 import { MarkdownContent } from '../../MarkdownContent';
+import { hardLineBreaks } from '../../hard-line-breaks';
 import { VerdictCard } from '../../VerdictCard';
 import { HaltCard } from './halt-card';
 import { AgentStepIcon, genPhaseLabel } from './agent-steps';
@@ -83,7 +84,8 @@ function catalogedChild(block: Record<string, unknown>, catalog: readonly Subage
 }
 
 /** The one tool chip: a running call renders as the running plate, a settled
- * one as the call's name + args gist with the result's text inside. A settled
+ * one as the call's name + args gist with the result's text inside. A
+ * delegation call shows the prompt sent to the subagent instead. A settled
  * delegation call whose child the catalog holds gets an "open run" action in
  * the plate's footer (`onOpenRun`; absent — a child run's own view — the
  * plate stays as it is). */
@@ -102,6 +104,7 @@ function ToolCallNode({ data, isStreaming, selfOpening, onOpenRun }: {
     : String(block.name ?? 'tool');
   const child = settled && isSubagentDelegationTool(name) ? catalogedChild(block, catalog) : null;
   let gist = '';
+  let delegatedPrompt = '';
   const argsRaw = settled
     ? String((block.call as Record<string, unknown> | null)?.argsRaw ?? '')
     : String(block.argsRaw ?? '');
@@ -111,6 +114,8 @@ function ToolCallNode({ data, isStreaming, selfOpening, onOpenRun }: {
       gist = Object.entries(parsed as Record<string, unknown>)
         .map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
         .join(', ');
+      const prompt = (parsed as Record<string, unknown>).prompt;
+      if (isSubagentDelegationTool(name) && typeof prompt === 'string') delegatedPrompt = prompt;
     }
   } catch { gist = argsRaw; }
   const isError = settled && block.isError === true;
@@ -148,7 +153,11 @@ function ToolCallNode({ data, isStreaming, selfOpening, onOpenRun }: {
         </IconButton>
       ) : undefined}
     >
-      {presentation
+      {/* WHY no receipt under the prompt: the result only says the subagent
+          started, and its run opens from the header. A refused delegation has
+          no run, so its error stays. */}
+      {delegatedPrompt && <MarkdownContent content={hardLineBreaks(delegatedPrompt)} />}
+      {delegatedPrompt && !isError ? null : presentation
         ? <ToolPresentation presentation={presentation} raw={body} />
         : body
         ? <pre className="text-xs font-mono whitespace-pre-wrap break-words m-0">{body}</pre>

@@ -217,6 +217,23 @@ test("a child's event reaches the ROOT's subscriber as one lore/child-activity, 
   assert.deepEqual(socket.sent, [HEARTBEAT])
 })
 
+// TEST-WHY: recurring-regression — a child writing one answer longer than the backend's grace logs nothing meanwhile, and its parent's turn was killed.
+test("a child's live stream chunk heartbeats the ROOT's subscriber and relays no dsh_stream", () => {
+  const { server, channel } = channelFixture()
+  const socket = accept(server, FakeWss.last!)
+  socket.receive({ type: 'subscribe', session_id: 'dsh-9' })
+  socket.sent.length = 0
+
+  relayAssistantStream(channel, createSessionStreamBaselines())({
+    agent: { session: sessionOf('child-1', 'dsh-9') },
+    frame: {
+      type: 'chunk', attemptId: 'a1', revision: 1, index: 0, time: 5,
+      chunk: { type: 'text-delta', index: 0, text: 'hi' },
+    },
+  })
+  assert.deepEqual(socket.sent, [HEARTBEAT])
+})
+
 test('a grandchild resolves to the top driving session', () => {
   const { tap, server } = channelFixture()
   const socket = accept(server, FakeWss.last!)
