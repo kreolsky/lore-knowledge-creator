@@ -122,7 +122,7 @@ const nestedThemeOverride = EditorView.theme({
     background: 'transparent !important',
     overflow: 'visible !important',
   },
-  // Keep `.cm-content` at the host column width (--content-max-width, centered — set by index.css)
+  // Keep `.cm-content` at the host column width (--content-max-width, centered — set by styles/center.css)
   // so embedded text aligns with the host document; only drop the min-height.
   '.cm-content': {
     padding: '0 !important',
@@ -159,14 +159,14 @@ const cellThemeOverride = EditorView.theme({
   },
   '.cm-content': {
     padding: '4px 8px !important',
-    // WHY inherit + !important: the table (.cm-table-block, index.css) owns cell font size,
+    // WHY inherit + !important: the table (.cm-table-block, styles/editor-tables-math.css) owns cell font size,
     // and the lazy static placeholder inherits it. Without !important loreEditorTheme's
     // `.cm-content { 1rem }` wins at equal specificity (CM6 mounts higher-precedence theme
     // modules last), so a cell's text grew the moment its editor mounted on first click.
     fontSize: 'inherit !important',
     lineHeight: '1.4',
     caretColor: 'transparent', // cell uses the thick-layer caret (loreEditorTheme parity)
-    // Live cells wrap like the static/lazy placeholders (index.css): without this
+    // Live cells wrap like the static/lazy placeholders (styles/editor-tables-math.css): without this
     // a long URL in a FOCUSED cell overflows its fixed-width column. break-word,
     // not anywhere: a word breaks only when it alone cannot fit the line.
     wordBreak: 'break-word',

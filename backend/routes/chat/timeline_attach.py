@@ -26,8 +26,10 @@ logger = logging.getLogger(__name__)
 # used. The frontend reduces the live stream and these frames with ONE
 # reducer, so a reloaded turn and the streamed turn agree by construction.
 #
-# INVARIANT(corruption): a row receives the frames of the turn its OWN
-# `driver_seq` names, never another turn's. Why: a session's rows resolve
+# INVARIANT(corruption): a row receives the frames of the ONE joined turn whose
+# `end_seqs` hold its OWN `driver_seq`, never another turn's. Why: a reply that
+# waited for a subagent spans several dsh turns, and one cut during the wait is
+# stamped with an earlier end than the last; a session's rows resolve
 # only against the session's OWN log (dsh id = Lore id; a seeded branch's
 # log carries the copied prefix under the SAME seqs), so the per-session stamp map below is the whole
 # pairing (an unseeded branch reads its seed source's log instead — see
@@ -39,13 +41,12 @@ logger = logging.getLogger(__name__)
 # row carries.
 def _assign_frames_by_stamp(assistants: list[dict], turns: list[dict]) -> None:
     """Key each assistant row to its turn by the driver's own id — the row's
-    `driver_seq` over the projection's per-turn `end_seq`, within THIS
+    `driver_seq` over the projection's per-turn `end_seqs`, within THIS
     session's own log (the per-session stamp map) — and a halted unstamped
     row by its halt's `anchor_seq`."""
     by_seq: dict[int, dict] = {}
     for t in turns:
-        s = t.get("end_seq")
-        if isinstance(s, int) and not isinstance(s, bool):
+        for s in _turn_ends(t):
             by_seq[s] = t
     claimed = {id(by_seq[r["driver_seq"]]) for r in assistants if r.get("driver_seq") in by_seq}
     for r in assistants:
@@ -73,6 +74,12 @@ def _assign_frames_by_stamp(assistants: list[dict], turns: list[dict]) -> None:
             ]
 
 
+def _turn_ends(turn: dict) -> list[int]:
+    """Every dsh `turn/end` seq the replayed turn holds."""
+    ends = turn.get("end_seqs") or [turn.get("end_seq")]
+    return [s for s in ends if isinstance(s, int) and not isinstance(s, bool)]
+
+
 def _turn_at_halt_anchor(row: dict, turns: list[dict], claimed: set[int]) -> dict | None:
     """The replayed turn a halted unstamped row died in: the one carrying a
     frame at the halt's `anchor_seq` (the last seq the live projection relayed
@@ -93,10 +100,12 @@ def _turn_at_halt_anchor(row: dict, turns: list[dict], claimed: set[int]) -> dic
     return None
 
 
-def _open_turn_is_dead(assistants: list[dict], turns: list[dict]) -> bool:
-    """A trailing open turn a halted row takes by its anchor is that row's
-    dead turn, never a running one to hand to another row."""
-    return any(
+def _open_turn_is_taken(assistants: list[dict], turns: list[dict]) -> bool:
+    """A trailing open turn a row's stamp names (a reply cut while its subagent
+    still works), or a halted row takes by its anchor, is that row's turn,
+    never a running one to hand to another row."""
+    ends = _turn_ends(turns[-1])
+    return any(r.get("driver_seq") in ends for r in assistants) or any(
         r.get("driver_seq") is None and _turn_at_halt_anchor(r, turns[-1:], set()) is not None
         for r in assistants
     )
@@ -128,7 +137,7 @@ def _mark_open_turn(
     # card the open frames would render TWO records for one turn; the halt
     # column is the splitter, mirroring entries.ts's emitting branch.
     """
-    if not _log_shows_open_turn(turns) or _open_turn_is_dead(assistants, turns):
+    if not _log_shows_open_turn(turns) or _open_turn_is_taken(assistants, turns):
         if running:
             _mark_running_turn(assistants)
         return

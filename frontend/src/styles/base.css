@@ -1,0 +1,113 @@
+/* ─── dsh MARKDOWN TOKENS — frontend/src/dsh/lore-markdown.js ──────────── */
+/* Token sheet for the sealed dsh renderer consumed by the chat MarkdownContent
+   wrapper (plan chat-markdown-on-dsh). The sealed CSS resolves every
+   color/font/motion value through the --dsw-, --ds-, --dsl- and --dsh-
+   custom property families, and shiki's css-variables theme emits token
+   colors as inline var(--shiki-…) with NO defaults — without this sheet
+   highlighted code renders in the plain foreground. Colors alias Lore
+   tokens so the light/dark flip flows through them; only the shiki hue
+   palette is dsh's own (Lore has no equivalent tokens). Font families
+   mirror @theme --font-sans and --font-mono by value — Tailwind tree-shakes
+   unused @theme variables, so they cannot be referenced via var() here. */
+
+:root {
+  --dsw-font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --ds-font-family-code: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  --dsw-alias-bg-base: var(--bg);
+  --dsw-alias-border-l2: var(--border);
+  --dsw-alias-border-l3: var(--surface3);
+  --dsw-alias-label-primary: var(--text);
+  --dsw-alias-label-secondary: var(--text-muted);
+  --dsw-alias-label-tertiary: var(--text-dim);
+  --dsw-alias-label-caption: var(--text-dim);
+  --dsw-alias-state-business-primary: var(--accent);
+  --dsw-alias-markdown-code-block: var(--code-bg);
+  /* WHY surface3 in both themes: one step off the block (darker in light, lighter in dark),
+     so the header strip reads as separate from the code. */
+  --dsw-alias-markdown-code-block-banner: var(--surface3);
+  --dsw-alias-markdown-inline-code: var(--surface3);
+
+  --dsw-font-markdown-base: 400 16px/28px var(--dsw-font-family);
+  --dsw-font-markdown-base-strong: 600 16px/28px var(--dsw-font-family);
+  --dsw-font-markdown-h1: 700 24px/34px var(--dsw-font-family);
+  --dsw-font-markdown-h2: 700 22px/32px var(--dsw-font-family);
+  --dsw-font-markdown-h3: 700 20px/30px var(--dsw-font-family);
+  --dsw-font-markdown-h4: 600 16px/28px var(--dsw-font-family);
+  --dsw-font-markdown-table: 400 15px/25px var(--dsw-font-family);
+  --dsw-font-markdown-table-head: 500 15px/25px var(--dsw-font-family);
+  --dsw-font-markdown-code: 400 14px/22px var(--ds-font-family-code);
+  --dsw-font-markdown-code-block: 400 13px/22px var(--ds-font-family-code);
+  --dsw-font-xs-13: 400 13px/20px var(--dsw-font-family);
+
+  --ds-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --ds-transition-duration: 0.2s;
+  --dsh-scrollbar-width: 8px;
+
+  --dsl-code-block-border-radius: 0px;
+  --dsl-code-block-banner-background-color: var(--dsw-alias-markdown-code-block-banner);
+  --dsl-code-block-banner-font: var(--dsw-font-xs-13);
+  --dsl-code-block-content-font: var(--dsw-font-markdown-code-block);
+
+  --shiki-foreground: var(--dsw-alias-label-primary);
+  --shiki-background: var(--dsw-alias-markdown-code-block);
+  --shiki-token-constant: #1c7ed6;
+  --shiki-token-string: #2f9e44;
+  --shiki-token-comment: #868e96;
+  --shiki-token-keyword: #d6336c;
+  --shiki-token-parameter: #e8590c;
+  --shiki-token-function: #6741d9;
+  --shiki-token-string-expression: #2b8a3e;
+  --shiki-token-punctuation: #495057;
+  --shiki-token-link: #1971c2;
+}
+
+/* Dark overrides. */
+html.dark {
+  --shiki-token-constant: #4dabf7;
+  --shiki-token-string: #69db7c;
+  --shiki-token-comment: #adb5bd;
+  --shiki-token-keyword: #faa2c1;
+  --shiki-token-parameter: #ffa94d;
+  --shiki-token-function: #b197fc;
+  --shiki-token-string-expression: #8ce99a;
+  --shiki-token-punctuation: #ced4da;
+  --shiki-token-link: #74c0fc;
+}
+
+/* No rounded corners — project rule. Beats the sealed sheet's literal
+   6px/8px/12px radii AND the --dsl-code-block-border-radius it re-declares
+   directly on its own block class (a :root alias cannot override that);
+   !important because css load order between index.css and the lazily
+   imported bundle is not guaranteed. KaTeX ships no border-radius, so
+   nothing else inside chat markdown is affected. */
+.chat-markdown :where(*) { border-radius: 0 !important; }
+
+html, body { height: 100%; overflow: hidden; }
+/* INVARIANT: the height chain reaches #root, so a full-height canvas exists on the
+   FIRST paint — before any route chunk mounts a shell.
+   Why: the top-level <Suspense fallback={<RouteLoading/>}> in App.tsx centers via
+   h-full; with #root at height:auto it resolved to 0 and the spinner painted pinned
+   to the top of the viewport, then jumped to center once the h-dvh shell mounted.
+   Canvas first, spinner second. No overflow here — html/body already clip. */
+#root { height: 100%; }
+* { scrollbar-width: thin; scrollbar-color: var(--text-dim) transparent; }
+/* WHY: the prompt rail is the chat's position indicator. Unlayered on purpose —
+   the `*` rule above is unlayered too and beats any Tailwind @layer utility. */
+.chat-scroll { scrollbar-width: none; }
+.chat-scroll::-webkit-scrollbar { display: none; }
+
+body {
+  /* WHY: drop the tap flash and the double-tap-zoom wait on touch. */
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 14px;
+}
+/* WHY: macOS "auto" smoothing dilates light glyphs on dark backgrounds. */
+html.dark body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}

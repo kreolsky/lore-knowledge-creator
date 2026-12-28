@@ -16,8 +16,13 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements.lock ./
+# INVARIANT: install from requirements.lock, never from requirements.txt. Why: the latter
+# holds floors, so each image took whatever was newest on its build day and prod ran
+# packages no test had seen. The second, offline pip call installs nothing: it fails the
+# build when requirements.txt asks for something the lock does not hold.
+RUN pip install --no-cache-dir --no-deps -r requirements.lock \
+    && pip install --no-index -r requirements.txt
 COPY . .
 
 EXPOSE 8002

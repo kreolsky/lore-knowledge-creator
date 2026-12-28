@@ -62,7 +62,7 @@
   color: #fff;
 }
 
-/* ─── GEAR ZONE: expand-on-hover (mirrors .doc-gear-zone from index.css) ─── */
+/* ─── GEAR ZONE: expand-on-hover (mirrors .doc-gear-zone from styles/tree.css) ─── */
 .gearZone {
   display: flex;
   align-items: center;

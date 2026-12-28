@@ -1,64 +1,65 @@
 # CSS Map — CodeMirror-related styles
 
 Maps every `.cm-*` CSS block to its source file and explains why it lives where it does.
+Paths are relative to `frontend/src/`; `index.css` only imports the parts, in order.
 
-## Editor Layout (index.css lines 435-457)
+## Editor Layout (styles/center.css)
 
-| Selector | Lines | Why in index.css |
-|----------|-------|-----------------|
-| `.editor-cm` | 438 | Ancestor selector for height fill — requires wrapper class |
-| `.editor-cm .cm-editor` | 439 | Cross-boundary: parent wrapper → CM6-generated element |
-| `.editor-cm .cm-scroller` | 440 | Same — height fill |
-| `.editor-content .cm-editor` | 441-444 | Ancestor selector — transparent bg, cursor |
-| `.editor-content .cm-editor.cm-focused` | 445-448 | Ancestor + pseudo-class — cannot use EditorView.theme |
-| `.editor-content .cm-editor .cm-scroller` | 449-451 | Font override via ancestor |
-| `.editor-content .cm-editor .cm-content` | 452-457 | Padding + max-width via ancestor |
+| Selector | Why not in the theme |
+|----------|----------------------|
+| `.editor-cm` | Ancestor selector for height fill — requires wrapper class |
+| `.editor-cm .cm-editor` | Cross-boundary: parent wrapper → CM6-generated element |
+| `.editor-cm .cm-scroller` | Same — height fill |
+| `.editor-content .cm-editor` | Ancestor selector — transparent bg, cursor |
+| `.editor-content .cm-editor.cm-focused` | Ancestor + pseudo-class — cannot use EditorView.theme |
+| `.editor-content .cm-editor .cm-scroller` | Font override via ancestor |
+| `.editor-content .cm-editor .cm-content` | Padding + max-width via ancestor |
 
 **Cannot migrate:** EditorView.theme() scopes to `.ͼXX` (instance-unique class). These rules
 need ancestor selectors (`.editor-cm`, `.editor-content`) that exist outside CM6's DOM scope.
 
-## Scrollbar (index.css lines 795-799)
+## Scrollbar (styles/editor-widgets.css)
 
-| Selector | Lines | Why in index.css |
-|----------|-------|-----------------|
-| `.cm-scroller::-webkit-scrollbar` | 796-799 | `::placeholder` and `::-webkit-scrollbar` pseudo-elements are not supported by `EditorView.theme()` |
+| Selector | Why not in the theme |
+|----------|----------------------|
+| `.cm-scroller::-webkit-scrollbar` | `::placeholder` and `::-webkit-scrollbar` pseudo-elements are not supported by `EditorView.theme()` |
 
-## Voice Widget (index.css lines 210-217)
+## Voice Widget (styles/controls.css)
 
-| Selector | Lines | Why in index.css |
-|----------|-------|-----------------|
-| `.cm-voice-widget` | 210-217 | Inline alignment overrides for widget DOM. Could move to `EditorView.theme()` but widget is instance-independent DOM. |
+| Selector | Why not in the theme |
+|----------|----------------------|
+| `.cm-voice-widget` | Inline alignment overrides for widget DOM. Could move to `EditorView.theme()` but widget is instance-independent DOM. |
 
 **Source:** `editor/voice-widget.ts` → `VoiceRecordingWidget.toDOM()`
 
-## Code Copy Button (index.css lines 801-833)
+## Code Copy Button (styles/editor-widgets.css)
 
-| Selector | Lines | Why in index.css |
-|----------|-------|-----------------|
-| `.cm-code-copy-btn` | 802-824 | Widget DOM styling — positioned absolutely within code fence line |
-| `.cm-code-lang` | index.css | Fence language label, left side of the code block header |
+| Selector | Why not in the theme |
+|----------|----------------------|
+| `.cm-code-copy-btn` | Widget DOM styling — positioned absolutely within code fence line |
+| `.cm-code-lang` | Fence language label, left side of the code block header |
 
 **Source:** `live-preview/widgets.ts` → `CopyButtonWidget.toDOM()`
 
-## Task Checkbox (index.css lines 835-847)
+## Task Checkbox (styles/editor-widgets.css)
 
-| Selector | Lines | Why in index.css |
-|----------|-------|-----------------|
-| `.cm-task-checkbox` | 836-847 | Widget DOM styling — `<input type="checkbox">` appearance |
+| Selector | Why not in the theme |
+|----------|----------------------|
+| `.cm-task-checkbox` | Widget DOM styling — `<input type="checkbox">` appearance |
 
 **Source:** `live-preview/widgets.ts` → `CheckboxWidget.toDOM()`
 
-## Atomic Selected Highlight (index.css, after `.cm-task-checkbox`)
+## Atomic Selected Highlight (styles/editor-widgets.css)
 
-| Selector | Why in index.css |
+| Selector | Why not in the theme |
 |----------|------------------|
 | `.cm-atomic-selected` | Mark over a whole-selected object; it does not reach the replaced widget |
 
 **Source:** `live-preview/atomic-delete-guard.ts` → `atomicSelectedField`
 
-## Image Embed + Resize Handle (index.css, after `.cm-atomic-selected`)
+## Image Embed + Resize Handle (styles/editor-widgets.css)
 
-| Selector | Why in index.css |
+| Selector | Why not in the theme |
 |----------|------------------|
 | `.cm-image-embed` | Widget DOM styling — positioned wrapper for the bottom-edge resize handle |
 | `.cm-image-embed--selected` (+ `::after`) | Image selection frame under the handles (3px radius — operator exception); class from `atomicImageSelectedPlugin` |
@@ -66,9 +67,9 @@ need ancestor selectors (`.editor-cm`, `.editor-content`) that exist outside CM6
 
 **Source:** `live-preview/widgets.ts` → `ImageWidget.toDOM()`
 
-## Table Block Object (index.css, table block section)
+## Table Block Object (styles/editor-tables-math.css)
 
-| Selector | Why in index.css |
+| Selector | Why not in the theme |
 |----------|------------------|
 | `.cm-table-block-box` | Table-sized box inside the wrap; inline width from `applyColumnWidths`, holds the scroller and the frame |
 | `.cm-table-block-frame` | Same frame as the image's, 3px radius included: the accent line shows only on `--selected` (ViewPlugin in `atomic-delete-guard.ts`); hover and `:focus-within` show the controls only; holds the top-right scale control, which reuses `.cm-image-resize-handle` |
@@ -79,22 +80,22 @@ need ancestor selectors (`.editor-cm`, `.editor-content`) that exist outside CM6
 
 **Source:** `live-preview/table-mount.ts` → `mountTable()` (called by `TableBlockWidget.toDOM()`)
 
-## Table Widget (index.css lines 849-879)
+## Table Widget (styles/editor-widgets.css)
 
-| Selector | Lines | Why in index.css |
-|----------|-------|-----------------|
-| `.cm-table-widget` | 850-879 | Widget DOM styling — rendered `<table>` element |
+| Selector | Why not in the theme |
+|----------|----------------------|
+| `.cm-table-widget` | Widget DOM styling — rendered `<table>` element |
 
 **Source:** `live-preview/table-widget.ts` → `TableWidget.toDOM()`
 
-## Math Rendering (index.css lines 881-904)
+## Math Rendering (styles/editor-tables-math.css)
 
-| Selector | Lines | Why in index.css |
-|----------|-------|-----------------|
-| `.cm-math-inline` | 882-887 | Inline math widget layout — neutralizes inherited hanging indent |
-| `.cm-math-block` | 888-894 | Block math widget layout — same indent fix |
-| `.cm-math-block .katex-display` | 895-898 | KaTeX display mode override |
-| `.cm-math-error` | 899-904 | Error state styling for failed math rendering |
+| Selector | Why not in the theme |
+|----------|----------------------|
+| `.cm-math-inline` | Inline math widget layout — neutralizes inherited hanging indent |
+| `.cm-math-block` | Block math widget layout — same indent fix |
+| `.cm-math-block .katex-display` | KaTeX display mode override |
+| `.cm-math-error` | Error state styling for failed math rendering |
 
 **Source:** `live-preview/widgets.ts` → `InlineMathWidget`, `BlockMathWidget.toDOM()`
 

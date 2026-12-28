@@ -1,0 +1,292 @@
+/* ── Table block object — editable persisted table (live-preview/table-block-widget.ts) ── */
+.cm-table-block-wrap {
+  /* Inline-block in its .cm-line, as .cm-image-embed: the line's empty part stays the
+     line's, so a press there places the caret. Same padding-not-margin rationale as
+     .cm-table-widget-wrap. No side padding: the .cm-line carries it. */
+  display: inline-block;
+  vertical-align: top;
+  width: 100%;
+  max-width: 100%;
+  padding: 4px 0;
+  box-sizing: border-box;
+  position: relative;
+  /* WHY: .cm-content is a flex item with min-width:auto, so a table's width would stretch
+     a narrow document up to its max-width and scroll the page, not the block. */
+  contain: inline-size;
+}
+/* The table's own box inside the wrap: width comes from applyColumnWidths
+   (`<sum>px`, or empty = 100%). max-width keeps a wide table scrolling in the document. */
+.cm-table-block-box {
+  position: relative;
+  max-width: 100%;
+}
+/* Same frame as .cm-image-embed--selected::after, painted over the table and outside the
+   scroller, which clips. WHY a radius: the image frame's operator exception to the
+   no-rounded-corners rule, extended to this frame on operator request. Only a whole-selected table shows the line;
+   hover reveals the controls, as on an image. */
+.cm-table-block-frame {
+  position: absolute;
+  z-index: 2;
+  inset: -1px;
+  border: var(--select-edge) solid transparent;
+  border-radius: var(--radius-select);
+  pointer-events: none;
+}
+.cm-table-block-wrap--selected .cm-table-block-frame { border-color: var(--accent); }
+.cm-table-block-frame .cm-image-resize-handle { pointer-events: auto; }
+.cm-table-block-wrap:hover .cm-table-block-frame .cm-image-resize-handle,
+.cm-table-block-wrap:focus-within .cm-table-block-frame .cm-image-resize-handle,
+.cm-table-block-wrap--selected .cm-table-block-frame .cm-image-resize-handle { opacity: 1; }
+.cm-table-block-scale { cursor: ew-resize; }
+/* WHY CSS: see the .cm-image-resize-handle rule — a widget never rebuilds on an editable flip. */
+.cm-content[contenteditable="false"] .cm-table-block-frame { display: none; }
+/* Horizontal scroller: an auto/fixed table wider than the document column scrolls
+   HERE, never widens the page. overflow-y is explicit — computed-to-auto would add
+   an inner vertical scrollbar and break widget height measurement. The
+   toolbar lives OUTSIDE so they do not scroll away. */
+.cm-table-block-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* WHY: room for the last column's control, half of which overhangs the table edge; the
+     scroller would clip it. Paired so the table's available width stays the box's. */
+  margin-right: -6px;
+  padding-right: 6px;
+}
+.cm-table-block {
+  border-collapse: collapse;
+  font-size: 0.875em;
+  line-height: inherit;
+  /* INVARIANT: column widths never change by themselves — only a user's resize
+     changes them. Why: table-layout:auto re-measured content on every focus change
+     (a live cell shows raw markdown, wider than the rendered placeholder), so a click
+     made columns jump. Tables are born all-px (birthColumnWidths, from text length) and
+     every column stays px; the table gets their sum inline (applyColumnWidths), or the
+     browser rescales every column to fill the line. */
+  table-layout: fixed;
+}
+.cm-table-block th,
+.cm-table-block td {
+  /* padding:0 + height:100% (table trick) so the nested editor fills the WHOLE cell —
+     a click anywhere in the cell lands in its editor, not the outer document. The text
+     padding lives on the editor's .cm-content (cellThemeOverride). */
+  padding: 0;
+  height: 100%;
+  text-align: left;
+  border: 1px solid var(--border);
+  color: var(--text);
+  vertical-align: top;
+  min-width: 60px;
+}
+/* Host for the nested per-cell editor. Content-sized on purpose: a cell CANNOT fill a row
+   made tall by a multi-line SIBLING cell — percentage height does not resolve through a
+   table cell whose row height is content-determined (the classic table-percentage-height
+   limit), so height:100% / min-height:100% on this chain are no-ops. The dead <th>/<td>
+   space below a short cell's text in a tall row is covered by the cell's mousedown router in
+   table-block-widget (it routes a dead-space click into the editor via posAtCoords).
+   min-height keeps an empty cell one line tall. */
+.cm-table-block-cell-editor {
+  min-height: 1.5em;
+}
+/* Static (read-only snapshot-preview) cell and lazy placeholder (an editable cell before its
+   editor mounts): no nested editor, so they carry the cell content padding the live cell's
+   .cm-content normally provides. pre-wrap preserves intra-cell line breaks. */
+.cm-table-block-cell-static,
+.cm-table-block-cell-lazy {
+  padding: 4px 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+/* The Find panel's current match inside a cell that has NO mounted editor (a
+   viewer/commentator's placeholder, a snapshot-preview static cell): the
+   cell-level twin of .cm-searchMatch-selected, which only a live editor can
+   paint per-range. Same violet tint as theme.ts's SEARCH_MATCH_SELECTED_BG —
+   keep the pair in sync when the token changes. */
+.cm-table-block-cell-editor.cm-table-block-cell-current {
+  background: rgba(98, 85, 224, 0.45);
+}
+/* A lazy placeholder's marks are styled by the host document's theme, whose heading scale
+   is document-sized; a cell keeps headings at text size (as cellThemeOverride does for the
+   mounted cell editor). !important: the theme rule ties on specificity and its StyleModule
+   is mounted after this stylesheet. */
+.cm-table-block-cell-lazy :is(.cm-header-1, .cm-header-2, .cm-header-3, .cm-header-4, .cm-header-5, .cm-header-6) {
+  font-size: 1em !important;
+  line-height: inherit !important;
+}
+.cm-table-block td { position: relative; } /* anchor for the focus frame */
+/* The cell holding the caret. WHY inset 0, inside the cell: the scroller clips anything above
+   the first row and below the last. */
+.cm-table-block :is(th, td):focus-within::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: var(--select-edge) solid var(--accent);
+  border-radius: var(--radius-select); /* the selection frame's radius exception, see .cm-table-selection-box */
+  pointer-events: none;
+  z-index: 1;
+}
+/* Cell selection (table-cell-selection-mode.ts): one block over the selection's bounding box —
+   a light accent tint laid OVER cells and grid lines alike, framed like a selected image or
+   table (same edge, same radius exception, extended here on operator request). The head —
+   where typing lands — gets a denser tint and a diagonal hatch.
+   WHY inset (border-box, inside the cells' rect): the scroller clips anything outside the
+   table's rows. */
+.cm-table-block-scroll { position: relative; }
+/* A cell inside a merged area, not its anchor: out of the table layout (see applyMerges). */
+.cm-table-cell-covered {
+  display: none;
+}
+
+.cm-table-selection-box,
+.cm-table-selection-head {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: none;
+  z-index: 2;
+}
+.cm-table-selection-box {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: var(--select-edge) solid var(--accent);
+  border-radius: var(--radius-select);
+}
+.cm-table-selection-head {
+  background:
+    repeating-linear-gradient(-45deg,
+      color-mix(in srgb, var(--accent) 14%, transparent) 0 2px,
+      transparent 2px 7px),
+    color-mix(in srgb, var(--accent) 8%, transparent);
+  /* Under the block: its frame stays on top, and the two tints add up to the head's density. */
+  z-index: 1;
+}
+/* The wrap holds focus only in selection mode; the cells show it, not a focus ring. */
+.cm-table-block-wrap:focus { outline: none; }
+.cm-table-block th {
+  font-weight: 600;
+  background: var(--surface2);
+  position: relative; /* anchor for the column-resize handle */
+}
+/* Column-resize control: the image's square handle (.cm-image-resize-handle) centred on
+   the right border of each header cell. Visible with the table's frame, no hover state.
+   Double-click fits the column to its content. z-index: above the frame's line. */
+.cm-table-block-col-resize {
+  top: 50%;
+  right: -5px;
+  margin-top: -5px;
+  cursor: col-resize;
+  user-select: none;
+  z-index: 3;
+}
+.cm-table-block-wrap:hover .cm-table-block-col-resize,
+.cm-table-block-wrap:focus-within .cm-table-block-col-resize,
+.cm-table-block-wrap--selected .cm-table-block-col-resize { opacity: 1; }
+/* The edges a resize moves, lit while its control is hovered or dragged: a column control
+   lights that column's top edge and its whole right border (a "Г"); the scale control lights
+   the table's whole top edge and right border.
+   WHY bottom far below: the scroller's overflow clips it at the table's bottom, so the line
+   spans every row without measuring them. */
+.cm-table-block th:has(> .cm-table-block-col-resize:not(.cm-table-block-col-resize--placed):is(:hover, .cm-table-block-resize--active))::after {
+  content: '';
+  position: absolute;
+  /* WHY top 0, not -1px: the scroller clips above the table, which thinned this line. */
+  top: 0;
+  /* Centred on the cell borders, as the panel resizer's line is on its edge. */
+  left: calc(var(--resize-edge) / -2);
+  right: calc(var(--resize-edge) / -2);
+  bottom: -100000px;
+  border-top: var(--resize-edge) solid var(--accent);
+  border-right: var(--resize-edge) solid var(--accent);
+  pointer-events: none;
+  z-index: 2;
+}
+/* A handle placed on an inner column boundary of a merged header (left set inline) lights
+   that boundary only: `--placed-edge` is copied onto the cell on pointerenter. */
+.cm-table-block-col-resize--placed { right: auto; }
+.cm-table-block th:has(> .cm-table-block-col-resize--placed:is(:hover, .cm-table-block-resize--active))::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: calc(var(--placed-edge) - var(--resize-edge) / 2);
+  width: 0;
+  bottom: -100000px;
+  border-right: var(--resize-edge) solid var(--accent);
+  pointer-events: none;
+  z-index: 2;
+}
+/* On the box, not the frame: the frame's 2px selection border is not a resize edge. */
+.cm-table-block-box:has(.cm-table-block-scale:is(:hover, .cm-table-block-resize--active))::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-top: var(--resize-edge) solid var(--accent);
+  border-right: var(--resize-edge) solid var(--accent);
+  pointer-events: none;
+  z-index: 2;
+}
+.cm-table-block-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text-muted);
+  font-size: 0.875em;
+}
+.cm-table-block-remove {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.cm-table-block-remove:hover {
+  background: var(--surface2);
+}
+
+/* ── Math rendering — → see live-preview/widgets.ts + math-render.ts ── */
+.cm-math-inline {
+  display: inline-block;
+  vertical-align: middle;
+  padding: 0 2px;
+  text-indent: 0; /* WHY: neutralize inherited text-indent from cm-list-line hanging indent */
+}
+.cm-math-block {
+  display: block;
+  text-align: center;
+  overflow: hidden;
+  padding: 10px 0;
+  text-indent: 0; /* WHY: same as cm-math-inline — prevent inherited hanging indent shift */
+}
+.cm-math-block .katex-display {
+  margin: 0 !important;
+  padding: 0 !important;
+}
+.cm-math-error {
+  color: var(--text-muted);
+  font-family: monospace;
+  font-size: 0.85em;
+  opacity: 0.7;
+}
+
+.cm-mermaid-block {
+  background: var(--surface2);
+  padding: 12px 16px;
+  text-align: center;
+  overflow-x: auto;
+  text-indent: 0;
+  border-radius: 0;
+}
+.cm-mermaid-block svg {
+  max-width: 100%;
+  height: auto;
+}
+.cm-mermaid-error {
+  color: #e55;
+  font-family: monospace;
+  font-size: 0.85em;
+  white-space: pre-wrap;
+  text-align: left;
+  padding: 8px 0;
+}

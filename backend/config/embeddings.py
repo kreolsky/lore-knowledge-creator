@@ -23,8 +23,7 @@ EMBEDDING_API_KEY = setting(
 # null median 0.601 -> 0.464, retrieval hits likewise) while near-duplicate pairs score
 # about the same (a template pair differing by one word: 0.844 qwen3, 0.858 giga). So a
 # cut copied across models is a different operating point — qwen3's 0.35 under giga
-# dropped 10 of 20 correct retrieval hits and read as "the new model is worse". Pinned
-# by test_embedding_calibration_set_moves_together.
+# dropped 10 of 20 correct retrieval hits and read as "the new model is worse".
 # WHY: a model whose vectors are not 1024-dim also needs both HNSW indexes
 # redefined (REMOVE INDEX + DEFINE ... DIMENSION n, surreal/schema.surql
 # doc_chunks_embedding_hnsw / chat_chunks_embedding_hnsw) — until then every

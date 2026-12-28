@@ -73,12 +73,11 @@ async def _enqueue_open_backup(session: CollabSession) -> None:
     try:
         from content_hash import hash_content as _compute_hash
 
-        from table_serialize import capture_tables_json
         # WHY: capture tables on the hot path (web process) where session.ydoc lives;
         # the worker forwards the string only (never loads a Y.Doc — plan §D worker rule).  Why: the live ydoc lives in the web-process session; the worker has no Y.Doc, so capture happens on the hot path and the worker only forwards the string.
         content = session.content
         content_hash = _compute_hash(content)
-        tables_json = capture_tables_json(session.ydoc)
+        tables_json = session.capture_tables()
         await jobs_pool.enqueue(
             "auto_backup_open_task",
             session.entity_id, content, session.is_reference, content_hash, tables_json,

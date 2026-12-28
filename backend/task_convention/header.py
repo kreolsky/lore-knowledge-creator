@@ -4,7 +4,6 @@ writes it (see SYSTEM: task-convention)."""
 
 from __future__ import annotations
 
-import json
 import re
 
 from agent.doc_state import resolve_live_doc_state, route_document_edits
@@ -71,18 +70,6 @@ def splice_header_keys(
             seen.append(key)
     out.extend(f"{k}: {v}" for k, v in values.items() if k not in seen)
     return "\n".join(out) + trailing
-
-
-def build_claimed_block(
-    block: str, *, status: str, agent_name: str, claimed_until: str,
-) -> str:
-    """The claim's header block: `status:` replaced, `assignee:` /
-    `claimed_until:` upserted, both double-quoted."""
-    return splice_header_keys(block, {
-        "status": status,
-        "assignee": json.dumps(agent_name, ensure_ascii=False),
-        "claimed_until": json.dumps(claimed_until),
-    })
 
 
 def _splice_or_refuse(

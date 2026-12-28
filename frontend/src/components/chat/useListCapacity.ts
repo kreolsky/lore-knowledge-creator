@@ -3,7 +3,7 @@
  *  the first measurement and when ResizeObserver is unavailable. // SYSTEM: pill-list
  *
  *  No magic pixel constants: paddings are read via getComputedStyle and the row height
- *  via offsetHeight, so the calc can't drift from index.css / ListPill.module.css. */
+ *  via offsetHeight, so the calc can't drift from styles/panels.css / ListPill.module.css. */
 import { useState, useRef, useLayoutEffect, type RefObject } from 'react';
 import { computeCapacity } from './capacity';
 

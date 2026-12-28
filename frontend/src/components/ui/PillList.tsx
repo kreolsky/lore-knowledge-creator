@@ -6,7 +6,7 @@
  * the spacing around and between pills. All four right-panel lists render their pills
  * inside a PillList so container spacing can't drift again.
  *
- * Spacing lives in the `.pill-list` CSS class (index.css): 8px side / 8px top / 12px
+ * Spacing lives in the `.pill-list` CSS class (styles/panels.css): 8px side / 8px top / 12px
  * bottom outer padding, inter-pill gap via the `--pill-gap` CSS variable (:root).
  *
  * INVARIANT: consumers MUST NOT override padding/gap via `className` — that is the exact  Why: PillList centralizes spacing; allowing padding/gap overrides via className would re-introduce the drift it prevents.

@@ -126,6 +126,8 @@ interface SessionAgent {
   activated: Set<string>
   /** A claim opened a turn whose `turn_closed` is not pushed yet. */
   turnOpen: boolean
+  /** The dsh turn whose claim opened it — null while no turn is open. */
+  openTurn: number | null
   agentCtx: Context | null
   invalidateSkills: (() => void) | null
   /** Live MCP mounts by server name. */
@@ -152,6 +154,12 @@ const inflight = new Map<string, number>()
  * and replayed terminals stay off a session that is streaming). */
 export function sessionAgentLive(dshId: string): boolean {
   return live.get(dshId)?.agent?.status === 'running'
+}
+
+/** The dsh turn that opened the session's Lore turn, null when none is open —
+ * unlike sessionAgentLive it stays set while the agent idles for a subagent. */
+export function sessionOpenTurn(dshId: string): number | null {
+  return live.get(dshId)?.openTurn ?? null
 }
 
 function hold(dshId: string): () => void {
@@ -254,6 +262,7 @@ export function installChildRestriction(ctx: Context): () => void {
 function closeOpenTurn(entry: SessionAgent): void {
   if (!entry.turnOpen) return
   entry.turnOpen = false
+  entry.openTurn = null
   clearTurnRequestCtx(entry.dshId)
   // The transport terminal, after every mapped frame of the turn (the halt
   // mint included). Best-effort: a closed channel loses it, and the replay
@@ -261,7 +270,9 @@ function closeOpenTurn(entry: SessionAgent): void {
   try { entry.deps.channel.push(entry.dshId, { type: 'turn_closed' }) } catch { /* the replay covers */ }
 }
 
-function onClaim(entry: SessionAgent, message: { id: unknown; source?: { kind?: unknown } }): void {
+function onClaim(
+  entry: SessionAgent, message: { id: unknown; source?: { kind?: unknown } }, turn: number,
+): void {
   const messageId = String(message.id)
   // A child's settlement notice queued into the idle parent continues the
   // dispatching turn on its prep — it is not a new Lore turn and has no prep.
@@ -292,6 +303,7 @@ function onClaim(entry: SessionAgent, message: { id: unknown; source?: { kind?: 
   setSessionToolCtx(entry.dshId, prep.standingCtx)
   stampTurnRequestCtx(entry.dshId, prep.requestCtx)
   entry.turnOpen = true
+  entry.openTurn = turn
   entry.deps.channel.push(entry.dshId, {
     type: 'lore/claim', message_id: messageId, ...prep.claim, model: prep.model,
   })
@@ -425,8 +437,8 @@ function sessionSetup(entry: SessionAgent): (agentCtx: Context) => void {
     const mine = (agent: { id?: unknown } | undefined) => String(agent?.id ?? '') === entry.dshId
     // The MCP seam: the describing executor, the ask gate, the scrub.
     installMcpSeam(agentCtx, entry)
-    agentCtx.on('agent/inbox/claimed', ({ agent, message }: { agent: any; message: { id: unknown; source?: { kind?: unknown } } }) => {
-      if (mine(agent)) onClaim(entry, message)
+    agentCtx.on('agent/inbox/claimed', ({ agent, message, turn }: { agent: any; message: { id: unknown; source?: { kind?: unknown } }; turn: number }) => {
+      if (mine(agent)) onClaim(entry, message, turn)
     })
     agentCtx.on('agent/status', ({ agent, status }: { agent: any; status: string }) => {
       if (mine(agent)) onStatus(entry, status)
@@ -503,7 +515,7 @@ async function createSessionAgent(
   await disposing.get(dshId)
   const entry = {
     dshId, deps, preps: new Map(), current: null,
-    activated: new Set<string>(), turnOpen: false,
+    activated: new Set<string>(), turnOpen: false, openTurn: null,
     agentCtx: null, invalidateSkills: null, mcpMounted: new Map(),
     offWatch: () => {}, idleTimer: null, treeWait: false,
   } as unknown as SessionAgent

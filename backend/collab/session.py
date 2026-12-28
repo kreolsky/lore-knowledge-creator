@@ -119,6 +119,8 @@ class CollabSession:
     # state and _flush_lock (see flush_pipeline.py). Created in __post_init__ so it can
     # hold a back-reference to this session.
     _flush_pipeline: FlushPipeline = field(init=False, repr=False)
+    # (Y.Doc version, tables JSON read at that version) — written only by capture_tables().
+    _tables_capture: tuple[tuple[bytes, bytes], str] | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._flush_pipeline = FlushPipeline(self)
@@ -196,6 +198,20 @@ class CollabSession:
     @property
     def content(self) -> str:
         return str(self._get_text())
+
+    def capture_tables(self) -> str:
+        """The tables JSON of the Y.Doc as it is now; an unchanged Y.Doc is not read twice."""
+        # WHY both: an insertion moves only the state vector, a deletion only the delete set
+        # (the update against the doc's own state holds nothing but the delete set).
+        state = self.ydoc.get_state()
+        version = (state, self.ydoc.get_update(state))
+        # INVARIANT(data-loss): an earlier read is reused only at the same Y.Doc version, never by _dirty or equal text.
+        # Why: a cell edit leaves the text as it was, and _dirty is already clear while a save
+        # runs; a backup would pair the new text with old tables.
+        if self._tables_capture is None or self._tables_capture[0] != version:
+            from table_serialize import capture_tables_json
+            self._tables_capture = (version, capture_tables_json(self.ydoc))
+        return self._tables_capture[1]
 
     def add_client(self, ws: WebSocket, user_id: str, user_name: str, access_level: str) -> ConnectedClient:
         for _msg, excludes in self._pending_broadcasts:

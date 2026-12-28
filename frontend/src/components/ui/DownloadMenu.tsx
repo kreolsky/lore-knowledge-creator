@@ -11,7 +11,7 @@
  * INVARIANT: render nothing when there is neither text to export nor an
  * original file (empty media reference with no transcription).  Why: the menu renders nothing when there's no exportable text and no original file (empty media ref with no transcription) — no empty menu.
  *
- * Theming (`theme` prop, driven by `data-theme` on the root + index.css):
+ * Theming (`theme` prop, driven by `data-theme` on the root + styles/center.css):
  *   default — standard gray (normal document).
  *   green   — snapshot open: solid dark-green trigger + green panel, mirroring
  *             the green SnapshotPreviewBanner for through-indication.

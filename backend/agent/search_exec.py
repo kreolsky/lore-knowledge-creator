@@ -4,6 +4,7 @@ Part of the chat-agent-mode read-only tool surface. The public wrapper
 `search_materials_tool` is re-exported from readonly_executors. The live surfaces (Tool-API reads.py, MCP dispatch.py) call this wrapper
 directly and forward `mode` themselves.
 """
+import asyncio
 import logging
 
 import settings
@@ -302,6 +303,19 @@ def _build_direct_hits(ranked: list[dict], *, qlower: str) -> list[dict]:
     return direct
 
 
+def _rank_and_build(candidates: list[dict], qlower: str, budget: int) -> list[dict]:
+    """The candidate rows ranked, the first `budget` of them as direct-layer hits."""
+    from doc_proximity import rank_rows
+
+    ranked = rank_rows(
+        candidates,
+        anchor_id=None,  # ARCH: no-anchor by design — see the orchestrator's note
+        query=qlower,
+        parent_map=None,
+    )
+    return _build_direct_hits(ranked[:budget], qlower=qlower)
+
+
 async def _direct_lexical_layer(
     db, *, project_id: str, query: str, qlower: str, exact: bool,
     allowed: set[str] | None, corpus: str,
@@ -320,19 +334,11 @@ async def _direct_lexical_layer(
     # exists. If an anchor is ever wired (the recoverable primitive on
     # rank_rows), the wiring brings the map scan back WITH it.
     """
-    from doc_proximity import rank_rows
-
     try:
         candidates = await _lexical_candidate_rows(
             db, project_id=project_id, query=query, qlower=qlower, exact=exact,
             allowed=allowed, corpus=corpus,
             warnings=warnings,
-        )
-        ranked = rank_rows(
-            candidates,
-            anchor_id=None,  # ARCH: no-anchor by design — see the orchestrator's note
-            query=qlower,
-            parent_map=None,
         )
         # WHY: rank_rows tiers by substring (name_match_tier), which is
         # intentionally STRICTER than the candidate query — a stem-only hit
@@ -342,7 +348,10 @@ async def _direct_lexical_layer(
         # signal that orders the head. The budget cap keeps the access-check
         # fan-out bounded on a broad/empty-ish query.
         direct_budget = max(k, await settings.get("AGENT_SEARCH_DIRECT_K")) * 2
-        return _build_direct_hits(ranked[:direct_budget], qlower=qlower)
+        # WHY a thread: both calls lowercase whole document texts, which in a big
+        # project held the event loop, and so everyone, for 0.3 s. They touch only
+        # rows local to this call.
+        return await asyncio.to_thread(_rank_and_build, candidates, qlower, direct_budget)
     except Exception as e:
         logger.warning("search_materials direct layer failed: %s", e)
         warnings.append("search_degraded:direct")

@@ -414,7 +414,7 @@ export function PromptRail({ items, containerRef, sessionId, onJump }: Props) {
       <div
         // WHY presentation: the ticks are a pointer shortcut; the keyboard path is the panel's rows.
         // WHY flush right: a cursor pushed against the screen edge must land on the rail.
-        // WHY prompt-rail: rounded left corners by operator decision (see index.css).
+        // WHY prompt-rail: rounded left corners by operator decision (see styles/center.css).
         role="presentation"
         className="prompt-rail px-1.5 py-2 bg-surface/40 cursor-pointer pointer-events-auto"
         data-prompt-rail

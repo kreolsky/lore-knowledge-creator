@@ -1,0 +1,128 @@
+/* ─── RECORDING BUTTON (shared by header + CM6 voice widget) ──── */
+.header-recording-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 48px;
+  padding: 0 10px;
+  background: var(--red-fill);
+  color: white;
+  border: none;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+}
+.header-recording-btn:focus-visible {
+  outline: none;
+}
+.header-recording-btn:hover {
+  background: var(--red-fill);
+  color: white;
+}
+.header-recording-btn--idle {
+  background: transparent;
+  color: var(--text-muted);
+  border: none;
+}
+.header-recording-btn--idle:hover {
+  background: var(--green-fill);
+  color: white;
+}
+.recording-icon-slot { position: relative; display: inline-flex; }
+.recording-icon--play { position: absolute; left: 0; visibility: hidden; }
+.header-recording-btn--idle:hover .recording-icon--play { visibility: visible; }
+.header-recording-btn--idle:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  background: transparent;
+}
+.header-recording-btn--recognizing {
+  color: var(--amber);
+  border: none;
+  background:
+    repeating-linear-gradient(
+      -60deg,
+      rgba(251,191,36,0.2),
+      rgba(251,191,36,0.2) 5px,
+      rgba(217,119,6,0.45) 5px,
+      rgba(217,119,6,0.45) 10px
+    );
+  background-size: 200% 100%;
+  animation: rec-barber 1.2s linear infinite;
+}
+@keyframes rec-barber {
+  to { background-position: -28px 0; }
+}
+/* Recognizing state is non-interactive — no hover effects.
+   The widget shows a spinner and awaits transcription response.
+   pointer-events: none prevents the red hover background from
+   .header-recording-btn:hover (which applies to all states). */
+.header-recording-btn--recognizing:hover {
+  pointer-events: none;
+}
+.recording-label {
+  display: inline-block;
+  min-width: 28px;
+  text-align: center;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-weight: 400;
+}
+/* Toast notification */
+.toast {
+  position: fixed;
+  top: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 300;
+  padding: 6px 16px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+  cursor: pointer;
+  animation: toast-in 0.15s ease-out;
+}
+.toast--error { border-left: 3px solid var(--red); }
+.toast--warning { border-left: 3px solid var(--amber, #f59e0b); }
+.toast--info { border-left: 3px solid var(--blue, #3b82f6); }
+@keyframes toast-in {
+  from { opacity: 0; transform: translateX(-50%) translateY(-8px); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+/* ─── CM6 VOICE WIDGET (inline overrides — see editor/voice-widget.ts) ── */
+.cm-voice-widget {
+  vertical-align: middle;
+  margin: 0 2px;
+  min-width: 88px;
+  user-select: none;
+  height: 22px;
+}
+
+.icon-sun { display: none; }
+.icon-moon { display: block; }
+html.dark .icon-sun { display: block; }
+html.dark .icon-moon { display: none; }
+
+/* Disable ALL transitions during panel drag for instant response */
+body.is-resizing * { transition: none !important; }
+
+.toc-item {
+  display: flex;
+  align-items: center;
+  /* WHY: gap 0 (not 4px) so the title abuts the 12px chevron/placeholder and lands in
+     the same column as DocumentTree's file icon — keeps both tabs' indents identical so
+     rows don't jump horizontally when switching tabs. */
+  gap: 0;
+  padding: 5px 4px;
+  border-radius: 0;
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.3;
+  transition: all 0.1s;
+  user-select: none;
+}

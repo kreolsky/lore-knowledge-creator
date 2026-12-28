@@ -32,6 +32,8 @@ The switch on a server turns it off for you only. If the server's address change
 
 Your API keys for other services, which the agent can use on your behalf — "check the billing with my key" — and which an [HTML page](help:html-pages) can use to show live data. The value is stored encrypted and never shown again; the agent sees only the key's name, description and hosts.
 
+Paste what the service gave you into the key field — the key itself, a `Basic …` or `Bearer …` line, or a JSON fragment of a config — and the form fills in what it recognises: the way of signing in and, from a config, the server. Check them before saving.
+
 A key has:
 
 - **name** and **description** — the description tells the agent what the key is for;

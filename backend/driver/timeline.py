@@ -73,8 +73,7 @@ async def fetch_session_entries(
     is rebuilt from the canonical session log by the plugin (which owns the
     projection, pinned with the harness sha), never from a Lore-side copy.
 
-    `since_seq` is the RESYNC
-    boundary — the last frame seq a consumer already delivered: the reply
+    `since_seq` is the RESYNC boundary — the last frame seq a consumer already delivered: the reply
     keeps only frames with seq > since_seq, and a never-ended turn yields an
     OPEN ReplayedTurn (no `end_seq`) instead of dropping, so a consumer
     reconnecting mid-turn recovers the gap through the SAME projection the
@@ -89,7 +88,8 @@ async def fetch_session_entries(
     — an extra key only this read returns — and a message with its own `usage` has no `stream`.
 
     Returns the plugin's whole reply — `{turns: [...], tail_seq: int|None}`
-    (the ReplayedSession shape; each turn is `{frames, end_seq?}`). `tail_seq`
+    (the ReplayedSession shape; each turn is `{frames, end_seqs, end_seq?}`: one turn
+    may join several dsh turns, `end_seqs` names the end of each closed one). `tail_seq`
     is the log's last event seq regardless of `since_seq`: the anchor a
     turn-less lore mint uses when no terminal frame exists (the reload
     `lore/halt` for an abnormally ended turn). An older plugin

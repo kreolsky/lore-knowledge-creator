@@ -1,0 +1,231 @@
+/* ─── CODEMIRROR (widgets only — theme styles in editor/theme.ts) ── */
+/* Dark-mode palette highlights. WHY attribute selectors + !important: the
+ * document stores the plain hex (see HIGHLIGHT_COLORS in markdown-actions.ts),
+ * build-structural.ts emits it as an inline style, and CM6 applies it through
+ * style.cssText — so the DOM attribute is the browser's serialization,
+ * `background-color: rgb(r, g, b);`, never the hex. Matching that rgb()
+ * recolours only the five palette colours; a custom hex renders as written. */
+html.dark .cm-color-swatch[style*="rgb(236, 136, 60)"] { background-color: var(--highlight-fill-1) !important; color: var(--highlight-ink-1); }
+html.dark .cm-color-swatch[style*="rgb(138, 180, 255)"] { background-color: var(--highlight-fill-2) !important; color: var(--highlight-ink-2); }
+html.dark .cm-color-swatch[style*="rgb(138, 180, 64)"] { background-color: var(--highlight-fill-3) !important; color: var(--highlight-ink-3); }
+html.dark .cm-color-swatch[style*="rgb(169, 120, 214)"] { background-color: var(--highlight-fill-4) !important; color: var(--highlight-ink-4); }
+html.dark .cm-color-swatch[style*="rgb(253, 214, 99)"] { background-color: var(--highlight-fill-5) !important; color: var(--highlight-ink-5); }
+
+/* → scrollbar: ::-webkit-scrollbar not supported in EditorView.theme() */
+/* → copy button: see live-preview/widgets.ts → CopyButtonWidget */
+/* → task checkbox: see live-preview/widgets.ts → CheckboxWidget */
+/* → table widget: see live-preview/table-widget.ts → TableWidget */
+/* → math rendering: see live-preview/widgets.ts + math-render.ts */
+/* → CSS-MAP.md for full navigation */
+
+/* Scrollbar (progressive enhancement, not in EditorView.theme) */
+/* container-type enables the transclusion band's full-bleed background (100cqw in
+   theme.ts) — lets the band know the scroller's content-box width to break out of the
+   centered .cm-content. The band clips its own content (overflow: hidden) so wide body
+   markdown never expands the scroller's scroll width (no horizontal scrollbar). */
+.cm-scroller { container-type: inline-size; }
+.cm-scroller::-webkit-scrollbar { width: 10px; }
+.cm-scroller::-webkit-scrollbar-track { background: transparent; }
+.cm-scroller::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+.cm-scroller::-webkit-scrollbar-thumb:hover { background: var(--text-dim); }
+
+/* Copy button — right side of the fenced code block header (fence line widget) */
+.cm-code-copy-btn {
+  position: absolute;
+  right: 8px;
+  top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  z-index: 2;
+  opacity: 0.35;
+  transition: opacity 0.15s;
+}
+.cm-code-copy-btn:hover {
+  opacity: 1;
+  color: var(--text);
+}
+/* Language label — left side of the fenced code block header */
+.cm-code-lang {
+  position: absolute;
+  left: 12px;
+  top: 7px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  z-index: 2;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75em;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: var(--text-dim);
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Task list checkbox widget — → see live-preview/widgets.ts → CheckboxWidget */
+/* WHY: margin-right is 0 because the trailing space after `- [ ]` is now
+   rendered as ordinary text (no longer hidden by Decoration.replace). The
+   space character itself provides the visible gap; an additional margin
+   would double it. */
+.cm-task-checkbox {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin-right: 0;
+  vertical-align: middle;
+  cursor: pointer;
+  accent-color: var(--accent);
+  border-radius: 0;
+  position: relative;
+  top: -2px;
+}
+
+/* A non-editable view refuses the toggle (CheckboxWidget click guard). */
+.cm-content[contenteditable="false"] .cm-task-checkbox {
+  cursor: default;
+}
+
+/* Atomic block selected highlight — → see live-preview/atomic-delete-guard.ts */
+/* A mark over a whole-selected object; it does not reach a replaced widget, the frame
+   is atomicFramePlugin's. */
+.cm-atomic-selected {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--surface2);
+  border-radius: 0;
+}
+
+/* Image embed shell + resize handles — → see live-preview/widgets.ts (ImageWidget) */
+/* WHY the wrapper carries the size: a percent width on the img would resolve
+   against a shrink-to-fit wrapper; sized here, the box always equals the picture. */
+.cm-image-embed {
+  position: relative;
+  display: inline-block;
+  vertical-align: top;
+  max-width: 100%;
+  margin: 4px 0;
+}
+/* Native selection (theme.ts, !important) tints a selected picture; images only. */
+.cm-editor .cm-content .cm-image-embed::selection,
+.cm-editor .cm-content .cm-image-embed ::selection {
+  background-color: transparent !important;
+}
+/* An inline table sits in the document's native selection range; a whole-selected object
+   shows its frame, never tinted cells. A focused cell keeps its own selection. */
+.cm-editor .cm-content .cm-table-block-wrap--selected:not(:focus-within) ::selection {
+  background-color: transparent !important;
+}
+/* WHY a stacking order: the frame and handles overhang the box, and the next image in a
+   row, later in the DOM, paints over them. Selected outranks a hovered neighbour. */
+.cm-image-embed:hover { z-index: 1; }
+.cm-image-embed--selected { z-index: 2; }
+.cm-image-embed img { cursor: pointer; }
+.cm-image-embed--selected img,
+.cm-content[contenteditable="false"] .cm-image-embed img { cursor: zoom-in; }
+/* WHY a radius here: explicit operator exception to the no-rounded-corners rule,
+   limited to this frame.
+   WHY a pseudo-element, not outline: an outline may paint over the handles; this
+   stacks under them. inset -1px centres the 2px line on the box edge, under the
+   centre of the 10px handles. */
+.cm-image-embed--selected::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border: var(--select-edge) solid var(--accent);
+  border-radius: var(--radius-select);
+  pointer-events: none;
+}
+.cm-image-resize-handle {
+  position: absolute;
+  z-index: 1;
+  width: 10px;
+  height: 10px;
+  touch-action: none;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 0;
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.cm-image-resize-corner { right: -5px; bottom: -5px; cursor: nwse-resize; }
+.cm-image-resize-corner-top { right: -5px; top: -5px; cursor: nesw-resize; }
+.cm-image-resize-right { right: -5px; top: 50%; margin-top: -5px; cursor: ew-resize; }
+.cm-image-resize-bottom { bottom: -5px; left: 50%; margin-left: -5px; cursor: ns-resize; }
+.cm-image-embed:hover .cm-image-resize-handle,
+.cm-image-embed--selected .cm-image-resize-handle { opacity: 1; }
+/* WHY CSS, not a toDOM gate: CM6 flips contenteditable with the editable facet
+   but never rebuilds an eq() widget, so a toDOM-time check sticks to load state. */
+.cm-content[contenteditable="false"] .cm-image-resize-handle { display: none; }
+
+/* Reference drag preview — → see references/refDragAdapter.ts (createDragGhost) */
+.ref-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 10001;
+  pointer-events: none;
+  opacity: 0.85;
+  max-width: 160px;
+  padding: 4px 8px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 0;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ref-drag-ghost:has(img) { padding: 0; }
+.ref-drag-ghost img { display: block; max-width: 120px; max-height: 120px; }
+/* WHY !important on every descendant: .cm-content forces cursor:text. */
+body.ref-drag-copy, body.ref-drag-copy * { cursor: copy !important; }
+body.ref-drag-none, body.ref-drag-none * { cursor: no-drop !important; }
+
+/* Rendered markdown table — → see live-preview/table-widget.ts → TableWidget */
+.cm-table-widget-wrap {
+  /* WHY padding (not margin): CM6 measures block widgets via getBoundingClientRect,
+     which excludes margin. Margin on the table dropped 8px from the model and made
+     posAtCoords misroute clicks on the line right after the table. */
+  padding: 4px 0;
+}
+.cm-table-widget {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875em;
+  line-height: inherit;
+}
+.cm-table-widget th,
+.cm-table-widget td {
+  padding: 4px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+.cm-table-widget th {
+  font-weight: 600;
+  font-size: 1rem;
+  color: var(--text);
+}
+.cm-table-widget td {
+  color: var(--text);
+}
+.cm-table-widget tbody tr:hover {
+  background: var(--surface2);
+}
+.cm-table-widget tbody tr:last-child td {
+  border-bottom: none;
+}
+.cm-table-widget .cm-inline-code {
+  font-size: inherit;
+}

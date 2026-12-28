@@ -1,0 +1,184 @@
+/* ─── Chat markdown rendering ──────────────────────────────────────────────── */
+
+.chat-markdown h1, .chat-markdown h2, .chat-markdown h3, .chat-markdown h4 {
+  margin: 0;
+  color: var(--text-strong);
+}
+/* Compressed parity with the editor's heading scale (theme.ts: 1.875/1.5/1.25/1.1 of a
+   16px base). Chat's base is 14px in a narrow column, so the ratios are compressed —
+   the hierarchy reads without h1 dominating the message. h4 is the exception and sits at
+   the editor's own 1.1 — the bottom of a compressed scale stops reading as a heading at
+   all. Weight is a FLAT 600 across all four (the editor steps 700/700/600/600): at these
+   sizes the size steps already separate the levels, and a lighter h3/h4 read as body text
+   in a narrow column. Kept as two rules so a level can diverge again without a re-split. */
+.chat-markdown h1, .chat-markdown h2 { font-weight: 600; }
+.chat-markdown h3, .chat-markdown h4 { font-weight: 600; }
+/* Vertical rhythm mirrors the editor's heading padding scale (components/editor/theme.ts:
+   1.35 / 1.05 / 0.825 / 0.64rem above), expressed in rem so it does NOT scale with the
+   heading's own font-size. Bottom is small but non-zero: unlike the editor, chat has no
+   source line under the heading to separate it from the body text. */
+.chat-markdown h1 { font-size: 1.35em;  margin-top: 1.35rem; margin-bottom: 0.35rem; }
+.chat-markdown h2 { font-size: 1.25em;  margin-top: 1.05rem; margin-bottom: 0.3rem; }
+.chat-markdown h3 { font-size: 1.15em; margin-top: 0.825rem; margin-bottom: 0.25rem; }
+.chat-markdown h4 { font-size: 1.1em; margin-top: 0.64rem; margin-bottom: 0.2rem; }
+/* No top gap when a heading opens the message (mirrors editor's first-line rule). */
+.chat-markdown > h1:first-child,
+.chat-markdown > h2:first-child,
+.chat-markdown > h3:first-child,
+.chat-markdown > h4:first-child { margin-top: 0; }
+.chat-markdown strong { font-weight: 600; color: var(--text-strong); }
+.chat-markdown a { color: var(--accent-text); text-decoration: underline; }
+/* WHY: dsh leads external links with an inline svg globe (LinkIcon in
+   lore-markdown.js) sized/aligned as an inline glyph; Tailwind preflight makes
+   every svg display:block, which broke the link onto three lines. */
+.chat-markdown a > svg { display: inline; vertical-align: -0.25em; }
+.chat-markdown ul,
+.chat-markdown ol { padding-left: 1.4em; margin: 0.6rem 0; }
+/* Nested lists sit tight against their parent item */
+.chat-markdown li ul,
+.chat-markdown li ol { margin: 0; }
+.chat-markdown ul > li { list-style: disc; }
+.chat-markdown ol > li { list-style: decimal; }
+/* The sealed sheet's list rhythm (fixed 28px rows + 6px inter-li gap) is tuned
+   for dsh's own 16px+ web UI; in the chat's narrow column it reads as huge
+   gaps between bullets. Tighten the rows and the gap. !important because css
+   load order vs the lazy bundle is not guaranteed (same precedent as the
+   border-radius blanket on .chat-markdown). */
+.chat-markdown :where(ul, ol) li { line-height: 1.5 !important; }
+.chat-markdown :where(ul, ol) li:not(:first-child) { margin-top: 2px !important; }
+.chat-markdown blockquote {
+  border-left: 3px solid var(--border);
+  padding-left: 0.6em;
+  color: var(--text-muted);
+  margin: 0.6rem 0;
+}
+.chat-mermaid {
+  background: var(--surface2);
+  padding: 12px 16px;
+  margin: 0.7rem 0;
+  text-align: center;
+  overflow-x: auto;
+  border-radius: 0;
+}
+.chat-mermaid svg {
+  max-width: 100%;
+  height: auto;
+}
+.chat-markdown del {
+  text-decoration: line-through;
+}
+/* Voice mic button — consistent with header recording button */
+/* AI-chat composer: idle fill one tone darker than the bg-surface panel. */
+.mic-btn-wrap > button.mic-filled { background: var(--surface2); }
+/* Dark: match the composer selectors' hover fill (Button variant 'composer'). */
+html.dark .mic-btn-wrap > button.mic-filled { background: var(--surface3); }
+.mic-btn-wrap > button:hover:not(:disabled):not(.mic-recording):not(.mic-transcribing) {
+  background: var(--green-fill);
+  color: white;
+}
+.mic-btn-wrap > button.mic-recording,
+.mic-btn-wrap > button.mic-recording:hover {
+  background: var(--red-fill) !important;
+  color: white !important;
+}
+.mic-btn-wrap > button.mic-transcribing,
+.mic-btn-wrap > button.mic-transcribing:hover {
+  background:
+    repeating-linear-gradient(
+      -60deg,
+      rgba(251,191,36,0.2),
+      rgba(251,191,36,0.2) 5px,
+      rgba(217,119,6,0.45) 5px,
+      rgba(217,119,6,0.45) 10px
+    ) !important;
+  background-size: 200% 100% !important;
+  animation: rec-barber 1.2s linear infinite;
+  color: #78350f !important;
+}
+html.dark .mic-btn-wrap > button.mic-transcribing,
+html.dark .mic-btn-wrap > button.mic-transcribing:hover {
+  color: #451a03 !important;
+}
+
+/* SYSTEM: audio-player — seek + volume sliders.
+ * accent-color keeps the native thumb (themeable via --accent in BOTH themes) and
+ * honors the no-rounded-corners rule without a fragile custom track/thumb. */
+.audio-player-range {
+  accent-color: var(--accent);
+  border-radius: 0;
+}
+
+/* Chat list's live "agent is working" square (ChatRow): marching-ants dashes
+ * run around an 11×11 square — square corners per the project rule. A CSS
+ * class, not Tailwind, because it is an animation (allowed use of a global class);
+ * the dash period (4+4=8) divides the rect's perimeter (4×8=32), so the
+ * pattern closes at the corners and the -8 offset loops seamlessly. */
+.chat-running-mark rect {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+  animation: chat-running-ants 1.2s linear infinite;
+}
+
+@keyframes chat-running-ants {
+  to { stroke-dashoffset: -8; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-running-mark rect { animation: none; }
+}
+
+/* The open turn's status label (TurnStatusLine): a soft light band sweeps
+ * across the text so a long wait reads as alive. An animation, hence a CSS
+ * class (allowed use of a global class). */
+.turn-status-shimmer {
+  background: linear-gradient(90deg, var(--text-dim) 40%, var(--text) 50%, var(--text-dim) 60%) 0 0 / 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: turn-status-shimmer 2s linear infinite;
+}
+
+@keyframes turn-status-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-status-shimmer { animation: none; background: none; color: inherit; }
+}
+
+/* Chat mode: the side columns (chat list, document) share --surface and the center column
+ * (chat header, messages, composer) is one --bg tone. WHY re-pointing --bg inside the
+ * document slot: the editor and DocumentPage paint bg-bg, and plain @theme resolves
+ * --color-bg at :root, so both tokens are overridden. */
+.chat-mode-doc {
+  --bg: var(--surface);
+  --color-bg: var(--surface);
+}
+/* Dark: the composer selectors rest on --bg, which is now the composer panel itself. */
+html.dark .chat-mode-composer {
+  --composer-control-bg: var(--surface2);
+}
+/* Focus frame for every text-entry field: the same edge, colour and radius as a selected
+   table cell (.cm-table-block :is(th, td):focus-within::before) — the radius exception
+   extended here on operator request. WHY outline, not border: it draws over the field's own
+   border without shifting layout. WHY unlayered and this specificity: it must beat the
+   per-field `outline: none` and Tailwind's `outline-none`. Excluded: the document editor
+   (.cm-content), not a form field, and inline rename inputs ([data-rename-input]), which keep
+   their accent underline on operator request. */
+:is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='button'], [type='submit'], [type='file'], [type='color']), textarea, select, [contenteditable='true']:not(.cm-content)):not([data-rename-input]):focus-visible {
+  outline: var(--select-edge) solid var(--accent);
+  outline-offset: 0;
+  border-radius: var(--radius-select);
+}
+
+/* Hover frame of a dashboard project card: the field focus frame above, on the card's own
+   1px border. WHY no transition: an animated outline passes through a thick white frame. */
+.project-card:hover {
+  border-color: transparent;
+  outline: var(--select-edge) solid var(--accent);
+  outline-offset: -1px;
+  border-radius: var(--radius-select);
+}

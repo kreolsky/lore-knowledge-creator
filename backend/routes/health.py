@@ -21,6 +21,7 @@ from db import get_db
 from event_bus import (
     backplane_publish_failures,
     backplane_subscription_failures,
+    missing_backplane_subscriptions,
     subscriber_failures,
 )
 from ydoc_store import durability_degraded_count
@@ -149,25 +150,28 @@ def _stability_counters() -> dict:
     }
 
 
+def _status(db_ok: bool, redis_ok: bool, agent_lines: dict[str, str]) -> str:
+    """The one-word verdict: "ok" | "degraded"."""
+    # A configured line being unreachable — or refusing with a secret
+    # mismatch — degrades; an UNCONFIGURED line never does (it was never
+    # enabled — reporting it as degraded would cry wolf on a driver-less
+    # deployment).
+    lines_down = any(v in ("unreachable", "secret_mismatch") for v in agent_lines.values())
+    # Unreceived event types clear on their own once the retry succeeds. A failed append
+    # does not: that edit may be gone, so the process reports it until its restart.
+    # Both stay 200 — the replica still serves, and leaving rotation would not help.
+    edits_or_events_lost = bool(missing_backplane_subscriptions()) or durability_degraded_count() > 0
+    healthy = db_ok and redis_ok and not lines_down and not edits_or_events_lost
+    return "ok" if healthy else "degraded"
+
+
 def _health_body(
     db_ok: bool, worker_stamp: str | None, redis_ok: bool,
     agent_lines: dict[str, str] | None = None,
 ) -> dict:
     """Assemble the /api/health response payload (observability counters + drift)."""
-    # A configured line being unreachable — or refusing with a secret
-    # mismatch — degrades; an UNCONFIGURED line never does (it was never
-    # enabled — reporting it as degraded would cry wolf on a driver-less
-    # deployment).
-    lines_down = any(
-        v in ("unreachable", "secret_mismatch") for v in (agent_lines or {}).values()
-    )
-    status = (
-        "ok"
-        if db_ok and redis_ok and not lines_down
-        else "degraded"
-    )
     return {
-        "status": status,
+        "status": _status(db_ok, redis_ok, agent_lines or {}),
         "db": "connected" if db_ok else "disconnected",
         # Redis is a hard dependency (backplane's hard rule: Redis down = service
         # down) — its loss is reported directly here, not only via the
@@ -187,6 +191,8 @@ def _health_body(
         "code_stamp": CODE_STAMP,
         "worker_code_stamp": worker_stamp,
         "worker_stale": worker_stamp is not None and worker_stamp != CODE_STAMP,
+        # This web process only; a worker reports its own in its log.
+        "event_bus_missing_subscriptions": missing_backplane_subscriptions(),
         **_stability_counters(),
         # Per-site SurrealDB query latency (count / total_ms / max_ms) — see query_stats.
         "query_stats": query_stats_snapshot(),

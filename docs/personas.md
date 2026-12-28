@@ -29,7 +29,7 @@ You are a careful research assistant for this project...
 | `keep_tool_trace` | `true` | `false` — after each finished answer the agent keeps only a one-line receipt per tool call instead of the full results. Cheaper long chats; avoid for personas that edit across several messages. |
 | `chat_memory_budget` | `4000` | Size of the memory a new chat starts with, in tokens; `0` turns memory off. Capped by the administrator (16000 by default). |
 | `chat_memory_order` | `recent` | `document` — chats under the current document come first, then the newest. |
-| `regimes_under` | none | Link or id of a folder of standing circumstances shown as «In effect now». Needs memory on. A link must be quoted. |
+| `states_under` | none | Link or id of a folder of your current states, shown as «In effect now». Needs memory on. A link must be quoted. |
 | `chat_recall_budget` | `8000` | How many tokens of earlier exchanges the messages after the start may bring into one chat, in total; `0` turns auto-recall off, at the start of a chat too. Needs memory on. Capped by the administrator (16000 by default). |
 | `chat_recall_turns` | `10` | On how many of a chat's first messages auto-recall is tried. |
 | `chat_recall_query` | `message` | What is searched for: `message` — your message; `context` — your message plus the previous one; `model` — a fast model writes the search (the administrator must set that model). |
@@ -46,7 +46,7 @@ Memory lets a persona start each new chat knowing what you talked about with it 
 
 - **Topics.** In the background, each chat with the persona is split into topics: a title, the substance in a sentence or two, up to five facts tied to their messages, the kind of talk, and attitudes you stated in your own quoted words. Older chats catch up when memory is turned on.
 - **The memory block.** A new chat first receives the earlier exchanges close in subject to your first message, word for word (long ones are cut), at most two per topic. What is left of `chat_memory_budget` goes to the topics of your recent chats, newest first (or by `chat_memory_order`). Your last conversation is always included, even minutes after it ended: until its topics are ready, its last two exchanges are quoted. Older chats are found by search when you refer to them; the agent opens a chat itself when it needs the details.
-- **«In effect now»** (`regimes_under`). Standing circumstances — a course of treatment, a trip, a release freeze — each a document in that folder with `type: regime` and `expires_at: <date or date-time>` in its header. They lead the memory until they expire. Track something you want the agent to follow up on — a chore, an errand, a question to come back to — as a task instead (see the in-app guide, Tasks). The agent can add, change or end one from the chat. Everyone who chats with the persona and can open the folder sees them, so keep regimes in a personal project.
+- **«In effect now»** (`states_under`). Your current states — a course of treatment, a trip, a release freeze — each a document in that folder with `type: state` in its header. They lead the memory and are loaded whole, on a size limit of their own (about 18,000 characters together); one that does not fit is named in a warning, never cut. `starts_at: <date>` keeps a state to its title until it begins, `expires_at: <date or date-time>` ends it; without `expires_at` it is open-ended. The agent keeps the states current from what you say in the chat, and asks before changing medicines, personal papers, bookings and money. Track something you want the agent to follow up on — a chore, an errand, a question to come back to — as a task instead (see the in-app guide, Tasks). Everyone who chats with the persona and can open the folder sees them, so keep states in a personal project.
 - **Auto-recall** (`chat_recall_budget`). As the chat goes on, a message among its first ten that is close in subject to an earlier discussion brings in the original exchanges, at most two per topic, until the budget for the chat is used up. An exchange already quoted in the chat is not quoted again. Short messages (*thanks*, *ok*) are not compared.
 - **What you see.** The persona list shows a brain for a persona with memory. Above the message that received it, the chat shows a memory group: **Persona memory** (the chats it received) and **Recalled** (exchanges brought in by auto-recall). Each entry opens its chat.
 - **Membership.** A chat belongs to the memory of the persona selected in it; switching persona moves the whole chat to the new persona's memory, and Default takes it out. Deleted chats and chats marked **Unindexed** never count.
@@ -73,12 +73,12 @@ Every new chat starts with the topics of your recent chats with this persona, so
 ---
 chat_memory_budget: 12000
 chat_recall_budget: 2000
-regimes_under: "[Now](doc:abc123)"
+states_under: "[Now](doc:abc123)"
 ---
 You are my personal assistant...
 ```
 
-Memory, the current circumstances from the `Now` folder, and verbatim recall of earlier exchanges on the same subject.
+Memory, the current states from the `Now` folder, and verbatim recall of earlier exchanges on the same subject.
 
 ### Answers first, edits on request
 

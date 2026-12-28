@@ -14,7 +14,7 @@ export const DEFAULT_COLUMN_WIDTH = 160;
 
 /**
  * WHY: the px width a new table is born at = the DEFAULT text column width
- * (`--content-max-width` in index.css, 52.75rem at 16px). A viewer's wider column
+ * (`--content-max-width` in styles/tokens.css, 52.75rem at 16px). A viewer's wider column
  * preset does not change it: the width is stored and shared by every viewer. MUST equal the backend
  * `BIRTH_TABLE_WIDTH` in `backend/table_serialize.py`.
  */

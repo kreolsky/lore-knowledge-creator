@@ -49,7 +49,7 @@ function startResize(e: PointerEvent, host: ResizeHost, next: NextWidths): void 
   e.stopPropagation();
   if (!host.canEdit()) return;
   const startX = e.clientX;
-  // Keeps the moved edges lit (index.css) while the pointer leaves the control mid-drag.
+  // Keeps the moved edges lit (styles/editor-tables-math.css) while the pointer leaves the control mid-drag.
   const control = e.currentTarget as HTMLElement;
   control.classList.add('cm-table-block-resize--active');
   let base: ColumnWidth[] | null = null;
@@ -177,7 +177,7 @@ function naturalColumnWidth(doc: Y.Doc, tableId: string, colId: ColId, root: Ele
     const cell = root.querySelector(`[data-row-id="${rowId}"][data-col-id="${colId}"]`);
     if (!cell) continue;
     // WHY: the cell has padding 0; the text padding lives on the mounted editor's
-    // .cm-content or on the lazy placeholder (index.css `.cm-table-block th`).
+    // .cm-content or on the lazy placeholder (styles/editor-tables-math.css `.cm-table-block th`).
     const host = cell.querySelector('.cm-content') ?? cell.querySelector('.cm-table-block-cell-editor') ?? cell;
     const style = getComputedStyle(host);
     ctx.font = style.font || `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;

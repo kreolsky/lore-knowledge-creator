@@ -37,13 +37,13 @@ const variants: Record<string, string> = {
   danger: dangerFill,
   subtle: 'bg-surface2 text-text-muted hover:bg-[var(--subtle-hover-bg)] hover:text-text',
   // SYSTEM: ui-primitives — composer selectors (model / mode / system-prompt).
-  // ARCH: darker-than-field in BOTH themes via --composer-control-bg (index.css):
+  // ARCH: darker-than-field in BOTH themes via --composer-control-bg (styles/tokens.css):
   // light uses surface2 (#dbd8d2 < surface), dark uses bg (#1e1e1e < surface).
   composer: 'bg-[var(--composer-control-bg)] text-text-muted hover:bg-surface3 hover:text-text',
   // A control resting on a surface2 panel: one tone darker at rest, two on hover.
   panel: 'bg-surface3 text-text-muted hover:bg-surface4 hover:text-text',
   dashed:
-    // text-ui-base = the document-row font (13px, index.css .doc-item): the
+    // text-ui-base = the document-row font (13px, styles/tree.css .doc-item): the
     // dashed button is a tree row action ("Add document", section-shell back
     // button) and must match. Token, not a px literal (styling gate).
     'flex items-center gap-1.5 w-full mb-1 py-2 px-2.5 border border-dashed border-border bg-transparent text-text-muted text-ui-base hover:border-accent hover:text-accent-text hover:bg-accent-soft',

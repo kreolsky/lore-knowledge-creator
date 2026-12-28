@@ -11,7 +11,7 @@ import { apiClient } from '../../api/client';
 import type { Language } from '../../types';
 import type { UIState } from '../ui-store';
 import { readCachedColors } from '../../theme/apply-colors';
-import { emptyOverrides, sanitizeOverrides, type ColorOverrides } from '../../theme/color-tokens';
+import { sanitizeOverrides, type ColorOverrides } from '../../theme/color-tokens';
 import { DEFAULT_SOUND_PRESET, isSoundChoice, type SoundChoice } from '../../utils/sound-presets';
 
 export type ThemeSlice = Pick<
@@ -84,7 +84,7 @@ export interface GlobalPrefs {
   // (same shape as panelWidths.chatsLeft ?? left).
   chatsSidebarPinned: boolean | null;
   // INVARIANT(persisted): sparse per-theme map token → color; reset = key deleted.
-  // Why: defaults stay in index.css, so a later palette change reaches every token
+  // Why: defaults stay in styles/tokens.css, so a later palette change reaches every token
   // the user did not touch. Loaded raw-then-sanitized (the server does not validate).
   colorOverrides: ColorOverrides;
   // WHY: global like theme — which chime a person hears is a habit, not a project fact;
@@ -196,8 +196,9 @@ export function createThemeSlice(set: UISet, get: UIGet): ThemeSlice {
         try {
           const data: Partial<GlobalPrefs> = await apiClient.get('/preferences/_global');
           if (!data || Object.keys(data).length === 0) {
-            // Empty prefs = a fresh account: drop any colors left by a previous one.
-            set({ colorOverrides: emptyOverrides(), globalPrefsLoaded: true });
+            // Empty prefs = a fresh account: drop everything a previous one left in this tab,
+            // except theme and language, which may be chosen before sign-in.
+            set({ ...GLOBAL_DEFAULTS, theme: get().theme, language: get().language, globalPrefsLoaded: true });
             return;
           }
           const theme = data.theme ?? GLOBAL_DEFAULTS.theme;

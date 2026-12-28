@@ -52,7 +52,7 @@ def _parse_iso(value) -> datetime | None:
 
 
 def doc_ref_id(entry) -> str | None:
-    """A document reference (a `depends` entry, a persona's `regimes_under`) → a document id: a Lore link (`[t](doc:id)` /
+    """A document reference (a `depends` entry, a persona's `states_under`) → a document id: a Lore link (`[t](doc:id)` /
     `[t](id)`, read by the mentions tokenizer) or a bare SAFE_ID_RE id.
     None = unresolvable."""
     if not isinstance(entry, str):

@@ -438,6 +438,17 @@ function InterruptedReplyNode({ data }: { data: unknown }) {
   );
 }
 
+/** What woke the turn. Only a subagent's settlement has a line of its own; any
+ * other source keeps the fallback chip. */
+function TurnTriggerNode({ node }: { node: TurnNodeLike }) {
+  const { t } = useTranslation();
+  const source = (node.data as { source?: { kind?: unknown; stopReason?: unknown } } | null)?.source;
+  if (source?.kind !== 'subagent-settled') return <FallbackNode node={node} />;
+  const key = source.stopReason === 'aborted' ? 'chatSubagentStopped'
+    : source.stopReason === 'error' ? 'chatSubagentFailed' : 'chatSubagentFinished';
+  return <div className="text-xs text-text-dim my-1">{t(key)}</div>;
+}
+
 /** The neutral fallback chip — ANY kind without a dedicated renderer, labelled
  * by its kind. Adding a renderer for a kind is an improvement, never the
  * condition for being visible (the assembler decides visibility upstream). */
@@ -470,6 +481,7 @@ function TurnNode({ node, nodes, isStreaming, onContinue, onOpenRun, only }: {
     case 'image-gen': return <ImageGenNode data={node.data} selfOpening={opensItself(node)} />;
     case 'compaction-mint': return <CompactionMintNode data={node.data} />;
     case 'interrupted-reply': return <InterruptedReplyNode data={node.data} />;
+    case 'turn-trigger': return <TurnTriggerNode node={node} />;
     case 'turn-error': {
       const d = (typeof node.data === 'object' && node.data !== null ? node.data : {}) as Record<string, unknown>;
       // WHY: dsh blanks an AUTH failure's message deliberately (a provider auth

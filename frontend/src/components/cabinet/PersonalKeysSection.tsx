@@ -2,19 +2,17 @@
  *
  * Same row shape as the MCP sections: one collapsible row per key (chevron ·
  * name · hosts · enabled · armed delete), the form in the expanded panel, a
- * create panel above the list. The auth shape is picked from client presets
- * that map onto the three stored fields (header_name, header_template,
- * query_param); a row's preset is derived from those fields, never stored.
- * The value field is write-only. Under each key: the html pages that use it.
+ * create panel above the list. Under each key: the html pages that use it.
  */
 
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
 import { cabinetFetch } from '../../api/cabinet';
 import { createArmedAction, type ArmedActionCore } from '../../hooks/useArmedAction';
-import { Button, CenterHeading, FieldCheckbox, FieldInput, IconButton, SegmentedControl } from '../ui';
+import { Button, CenterHeading, FieldCheckbox, IconButton } from '../ui';
 import { useTranslation } from '../../i18n';
 import { KeyPageConnections, usePageConnections } from './KeyPageConnections';
+import { SecretForm, type SecretBody } from './SecretForm';
 
 /** One personal key row from GET /api/cabinet/secrets — metadata only.
  * INVARIANT(security): the value and the base path never reach the client;
@@ -22,7 +20,7 @@ import { KeyPageConnections, usePageConnections } from './KeyPageConnections';
  * Why: the browser is outside the vault's trust boundary — chat frames relay
  * payloads toward the model and a leaked session cookie reads the cabinet —
  * so both exist only in the server-side Fernet ciphertext. */
-interface SecretRow {
+export interface SecretRow {
   name: string;
   description: string;
   hosts: string[];
@@ -36,256 +34,8 @@ interface SecretRow {
   updated_at: string | null;
 }
 
-type Preset = 'bearer' | 'xapikey' | 'basic' | 'query' | 'custom';
-
-// Server defaults (user_secrets.DEFAULT_*) — also what Query mode leaves in
-// the header fields, since the server sends no header when query_param is set.
-const DEFAULT_HEADER = 'Authorization';
-const DEFAULT_TEMPLATE = 'Bearer {{value}}';
-
-/** Header presets: (header_name, header_template); Query and Custom are not here. */
-const HEADER_PRESETS: Record<'bearer' | 'xapikey' | 'basic', [string, string]> = {
-  bearer: [DEFAULT_HEADER, DEFAULT_TEMPLATE],
-  xapikey: ['X-API-Key', '{{value}}'],
-  basic: [DEFAULT_HEADER, 'Basic {{value_b64}}'],
-};
-
-/** A row's preset, derived from its stored fields; no match ⇒ Custom. */
-function derivePreset(row: SecretRow): Preset {
-  if (row.query_param) return 'query';
-  const hit = (Object.keys(HEADER_PRESETS) as (keyof typeof HEADER_PRESETS)[]).find(p => {
-    const [name, template] = HEADER_PRESETS[p];
-    return row.header_name.toLowerCase() === name.toLowerCase() && row.header_template === template;
-  });
-  return hit ?? 'custom';
-}
-
-/** Split the hosts input (comma/semicolon/space separated) into entries;
- * the backend re-validates and canonicalizes each `host[:port]` / `*.domain`. */
-function parseHosts(input: string): string[] {
-  return input.split(/[,;\s]+/).map(h => h.trim()).filter(Boolean);
-}
-
-type SecretBody = Record<string, unknown>;
-
 // WHY: `+` is outside the secret-name charset, so no row can collide with the create panel.
 const NEW_PANEL = '+new';
-
-/** Create/edit form — one instance at a time; `key` at the mount site resets it.
- * INVARIANT(security): the value and base path fields are write-only — the API never
- * returns them, and the form never echoes them back (edit prefill leaves them empty).
- * Why: an echoed value would land in React state, devtools and any future
- * toast — the exact surfaces the vault keeps the key out of. */
-function SecretForm({ initial, disabled, error, onSave, onCancel }: {
-  initial: SecretRow | null;
-  disabled: boolean;
-  error: string | null;
-  onSave: (body: SecretBody) => void;
-  onCancel: () => void;
-}) {
-  const { t } = useTranslation();
-  const initialPreset = initial ? derivePreset(initial) : 'bearer';
-  const [name, setName] = useState(initial?.name ?? '');
-  const [description, setDescription] = useState(initial?.description ?? '');
-  const [hostsInput, setHostsInput] = useState(initial?.hosts.join(', ') ?? '');
-  const [value, setValue] = useState('');
-  const [basePath, setBasePath] = useState('');
-  const [skipApproval, setSkipApproval] = useState(initial?.skip_approval ?? false);
-  const [preset, setPreset] = useState<Preset>(initialPreset);
-  const [queryParam, setQueryParam] = useState(initial?.query_param || 'key');
-  const [headerName, setHeaderName] = useState(initialPreset === 'custom' ? initial?.header_name ?? '' : '');
-  const [headerTemplate, setHeaderTemplate] = useState(initialPreset === 'custom' ? initial?.header_template ?? '' : '');
-  // A non-default auth, or a path stored or to re-enter, must not hide behind a closed toggle.
-  const [advancedOpen, setAdvancedOpen] = useState(
-    initialPreset !== 'bearer' || (!!initial && (initial.has_base_path || !initial.is_set)),
-  );
-
-  const hosts = parseHosts(hostsInput);
-  // Moving a key needs the value again — the server refuses otherwise (see
-  // _secret_update_sets); this only says so before the click.
-  const hostsChanged = !!initial && [...hosts].sort().join() !== [...initial.hosts].sort().join();
-  const valuePlaceholder = [
-    hostsChanged && t('secretHostsNeedValue'),
-    initial && (initial.is_set ? t('secretKeepValue') : t('secretReenter')),
-    preset === 'basic' && t('secretBasicValuePlaceholder'),
-    t('secretValuePlaceholder'),
-  ].find(Boolean) as string;
-  const pathValue = basePath.trim();
-
-  const authFields = (): SecretBody => {
-    if (preset === 'query') {
-      return { header_name: DEFAULT_HEADER, header_template: DEFAULT_TEMPLATE, query_param: queryParam.trim() };
-    }
-    const [h, tpl] = preset === 'custom'
-      ? [headerName.trim() || DEFAULT_HEADER, headerTemplate.trim() || DEFAULT_TEMPLATE]
-      : HEADER_PRESETS[preset];
-    // query_param goes on every save: '' clears a former Query row.
-    return { header_name: h, header_template: tpl, query_param: '' };
-  };
-
-  const save = () => {
-    onSave({
-      ...(initial ? {} : { name: name.trim() }),
-      description: description.trim(),
-      hosts,
-      skip_approval: skipApproval,
-      ...authFields(),
-      ...(value ? { value } : {}),
-      ...(pathValue ? { base_path: pathValue } : {}),
-    });
-  };
-
-  // What the server refuses in words (a part missing on a move, a key with
-  // neither value nor path) is not repeated here.
-  const canSave = hosts.length > 0
-    && (preset !== 'query' || !!queryParam.trim())
-    && (initial ? !(hostsChanged && !value && !pathValue) : !!name.trim() && (!!value || !!pathValue));
-
-  return (
-    <div className="flex flex-col gap-2">
-      {initial && !initial.is_set && (
-        <p className="text-xs text-red">{t('secretReenter')} — {t('secretReenterHint')}</p>
-      )}
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] gap-2">
-        {/* The server never renames — PATCH addresses the row by name. */}
-        <FieldInput
-          onPanel
-          className="font-mono"
-          value={name}
-          onChange={e => setName(e.target.value)}
-          placeholder={t('secretNamePlaceholder')}
-          maxLength={64}
-          disabled={disabled || !!initial}
-          autoFocus={!initial}
-        />
-        <FieldInput
-          onPanel
-          value={description}
-          onChange={e => setDescription(e.target.value)}
-          placeholder={t('secretDescriptionPlaceholder')}
-          maxLength={2000}
-          disabled={disabled}
-        />
-      </div>
-      <FieldInput
-        onPanel
-        className="font-mono"
-        value={hostsInput}
-        onChange={e => setHostsInput(e.target.value)}
-        placeholder={t('secretHostsPlaceholder')}
-        disabled={disabled}
-      />
-      <p className="text-xs text-text-dim -mt-1">{t('secretHostsHint')}</p>
-      <FieldInput
-        onPanel
-        type="password"
-        value={value}
-        onChange={e => setValue(e.target.value)}
-        placeholder={valuePlaceholder}
-        autoComplete="new-password"
-        maxLength={8192}
-        disabled={disabled}
-      />
-      {/* The key field names its destination, at the exact field where the
-          value is typed. */}
-      {hosts.length > 0 && (
-        <p className="text-xs text-text-dim font-mono -mt-1">
-          {t('secretGoesTo', { hosts: hosts.join(' · ') })}
-        </p>
-      )}
-      <FieldCheckbox
-        checked={skipApproval}
-        onChange={setSkipApproval}
-        label={t('secretSkipApproval')}
-        title={t('secretSkipApprovalHint')}
-        disabled={disabled}
-      />
-      <div>
-        <Button onClick={() => setAdvancedOpen(open => !open)} disabled={disabled}>
-          {advancedOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          {t('secretAdvanced')}
-        </Button>
-      </div>
-      {advancedOpen && (
-        <>
-          <p className="text-xs text-text-dim">{t('secretAuthHint')}</p>
-          <div>
-            <SegmentedControl
-              ariaLabel={t('secretAuthHint')}
-              options={[
-                { value: 'bearer', label: 'Bearer' },
-                { value: 'xapikey', label: 'X-API-Key' },
-                { value: 'basic', label: 'Basic' },
-                { value: 'query', label: t('secretPresetQuery') },
-                { value: 'custom', label: t('secretPresetCustom') },
-              ]}
-              value={preset}
-              onChange={p => setPreset(p as Preset)}
-              disabled={disabled}
-            />
-          </div>
-          {preset === 'query' && (
-            <FieldInput
-              onPanel
-              className="font-mono"
-              value={queryParam}
-              onChange={e => setQueryParam(e.target.value)}
-              placeholder={t('secretQueryParamPlaceholder')}
-              maxLength={64}
-              disabled={disabled}
-            />
-          )}
-          {preset === 'custom' && (
-            <>
-              <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2">
-                <FieldInput
-                  onPanel
-                  className="font-mono"
-                  value={headerName}
-                  onChange={e => setHeaderName(e.target.value)}
-                  placeholder={t('secretHeaderNamePlaceholder')}
-                  disabled={disabled}
-                />
-                <FieldInput
-                  onPanel
-                  className="font-mono"
-                  value={headerTemplate}
-                  onChange={e => setHeaderTemplate(e.target.value)}
-                  placeholder={t('secretHeaderTemplatePlaceholder')}
-                  disabled={disabled}
-                />
-              </div>
-              <p className="text-xs text-text-dim -mt-1">{t('secretHeaderHint')}</p>
-            </>
-          )}
-          {/* A secret like the value: password type, never prefilled. */}
-          <FieldInput
-            onPanel
-            className="font-mono"
-            type="password"
-            value={basePath}
-            onChange={e => setBasePath(e.target.value)}
-            placeholder={[
-              initial?.has_base_path && hostsChanged && t('secretBasePathDropOnMove'),
-              initial?.has_base_path && t('secretKeepValue'),
-              t('secretBasePathPlaceholder'),
-            ].find(Boolean) as string}
-            autoComplete="new-password"
-            maxLength={1024}
-            disabled={disabled}
-          />
-        </>
-      )}
-      <div className="flex gap-2 items-center">
-        <Button variant="primary" onClick={save} disabled={disabled || !canSave}>
-          {t('save')}
-        </Button>
-        <Button onClick={onCancel} disabled={disabled}>{t('cancel')}</Button>
-        {error && <span className="text-xs text-red">{error}</span>}
-      </div>
-    </div>
-  );
-}
 
 /** The armed row's name and the core that arms it. */
 function useArmedDelete(): [string | null, ArmedActionCore<string>] {
@@ -338,8 +88,10 @@ export function PersonalKeysSection() {
     const [data, err] = await cabinetFetch('secrets', body, 'POST');
     setBusy(null);
     if (err) { setMsg({ id: NEW_PANEL, text: err }); return; }
-    setSecrets(prev => [...(prev ?? []), data as SecretRow].sort((a, b) => a.name.localeCompare(b.name)));
-    setExpanded(null);
+    const row = data as SecretRow;
+    setSecrets(prev => [...(prev ?? []), row].sort((a, b) => a.name.localeCompare(b.name)));
+    // The open panel starts with a ready request to the agent.
+    setExpanded(row.name);
   };
 
   const save = async (row: SecretRow, body: SecretBody) => {

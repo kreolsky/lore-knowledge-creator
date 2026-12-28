@@ -1,0 +1,421 @@
+/* ─── LEFT TAB BAR ───────────────────── */
+.left-tab-bar {
+  width: 36px;
+  height: 100%;
+  background: var(--surface2);
+  border-right: 1px solid var(--border-soft);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  z-index: 2;
+  /* UserControls sits at the bottom of this bar — keep it above the home indicator. */
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.left-bar-tab {
+  width: 36px;
+  height: 36px;
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.15s, color 0.15s;
+}
+.left-bar-tab:hover {
+  background: var(--surface3);
+  color: var(--text-muted);
+}
+.left-bar-tab.active {
+  color: var(--accent-text);
+  background: var(--surface);
+}
+/* Pin toggle: a bare icon on the bar — no fill on hover or when pinned. */
+.left-bar-tab--pin,
+.left-bar-tab--pin:hover {
+  background: transparent;
+}
+
+/* Bottom UserControls IconButtons must fill the bar like the tabs above.
+   The bar grew 30→36px; IconButton's shared md size (w-[30px]) did not —
+   override here, not in IconButton (md is 30px everywhere else). */
+.left-tab-bar button {
+  width: 36px;
+  height: 36px;
+}
+
+/* ─── COMPACT DRAWER (tree over the center on a compact viewport) ─── */
+.compact-drawer {
+  transform: translateX(-100%);
+  transition: transform 0.2s ease;
+}
+.compact-drawer--open {
+  transform: translateX(0);
+}
+
+/* ─── RIGHT PANEL HEADER (horizontal tabs) ─── */
+.right-panel-header {
+  height: 48px;
+  position: relative;
+  z-index: 13;
+  background: var(--header-bg);
+  border-bottom: 1px solid var(--border-soft);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 0;
+  flex-shrink: 0;
+}
+html.dark .right-panel-header,
+html.dark .panel-header {
+  border-bottom-color: var(--surface);
+}
+html.dark .left-tab-bar {
+  border-right-color: var(--surface);
+}
+html.dark .resizer:not(:hover):not(.dragging)::before {
+  background: var(--surface);
+}
+
+.right-tab {
+  width: 38px;
+  height: 100%;
+  cursor: pointer;
+  border: none;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.15s, color 0.15s;
+}
+
+.right-tab.inactive {
+  background: transparent;
+  color: var(--text-dim);
+}
+.right-tab.inactive:hover {
+  background: var(--surface3);
+  color: var(--text-muted);
+}
+.right-tab.active {
+  background: var(--surface);
+  color: var(--accent-text);
+}
+
+/* The active right tab — or, while the panel is closed, a tinted one — bleeds
+ * over .right-panel-header's bottom border so it merges with what is below
+ * instead of showing a grey seam. A tinted inactive tab must NOT bleed while a
+ * panel is open: it would poke 1px into the other tab's panel.
+ * INVARIANT: the +1px MUST equal .right-panel-header's border-bottom width.
+ * Why: the previous idiom (border-bottom: 2px <own colour> + margin-bottom:-1px)
+ * did NOT extend the box — under the header's align-items:center the negative
+ * margin only re-centered it, leaving half the border visible as a line. */
+.right-tab.active,
+.right-panel-header--closed .right-tab.notes-tab-thread,
+.right-panel-header--closed .right-tab.notes-tab-unread,
+.right-panel-header--closed .right-tab.refs-tab-unread,
+.right-panel-header--closed .right-tab.access-tab--red,
+.right-panel-header--closed .right-tab.access-tab--yellow,
+.right-panel-header--closed .right-tab.access-tab--blue {
+  height: calc(100% + 1px);
+  align-self: flex-start;
+}
+
+/* Yellow tab tint — the notes tab with an open thread.
+ * SYSTEM: inbox — the *-tab-unread classes (a flagged external note/reference
+ * arrived for this user, see useInboxSummary) join the SAME selector groups:
+ * one yellow, one meaning. The values ARE --inbox-mark's tokens (the alias in
+ * :root points at these very vars), so the tab, the flagged list item and
+ * the row cannot drift apart. */
+.right-tab.notes-tab-thread.active,
+.right-tab.notes-tab-unread.active,
+.right-tab.refs-tab-unread.active {
+  background: var(--warm-tint);
+  color: var(--warm-ink);
+}
+html.dark .right-tab.notes-tab-thread.active,
+html.dark .right-tab.notes-tab-unread.active,
+html.dark .right-tab.refs-tab-unread.active {
+  background: var(--warm-tint);
+  color: #c8b840;
+}
+.right-tab.notes-tab-thread.inactive,
+.right-tab.notes-tab-unread.inactive,
+.right-tab.refs-tab-unread.inactive {
+  background: var(--warm-strong);
+  color: var(--warm-ink);
+}
+.right-tab.notes-tab-thread.inactive:hover,
+.right-tab.notes-tab-unread.inactive:hover,
+.right-tab.refs-tab-unread.inactive:hover {
+  background: var(--warm-tint);
+  color: #504810;
+}
+html.dark .right-tab.notes-tab-thread.inactive,
+html.dark .right-tab.notes-tab-unread.inactive,
+html.dark .right-tab.refs-tab-unread.inactive {
+  background: var(--warm-strong);
+  color: #c8b840;
+}
+html.dark .right-tab.notes-tab-thread.inactive:hover,
+html.dark .right-tab.notes-tab-unread.inactive:hover,
+html.dark .right-tab.refs-tab-unread.inactive:hover {
+  background: var(--warm-tint);
+  color: #d4c84a;
+}
+
+/* ─── Access tab tint — strongest active external access (plan item 8) ─────── */
+/* Mirrors the notes-tab-thread pattern: a class on .right-tab that tints the
+ * collapsed tab. red = agent read-write, yellow = active share / public,
+ * blue = widget-only. Human members do NOT tint (decided). Tint is cosmetic. */
+.right-tab.access-tab--red.inactive {
+  background: var(--red-fill);
+  color: #fff;
+}
+.right-tab.access-tab--red.active {
+  background: var(--red-fill);
+  color: #fff;
+}
+.right-tab.access-tab--yellow.inactive {
+  background: var(--warm-strong);
+  color: var(--warm-ink);
+}
+.right-tab.access-tab--yellow.active {
+  background: var(--warm-mid);
+  color: #504810;
+}
+.right-tab.access-tab--blue.inactive {
+  background: var(--blue);
+  color: #fff;
+}
+.right-tab.access-tab--blue.active {
+  background: var(--blue);
+  color: #fff;
+}
+html.dark .right-tab.access-tab--yellow.inactive {
+  background: var(--warm-strong);
+  color: #c8b840;
+}
+html.dark .right-tab.access-tab--yellow.active {
+  background: var(--warm-tint);
+  color: #c8b840;
+}
+
+/* ─── RIGHT PANEL ─────────────────────── */
+.right-panel {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+  z-index: 2;
+  transition: background 0.2s;
+}
+
+/* Notes panel with active thread — opaque warm yellow background */
+.right-panel--notes-thread {
+  background: var(--warm-tint);
+}
+html.dark .right-panel--notes-thread {
+  background: var(--warm-tint);
+}
+
+/* Note chat input: yellow-dark bg + yellow-sep border. The text input is the public
+   guest's name field above the composer — same chrome as the textarea under it. */
+.right-panel--notes-thread textarea,
+.right-panel--notes-thread input:not([type=checkbox]):not([type=radio]) {
+  background: var(--warm-mid);
+  border-color: var(--warm-sep);
+}
+html.dark .right-panel--notes-thread textarea,
+html.dark .right-panel--notes-thread input:not([type=checkbox]):not([type=radio]) {
+  background: var(--warm-mid);
+  border-color: var(--warm-sep);
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-soft);
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Shared scroll-container boilerplate for the right-panel list containers.
+   Both .panel-body (non-pill panels) and .pill-list (pill lists) compose this
+   so the flex+scroll+scrollbar rules can't drift between them; each class below
+   declares only its own padding/gap. */
+.panel-body,
+.pill-list {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  scrollbar-width: none;
+}
+.panel-body::-webkit-scrollbar,
+.pill-list::-webkit-scrollbar { display: none; }
+
+/* Non-pill panels (e.g. HistoryPanel). */
+.panel-body {
+  padding: 10px 12px 12px;
+  gap: 8px;
+}
+
+/* ─── PILL LIST (chat / notes / references / search container) ── */
+/* SYSTEM: pill-list — single source of list-container spacing for chat/notes/refs/search.
+   Parallel to .panel-body (which non-pill panels still use); do NOT reuse .panel-body
+   for pill lists. Outer padding 8/8/12, inter-pill gap via the `--pill-gap` variable
+   (:root) so the note-group wrapper and this rule share one knob — user-confirmed values. */
+.pill-list {
+  padding: 8px 8px 12px;
+  gap: var(--pill-gap);
+}
+
+/* ─── NOTE INNER ELEMENTS (used in NotesPanel) ── */
+.note-time {
+  font-size: 11px;
+  color: var(--text-dim);
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+/* ─── RESIZER ────────────────────────── */
+.resizer {
+  position: relative;
+  width: 0;
+  flex-shrink: 0;
+  cursor: col-resize;
+  /* WHY: above .resizer-v (14) — a panel's edge handle must win where it meets the chat input's row resizer. */
+  z-index: 15;
+  overflow: visible;
+  will-change: transform;
+  /* Claim the drag gesture so the browser doesn't scroll/select while resizing by touch. */
+  touch-action: none;
+}
+/* Unpinned left panel: the resizer rides the floating panel's outer right edge
+   (left is set inline from the panel width). */
+.resizer--floating {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  z-index: 6;
+}
+.resizer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  background: var(--border-soft);
+  transition: width 0.15s, left 0.15s;
+  pointer-events: none;
+  z-index: 5;
+}
+.resizer:hover::before,
+.resizer.dragging::before {
+  width: var(--resize-edge);
+  left: calc(var(--resize-edge) / -2);
+  background: var(--accent);
+}
+/* Right resizer: visible line starts below header so header and right panel tabs merge visually */
+.resizer--right::before,
+.resizer--right::after {
+  top: 48px;
+}
+
+/* ─── VERTICAL RESIZER ───────────────── */
+.resizer-v {
+  position: relative;
+  height: 0;
+  flex-shrink: 0;
+  cursor: row-resize;
+  z-index: 14;
+  overflow: visible;
+  will-change: transform;
+  touch-action: none;
+}
+.resizer-v::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -4px;
+  height: 8px;
+  z-index: 6;
+}
+.resizer-v::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  background: var(--border);
+  transition: height 0.15s, top 0.15s;
+  pointer-events: none;
+  z-index: 5;
+}
+/* Chat mode: no resting separator between answers and the composer; hover/drag still shows. */
+.resizer-v--quiet:not(:hover):not(.dragging)::before { background: transparent; }
+.resizer-v:hover::before,
+.resizer-v.dragging::before {
+  height: var(--resize-edge);
+  top: calc(var(--resize-edge) / -2);
+  background: var(--accent);
+}
+
+/* Touch devices: widen the invisible grab zones (~8px → 24px) so a finger can
+   catch the resizer edge. Targets coarse pointers only — desktop mouse keeps 8px. */
+@media (pointer: coarse) {
+  /* Finger-sized hit zones: taller tree rows, wider row-action buttons. */
+  .doc-item { padding-top: 10px; padding-bottom: 10px; }
+  .doc-action-btn,
+  .doc-action-btn.add-child,
+  .doc-gear-actions .doc-action-btn { width: 32px; height: auto; align-self: stretch; }
+  .doc-gear-icon { width: 32px; height: auto; align-self: stretch; }
+  /* WHY: iOS Safari zooms the page when focusing a field whose font-size is < 16px. */
+  input, textarea, [contenteditable="true"] { font-size: 16px !important; }
+  .resizer::after {
+    left: -12px;
+    width: 24px;
+  }
+  .resizer-v::after {
+    top: -12px;
+    height: 24px;
+  }
+  /* WHY: the narrow chat input row would wrap the token/cache meters onto a second
+     line; they are diagnostic, not needed on a phone. */
+  .chat-usage-meters { display: none; }
+}
+
+/* Lift bottom-edge controls above the device's home indicator / system bar. */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.field-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}

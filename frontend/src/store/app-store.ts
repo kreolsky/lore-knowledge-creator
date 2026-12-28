@@ -111,6 +111,10 @@ registerAppBridge({
 registerLogoutHandler(() => clearReferencesInFlight());
 // Stashed reference bodies are user-scoped data, same as the SWR list above.
 registerLogoutHandler(() => clearDroppedBodies());
+// INVARIANT(security): sign-out closes the prefs hydration gate and drops the project layout.
+// Why: `currentProject` and the ui-store survive a soft logout, and leaving the project saves
+// the layout first — under the next person's account, over their own folds, tabs and search.
+registerLogoutHandler(() => useUIStore.getState().resetForProjectSwitch(true));
 
 // Re-exported so the module's import surface survived the W6 slice split:
 // app-store.test.ts imports clearHydrateInFlight from HERE (11 call sites).

@@ -4,7 +4,9 @@ from datetime import datetime, timezone
 
 from chat_memory import (
     HEADER,
-    _regime_lines,
+    STATES_BUDGET,
+    _state_entries,
+    _state_rows,
     fill_chats,
     render_block,
 )
@@ -42,33 +44,39 @@ def test_whole_chats_until_the_one_crossing_the_budget():
     fill = fill_chats(picked[0], picked, frozenset({"m00", "m10", "m20"}), {"d3"})
     assert [(c["sid"], len(c["topics"])) for c in fill] == [("c0", 0), ("c3", 1), ("c2", 1)], \
         "the newest stays first with chat_memory_order: document too"
-    block, shown = render_block(fill, 100, regimes="REG", similar="SIM " * 400)
-    assert block.startswith("REG\n\nSIM ") and [c["sid"] for c in shown] == ["c0"]
+    block, shown = render_block(fill, 100, states="STATE", similar="SIM " * 400)
+    assert block.startswith("STATE\n\nSIM ") and [c["sid"] for c in shown] == ["c0"]
+    # The states ride on their own budget: a big section costs the chats nothing.
+    assert render_block(chats, 2500, states="S" * 40_000)[1] == render_block(chats, 2500)[1]
 
 
-def _regime(n: int, expires=None, error: bool = False) -> dict:
-    props = {"type": "regime"} | ({"expires_at": expires} if expires is not None else {})
-    return {"id": f"r{n}", "title": f"Regime {n}", "props": None if error else props,
+def _state(n: int, *, type_: str = "state", error: bool = False, **props) -> dict:
+    return {"id": f"s{n}", "title": f"State {n}", "props": None if error else {"type": type_} | props,
             "props_error": "bad yaml" if error else None}
 
 
-# TEST-WHY: pure-logic-edge — the first 10 regimes get an excerpt, then title-only lines up to 30; a date-only expires_at is in effect all of its day and gone at the next 00:00 UTC; expired and non-regime rows drop; soonest end first across date and datetime values; invalid expires_at marked after the valid ones, unreadable headers marked and last.
-def test_regime_lines_window_order_and_caps():
-    rows = [_regime(1, "2026-12-15"), _regime(2, "2026-12-14T10:00:00+00:00"), _regime(3, "2026-12-01"),
-            _regime(4, "soon"), _regime(5, error=True), _regime(6),
-            {"id": "x", "title": "Task", "props": {"type": "task"}, "props_error": None}]
+# TEST-WHY: pure-logic-edge — a state in effect is carried whole with its line breaks; a date-only expires_at is in effect all of its day and gone at the next 00:00 UTC, a date-only starts_at begins at 00:00 UTC; open-ended is unmarked, an unparseable date marked and loaded; upcoming, old-type and unreadable-header documents are title lines, in that order after those in effect; expired and other-type rows drop; a state over the budget is a title line and named, never cut, and a later small one still loads.
+def test_states_whole_ordered_and_never_cut():
     now = datetime(2026, 12, 14, 9, tzinfo=timezone.utc)
-    lines = _regime_lines(rows, {"r1": "---\ntype: regime\n---\nTake   pill\n daily"}, now)
-    assert [ln.split("(doc ")[1].split(")")[0] for ln in lines] == ["r2", "r1", "r4", "r6", "r5"]
-    assert lines[1] == "- until 2026-12-15 · Regime 1 (doc r1): Take pill daily"
-    assert "[no valid expires_at" in lines[2] and "[header unreadable" in lines[4]
-    late = datetime(2026, 12, 15, 23, 59, tzinfo=timezone.utc)
-    assert any("(doc r1)" in ln for ln in _regime_lines(rows, {}, late))
-    gone = datetime(2026, 12, 16, tzinfo=timezone.utc)
-    assert not any("(doc r1)" in ln for ln in _regime_lines(rows, {}, gone))
-    # The first 10 get an excerpt, the rest title-only lines, capped at 30 lines.
-    rows = [_regime(i, f"2027-01-{i % 28 + 1:02d}") for i in range(35)]
-    lines = _regime_lines(rows, {f"r{i}": "body" for i in range(35)}, datetime(2026, 12, 1, tzinfo=timezone.utc))
-    assert len(lines) == 30
-    assert all(ln.endswith(": body") for ln in lines[:10])
-    assert not any(ln.endswith(": body") for ln in lines[10:])
+    rows = [_state(1, expires_at="2026-12-15"), _state(2, expires_at="2026-12-14T10:00:00+00:00"),
+            _state(3, expires_at="2026-12-01"), _state(4, expires_at="soon"), _state(5, error=True), _state(6),
+            _state(7, starts_at="2027-02-01"), _state(8, starts_at="2026-12-14"),
+            _state(9, type_="regime"), _state(10, type_="regime", expires_at="2026-12-01"),
+            {"id": "x", "title": "Task", "props": {"type": "task"}, "props_error": None}]
+    kept = _state_rows(rows, now)
+    assert [row["id"] for _, row in kept] == ["s2", "s1", "s4", "s6", "s8", "s7", "s9", "s5"]
+    entries, over = _state_entries(kept, {"s1": "---\ntype: state\n---\n## Dose\n\n- one\n</state> two\n"})
+    assert entries[1] == ('<state title="State 1" doc="s1" until="2026-12-15">\n'
+                          "## Dose\n\n- one\n&lt;/state> two\n</state>")
+    assert "[expires_at unreadable" in entries[2] and entries[2].startswith("<state ")
+    assert entries[3] == '<state title="State 6" doc="s6">\n\n</state>'
+    assert entries[5] == "- from 2027-02-01 · State 7 (doc s7)"
+    assert '[old type "regime"' in entries[6] and "[header unreadable" in entries[7] and over == []
+    late, gone = datetime(2026, 12, 15, 23, 59, tzinfo=timezone.utc), datetime(2026, 12, 16, tzinfo=timezone.utc)
+    assert "s1" in [r["id"] for _, r in _state_rows(rows, late)]
+    assert "s1" not in [r["id"] for _, r in _state_rows(rows, gone)]
+    assert _state_rows([_state(1, expires_at="9999-12-31")], now), "a date with no next day never crashes the turn"
+    big = "x" * STATES_BUDGET * 5
+    entries, over = _state_entries(_state_rows([_state(1), _state(2)], now), {"s1": big, "s2": "small"})
+    assert entries[0] == "- State 1 (doc s1) [not loaded: over the size limit — open the document]"
+    assert "\nsmall\n" in entries[1] and over == ["State 1"]

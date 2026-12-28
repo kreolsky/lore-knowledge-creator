@@ -11,7 +11,7 @@ from pycrdt import Doc
 from collab.session import CollabSession
 from mentions import content_edge_pairs, content_external_urls
 from models import is_ref_row
-from table_serialize import capture_tables_json, expand_tables
+from table_serialize import expand_tables
 from ydoc_store import get_text
 
 logger = logging.getLogger(__name__)
@@ -79,7 +79,7 @@ def _new_session(entity_type: str, entity_id: str, ydoc: Doc, entity: dict | Non
     gfm = expand_tables(ydoc)
     session._last_edge_pairs = content_edge_pairs(gfm, exclude=entity_id)
     session._last_external_urls = content_external_urls(gfm)
-    session._last_flushed_tables_json = capture_tables_json(ydoc)
+    session._last_flushed_tables_json = session.capture_tables()
     return session
 
 

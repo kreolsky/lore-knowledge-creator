@@ -1,4 +1,4 @@
-/** The live "agent is working" square — marching ants around an 11×11 square (`.chat-running-mark` in index.css). */
+/** The live "agent is working" square — marching ants around an 11×11 square (`.chat-running-mark` in styles/chat.css). */
 
 import { useTranslation } from '../../../i18n';
 

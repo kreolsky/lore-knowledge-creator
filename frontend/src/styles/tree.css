@@ -1,0 +1,285 @@
+/* WHY: row hover fills are gated on (hover: hover) — on touch a tapped row would keep a
+   sticky :hover fill that reads as a second selection. */
+@media (hover: hover) {
+  .toc-item:hover { background: var(--surface3); color: var(--text); border-radius: 0; box-shadow: -6px 0 0 0 var(--surface3); }
+}
+.toc-item.toc-root { font-weight: 600; color: var(--text); }
+
+.doc-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 4px;
+  border-radius: 0;
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 13px;
+  transition: all 0.1s;
+  user-select: none;
+  position: relative;
+}
+/* INVARIANT: the row hover fill stays ABOVE .ref-parent / .snapshot-parent in source order.
+   Why: equal specificity — placed after them, hover repaints the blue/green parent plate grey
+   while its action plate stays coloured. */
+@media (hover: hover) {
+  .doc-item:hover { background: var(--surface3); color: var(--text); border-radius: 0; box-shadow: -6px 0 0 0 var(--surface3); }
+}
+.doc-item.active { background: var(--surface3); color: var(--text); border-radius: 0; box-shadow: -6px 0 0 0 var(--surface3); }
+.doc-item.active .doc-icon { color: var(--text); }
+.doc-item.ref-parent {
+  background: var(--ref-strong);
+  color: var(--text);
+  border-radius: 0;
+  box-shadow: -6px 0 0 0 var(--ref-strong);
+}
+.doc-item.ref-parent .doc-icon { color: var(--text); }
+.doc-item.ref-parent .doc-item-actions {
+  opacity: 1;
+  background: linear-gradient(to right, transparent 0px, var(--ref-strong) 16px);
+}
+.doc-item--right-panel.active { box-shadow: 6px 0 0 0 var(--surface3); }
+.doc-item-context { margin-bottom: 4px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.doc-icon { flex-shrink: 0; }
+.doc-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.doc-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  padding-left: 16px;
+  padding-right: 2px;
+  opacity: 0;
+  transition: opacity 0.1s;
+  background: linear-gradient(to right, transparent 0px, var(--surface) 16px);
+}
+.doc-item.active .doc-item-actions {
+  opacity: 1;
+  background: linear-gradient(to right, transparent 0px, var(--surface3) 16px);
+}
+@media (hover: hover) {
+  .doc-item--right-panel:hover { box-shadow: 6px 0 0 0 var(--surface3); }
+  .doc-item:hover .doc-item-actions {
+    opacity: 1;
+    background: linear-gradient(to right, transparent 0px, var(--surface3) 16px);
+  }
+  .doc-item.ref-parent:hover .doc-item-actions {
+    background: linear-gradient(to right, transparent 0px, var(--ref-strong) 16px);
+  }
+}
+/* WHY: touch has no hover to reveal row actions — keep the burger always visible. */
+@media (hover: none) {
+  .doc-item-actions { opacity: 1; }
+}
+
+.doc-action-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0;
+  transition: color 0.1s, background 0.1s;
+}
+.doc-action-btn:hover { background: var(--surface3); color: var(--text); }
+/* Same idle ink as the open reference's RowActions (--text-muted): --text-dim
+   is unreadable on the blue and green fills in the dark theme. */
+.doc-item.ref-parent .doc-action-btn,
+.doc-item.ref-parent .doc-gear-icon,
+.doc-item.snapshot-parent .doc-action-btn,
+.doc-item.snapshot-parent .doc-gear-icon { color: var(--text-muted); }
+.doc-item.ref-parent .doc-action-btn:hover { background: var(--ref-solid); color: #fff; }
+.doc-item.snapshot-parent {
+  background: var(--snapshot-strong);
+  color: var(--text);
+  border-radius: 0;
+  box-shadow: -6px 0 0 0 var(--snapshot-strong);
+}
+.doc-item.snapshot-parent .doc-icon { color: var(--text); }
+.doc-item.snapshot-parent .doc-item-actions {
+  opacity: 1;
+  background: linear-gradient(to right, transparent 0px, var(--snapshot-strong) 16px);
+}
+.doc-item.snapshot-parent:hover .doc-item-actions {
+  background: linear-gradient(to right, transparent 0px, var(--snapshot-strong) 16px);
+}
+.doc-item.snapshot-parent .doc-action-btn:hover { background: var(--snapshot-solid); color: #fff; }
+
+.doc-item.selected-snap,
+.doc-item.selected-snap:hover { background: var(--snapshot-strong) !important; box-shadow: 6px 0 0 0 var(--snapshot-strong); }
+.doc-item.selected-snap .note-time,
+.doc-item.selected-snap .doc-icon { color: var(--snapshot-solid); }
+
+/* ─── SYSTEM: inbox — unread-arrival mark on tree rows ──────────────────── */
+/* Full-row paint, the same shape as .ref-parent: row fill, the -6px gutter
+ * shadow and the action plate's fade all in the inbox yellow, so the trailing
+ * ☰/+ plate never fades the mark into gray. Direct flag = --inbox-mark (the
+ * same token as the *-tab-unread tint and .pill.unread — one mark everywhere);
+ * a COLLAPSED ancestor of a flagged row = --inbox-mark-muted ("something
+ * inside", not "this"); an expanded ancestor stays plain (the flagged child is
+ * visible).
+ * INVARIANT: precedence is blue (.ref-parent) / green (.snapshot-parent) >
+ * inbox yellow > gray (.active, :hover).
+ * Why: an open reference or snapshot is the more specific "where am I" state,
+ * while a flag is cleared by opening the OBJECT, not the document — a gray
+ * active row winning would hide unread arrivals in the very document open now.
+ * The :not() pair lifts specificity above .active and :hover regardless of
+ * source order. */
+.doc-item.inbox-unread:not(.ref-parent):not(.snapshot-parent),
+.doc-item.inbox-unread-muted:not(.ref-parent):not(.snapshot-parent) {
+  --inbox-row: var(--inbox-mark);
+  background: var(--inbox-row);
+  color: var(--warm-ink);
+  box-shadow: -6px 0 0 0 var(--inbox-row);
+}
+.doc-item.inbox-unread-muted:not(.ref-parent):not(.snapshot-parent) {
+  --inbox-row: var(--inbox-mark-muted);
+}
+.doc-item.inbox-unread:not(.ref-parent):not(.snapshot-parent) .doc-icon,
+.doc-item.inbox-unread-muted:not(.ref-parent):not(.snapshot-parent) .doc-icon,
+.doc-item.inbox-unread:not(.ref-parent):not(.snapshot-parent) .doc-action-btn,
+.doc-item.inbox-unread-muted:not(.ref-parent):not(.snapshot-parent) .doc-action-btn {
+  color: var(--warm-ink);
+}
+.doc-item.inbox-unread:not(.ref-parent):not(.snapshot-parent) .doc-item-actions,
+.doc-item.inbox-unread-muted:not(.ref-parent):not(.snapshot-parent) .doc-item-actions {
+  background: linear-gradient(to right, transparent 0px, var(--inbox-row) 16px);
+}
+/* The opened burger on a yellow row: every button, delete included, hovers
+ * with ONE fill — gray, the role .ref-parent gives its darkest blue. Delete
+ * keeps its red ink as the danger cue; the + (add-child) keeps its own accent. */
+.doc-item.inbox-unread:not(.ref-parent):not(.snapshot-parent) .doc-gear-actions .doc-action-btn:hover,
+.doc-item.inbox-unread-muted:not(.ref-parent):not(.snapshot-parent) .doc-gear-actions .doc-action-btn:hover {
+  background: var(--surface3);
+  color: var(--text);
+}
+.doc-item.inbox-unread:not(.ref-parent):not(.snapshot-parent) .doc-gear-actions .doc-action-btn.delete:hover,
+.doc-item.inbox-unread-muted:not(.ref-parent):not(.snapshot-parent) .doc-gear-actions .doc-action-btn.delete:hover {
+  color: var(--red);
+}
+/* Doc-tree key indicator (plan "glimmering-knitting-pebble" + "orange-tree-icon"):
+   blue = widget capability, red = agent capability, orange = covered by a live
+   anonymous public link. One color per row — the adapter (utils/key-icon.ts)
+   applies exactly one class with precedence agent > public > widget. Specificity
+   0,3,0 + placed AFTER the .active/.ref-parent/.snapshot-parent/
+   .selected-snap .doc-icon overrides so the key color survives on those rows. */
+.doc-item .doc-icon.key-widget { color: var(--blue); }
+.doc-item .doc-icon.key-public { color: var(--orange); }
+.doc-item .doc-icon.key-agent { color: var(--red); }
+.doc-action-btn.delete:hover { color: var(--red); background: transparent; }
+.doc-action-btn.add-child { align-self: stretch; width: 22px; height: auto; }
+.doc-action-btn.add-child svg { stroke-width: 3; }
+.doc-action-btn.add-child:hover { background: var(--accent-soft); color: var(--accent-text); }
+
+/* ─── GEAR ZONE: expand-on-hover ────────── */
+.doc-gear-zone {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  position: relative;
+}
+.doc-gear-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+/* WHY: --text-dim vanishes on the dark grey hover/active plate; :where keeps
+   this below .doc-action-btn:hover and the blue/green row rules, and it sits
+   after both base rules so it wins over them. */
+:where(html.dark) .doc-action-btn,
+:where(html.dark) .doc-gear-icon { color: var(--text-muted); }
+.doc-gear-actions {
+  display: none;
+  align-items: center;
+  align-self: stretch;
+  gap: 0;
+}
+.doc-gear-open .doc-gear-icon { display: none; }
+.doc-gear-open .doc-gear-actions { display: flex; }
+/* Expanded hit zones: full row height, 20% wider per button */
+.doc-gear-actions .doc-action-btn {
+  width: 22px;
+  height: 100%;
+  padding: 0 2px;
+  align-self: stretch;
+}
+
+.doc-rename-input {
+  flex: 1;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--accent);
+  box-shadow: inset 0 -1px 0 0 var(--accent); /* WHY: the second pixel of the 2px (--select-edge) underline, painted INSIDE the box: entering rename does not grow the row, and an overflow:hidden row cannot clip it */
+  outline: none;
+  padding: 0;
+  min-width: 40px;
+}
+
+/* Reference-pill inline rename: 80% width + typography identical to the
+ * normal (non-editing) ListRow title (text-sm = 14px, weight 400). Scoped to
+ * references — the shared .doc-rename-input (doc/chat/apikey rename) is
+ * intentionally NOT touched. */
+.ref-rename-input {
+  display: block;
+  width: 80%;
+  /* WHY: FieldInput pins every <input> to h-[37px] for the cabinet forms; the
+   * rename box must stay the title's own line box or the plaque grows on
+   * edit. Unlayered class beats the @layer utilities pin. */
+  height: auto;
+  font-family: inherit;
+  font-size: 0.875rem;
+  /* WHY: the line box FieldInput's text-sm used to give it; keeps the pill height on edit. */
+  line-height: 1.25rem;
+  font-weight: 400;
+  color: var(--text);
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--accent);
+  box-shadow: inset 0 -1px 0 0 var(--accent); /* WHY: the second pixel of the 2px (--select-edge) underline, painted INSIDE the box: entering rename does not grow the row, and an overflow:hidden row cannot clip it */
+  outline: none;
+  padding: 0;
+}
+
+/* Chat-header rename input: box-identical to the STATIC title span so entering
+ * edit mode moves NOTHING. Two parts:
+ *  1. Horizontal: the static span carries NO horizontal padding (ref-plaque
+ *     rename contract, see .ref-rename-input) — so the input pads 0 on both
+ *     edges; engine input-text insets then have nothing to offset against.
+ *  2. Vertical: the base .doc-rename-input's `border-bottom: 1px` is IN the
+ *     layout box — a 21px input next to a 20px span sits 0.5px higher in the
+ *     items-center header (and more in WebKit), visibly lifting the text. Here
+ *     the underline is REPAINTED via an inset box-shadow at the box bottom
+ *     (inside, so an overflow:hidden header cannot clip it): same accent bar (--select-edge thick), zero layout footprint — the input box
+ *     is exactly the span's 20px (text-sm 14px / 1.25rem line-height, weight
+ *     500). display:block removes inline-block/strut line-box games.
+ * Scoped to the chat header rename and the admin project card (same 14px /
+ * weight-500 / 20px title box) — the shared .doc-rename-input (13px;
+ * doc-tree / api-key rename) is intentionally NOT touched. Layered alongside
+ * the base class (defined later in the file → wins at equal specificity). */
+.chat-rename-input,
+.admin-rename-input {
+  display: block;
+  height: auto; /* same override as .ref-rename-input — FieldInput's h-[37px] pin */
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  padding: 0;
+  border-bottom: none;
+  box-shadow: inset 0 calc(-1 * var(--select-edge)) 0 0 var(--accent);
+}

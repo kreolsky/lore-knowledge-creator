@@ -363,3 +363,39 @@ test('lightenReplay: one copy of a tool list, no stream on a message with usage,
   assert.deepEqual(data[5], noUsage.data)
   assert.deepEqual((replay.turns[0].frames[1].data as any).header.tools, tools)
 })
+
+// TEST-WHY: cross-process-contract — the backend pairs a row with the joined turn by any of its end_seqs; an unjoined settlement answer lost the first half of the reply on reload.
+test('a dsh turn that answers a settlement joins the reply before it', () => {
+  const said = (seq: number, kind: string) => ev(seq, 'user/message', { source: { kind }, content: [] }, 'append')
+  const start = (n: number) => ev(n * 10, 'turn/start', { turn: n })
+  const end = (n: number) => ev(n * 10 + 9, 'turn/end', { turn: n, reason: { kind: 'completed' } })
+  const first = [start(1), said(11, 'user'), end(1)]
+  const settled = [start(2), said(21, 'subagent-settled'), end(2)]
+  const both = [start(2), said(21, 'subagent-settled'), said(22, 'user'), end(2)]
+  const table: [string, any[], number | null, [number | undefined, number[]][]][] = [
+    ['a settled turn joins', [...first, ...settled], null, [[29, [19, 29]]]],
+    ['settled plus user stays its own', [...first, ...both], null, [[19, [19]], [29, [29]]]],
+    ['a turn with neither stays its own', [...first, start(2), end(2)], null, [[19, [19]], [29, [29]]]],
+    ['the running reply is open between its dsh turns', first, 1, [[undefined, [19]]]],
+    ['a bare turn/start joins the running reply', [...first, start(2)], 1, [[undefined, [19]]]],
+    ['an opener the log lacks leaves the reply closed', first, 2, [[19, [19]]]],
+    ['the opener never joins backwards', [...first, start(2)], 2, [[19, [19]], [undefined, []]]],
+  ]
+  for (const [name, log, openTurn, want] of table) {
+    const { turns } = projectSessionEntries(log, undefined, undefined, true, undefined, openTurn)
+    assert.deepEqual(turns.map((t) => [t.end_seq, t.end_seqs]), want, name)
+    const closed = turns.flatMap((t) => t.frames).filter((f) => f.type === 'turn_closed').map((f) => f.seq)
+    assert.deepEqual(closed, want.flatMap(([e]) => e === undefined ? [] : [e + 0.9]), `${name}: one terminal per closed reply`)
+  }
+  const joined = projectSessionEntries([...first, ...settled])
+  const pick = (seq: number) => selectTurns(joined, { endSeqs: new Set([seq]), anchorSeqs: new Set() }).turns.length
+  assert.deepEqual([pick(19), pick(29), pick(5)], [1, 1, 0], 'any end selects the whole reply')
+  // The resync boundary sits past the settlement message: the relation still holds.
+  assert.deepEqual(projectSessionEntries([...first, ...settled], 25).turns.map((t) => t.end_seqs), [[19, 29]])
+  // A dead attempt of the first dsh turn never seats on the second one.
+  const baseline = (startedAfterSeq: number) => ({ revision: 1, activeAttempt: {
+    attemptId: 'a', startedAfterSeq, turn: 1, step: 1, nextIndex: 0, stream: [] } }) as any
+  const seats = (after: number) => 'assistant_stream' in projectSessionEntries(
+    [...first, start(2)], undefined, baseline(after), false, undefined, 1).turns[0]
+  assert.deepEqual([seats(11), seats(20)], [false, true])
+})

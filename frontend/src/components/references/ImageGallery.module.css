@@ -16,7 +16,7 @@
   cursor: pointer;
   transition: border-color 0.15s;
   /* ARCH: panel-fade reveal — SAME single simultaneous fade as ListPill, sourced
-   * from the shared --panel-fade-duration constant in index.css (SYSTEM:
+   * from the shared --panel-fade-duration constant in styles/tokens.css (SYSTEM:
    * panel-fade). Opacity-only, like the pills. */
   animation: thumbIn var(--panel-fade-duration) ease both;
 }

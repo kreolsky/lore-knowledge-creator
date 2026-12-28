@@ -8,7 +8,7 @@
  * themes don't cross-contaminate between editor instances.
  *
  * Widget CSS (.cm-task-checkbox, .cm-table-widget, .cm-code-copy-btn)
- * stays in index.css — widgets are instance-independent DOM elements.
+ * stays in styles/editor-widgets.css — widgets are instance-independent DOM elements.
  */
 
 import { type Extension } from '@codemirror/state';
@@ -248,7 +248,7 @@ export const loreEditorTheme: Extension = [
   // band lives BETWEEN editor lines — no line-height strut, gapless top/bottom.
   // WHY: full-bleed background. The band breaks out of the centered max-width .cm-content
   // (--content-max-width) to the .cm-scroller border so the gray reaches the full editor column width
-  // (like the top banner). `.cm-scroller` is a CSS container (index.css): 100cqw = its
+  // (like the top banner). `.cm-scroller` is a CSS container (styles/editor-widgets.css): 100cqw = its
   // content box, 4rem = its 2rem padding ×2, 100% = the .cm-content width. The negative
   // margins extend the band to the scroller border-box; the equal padding pulls the band's
   // CONTENT box back to exactly the host text column. Header + body are then an

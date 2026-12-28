@@ -23,7 +23,7 @@
   transition: background 0.15s, color 0.15s;
   color: var(--text-muted);
   /* ARCH: panel-fade reveal. SINGLE simultaneous opacity fade for every pill;
-   * duration is the shared --panel-fade-duration constant from index.css
+   * duration is the shared --panel-fade-duration constant from styles/tokens.css
    * (SYSTEM: panel-fade) — change it there, never here. Opacity-only (no
    * translateY): a delayed/late-mounted pill must never be held visibly
    * displaced, only invisible until it lands. */
@@ -84,7 +84,7 @@
 
 /* ── Inbox unread mark (SYSTEM: inbox) ── */
 /* An externally arrived (widget/MCP) note or reference flagged for the viewer.
- * --inbox-mark (index.css :root) is the same warm-strong shade the tab
+ * --inbox-mark (styles/tokens.css :root) is the same warm-strong shade the tab
  * and the tree row paint, layered over the variant fill by specificity
  * (.pill.unread = 0,2,0 beats every single-class variant). Active+unread can
  * only appear when the read call failed (open clears the flag), so no active

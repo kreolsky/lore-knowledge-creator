@@ -207,7 +207,14 @@ class RedisBackplane(Backplane):
         first = channel not in conn.handlers
         conn.handlers.setdefault(channel, []).append(handler)
         if first:
-            await conn.sub.subscribe(channel)
+            # INVARIANT: a failed SUBSCRIBE leaves no handler behind. Why: the channel would
+            # look subscribed, so a caller's retry would send nothing to Redis and register
+            # the handler twice. BaseException: a cancelled caller must undo it too.
+            try:
+                await conn.sub.subscribe(channel)
+            except BaseException:
+                conn.handlers.pop(channel, None)
+                raise
         if conn.listener_task is None:
             conn.listener_task = asyncio.create_task(self._listener(conn))
 

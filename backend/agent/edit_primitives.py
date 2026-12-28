@@ -7,6 +7,8 @@ This is a LEAF in the agent-package import DAG. `selection_conflict`,
 imports a sibling agent module. `resolve_edit_range` is public because it is
 consumed across the package boundary (`selection_conflict`).
 """
+import difflib
+import heapq
 import re
 import unicodedata
 
@@ -267,6 +269,11 @@ def edit_range_error_detail(tag: str) -> str:
     return f"old_string {tag} — re-read the document and retry"
 
 
+# Lines handed to difflib, and the characters of each it compares.
+_NEAREST_CANDIDATES = 20
+_NEAREST_COMPARE_CHARS = 600
+
+
 def _nearest_snippet(content: str, old_string: str, *, radius: int = 3, cap: int = 600) -> str | None:
     """The document lines most similar to old_string's first non-blank line, with
     surrounding context — a best-effort anchor for a blind-retry loop.
@@ -276,20 +283,26 @@ def _nearest_snippet(content: str, old_string: str, *, radius: int = 3, cap: int
     # to copy a UNIQUE old_string in one step. radius=1 (3 lines) was often too
     # small for a weak model to rebuild a unique match.
     """
-    import difflib
-
-    probe = next((ln for ln in (old_string or "").splitlines() if ln.strip()), old_string or "")
-    if not probe.strip():
+    probe = next((ln.strip() for ln in (old_string or "").splitlines() if ln.strip()), "")
+    if not probe:
         return None
     lines = content.splitlines()
-    if not lines:
-        return None
-    best = difflib.get_close_matches(probe.strip(), [ln.strip() for ln in lines], n=1, cutoff=0.3)
+    # WHY: this runs on the event loop, and difflib over every line stopped the server
+    # for everyone. Only the lines sharing most words with the probe are compared (ties,
+    # and a probe sharing no word, go to the closest length), each cut to a prefix:
+    # one 200,000-character line alone costs a second.
+    words = set(probe.lower().split())
+    shortlist = heapq.nlargest(_NEAREST_CANDIDATES, (
+        (len(words.intersection(ln.lower().split())), -abs(len(ln.strip()) - len(probe)), -i)
+        for i, ln in enumerate(lines) if ln.strip()
+    ))
+    line_of: dict[str, int] = {}
+    for _shared, _length, neg_i in shortlist:
+        line_of.setdefault(lines[-neg_i].strip()[:_NEAREST_COMPARE_CHARS], -neg_i)
+    best = difflib.get_close_matches(probe[:_NEAREST_COMPARE_CHARS], line_of, n=1, cutoff=0.3)
     if not best:
         return None
-    idx = next((i for i, ln in enumerate(lines) if ln.strip() == best[0]), None)
-    if idx is None:
-        return None
+    idx = line_of[best[0]]
     window = lines[max(0, idx - radius): idx + radius + 1]
     return "\n".join(window)[:cap]
 

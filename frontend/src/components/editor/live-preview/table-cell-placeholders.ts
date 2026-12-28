@@ -17,7 +17,7 @@ import {
   type MatchRange,
 } from '../find-matches';
 import { cellKey, type RowId, type ColId } from './table-block-model';
-import { NO_CELL_MARKS, sameRanges } from './table-relays';
+import { NO_CELL_MARKS, sameRanges } from './table-cell-marks';
 
 /** Time slice for one deferred-render pass; the main thread is yielded between slices. */
 const DEFERRED_RENDER_SLICE_MS = 12;

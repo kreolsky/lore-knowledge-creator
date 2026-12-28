@@ -38,6 +38,9 @@ def backplane_publish_failures() -> int:
 _subscriber_failures = 0
 _backplane_subscription_failures = 0
 
+# Event types whose backplane channel this process does not receive yet.
+_missing_subscriptions: set[str] = set()
+
 
 def subscriber_failures() -> int:
     """Total subscriber exceptions since process start (for /api/health)."""
@@ -47,6 +50,11 @@ def subscriber_failures() -> int:
 def backplane_subscription_failures() -> int:
     """Total backplane subscription failures since process start (for /api/health)."""
     return _backplane_subscription_failures
+
+
+def missing_backplane_subscriptions() -> list[str]:
+    """Event types from other processes that are being lost right now (for /api/health)."""
+    return sorted(_missing_subscriptions)
 
 # WHY: asyncio keeps only a weak reference to tasks created by create_task; a fire-and-forget
 # task with no strong ref can be garbage-collected before it runs. We hold refs here and drop
@@ -161,16 +169,44 @@ async def _on_backplane_event(data: bytes) -> None:
         _spawn(_invoke_subscriber(cb, event_type, kwargs))
 
 
-async def subscribe_backplane_events() -> None:
-    """Subscribe to event channels on the Redis backplane for cross-process fan-out."""
-    try:
-        from backplane import get_backplane
-        bp = get_backplane()
-        for event_type in _subscribers:
+async def subscribe_backplane_events(retry_s: float = 5.0) -> None:
+    """Subscribe to event channels on the Redis backplane for cross-process fan-out.
+
+    Returns after one attempt per event type; types that failed are retried in the
+    background every `retry_s` until they succeed, so a Redis blip never blocks startup.
+    """
+    _missing_subscriptions.update(_subscribers)
+    await _subscribe_missing()
+    if _missing_subscriptions:
+        _spawn(_retry_missing_subscriptions(retry_s))
+
+
+async def _subscribe_missing() -> None:
+    """One subscribe attempt for every event type not subscribed yet."""
+    from backplane import get_backplane
+    bp = get_backplane()
+    last_error: Exception | None = None
+    # INVARIANT: one try per event type, never one around the loop. Why: a single error
+    # used to skip every remaining type, and those events were lost until a restart.
+    for event_type in sorted(_missing_subscriptions):
+        try:
             await bp.subscribe(f"evt:{event_type}", _on_backplane_event)
-    except Exception:
-        # WHY: a skipped backplane subscription means cross-replica events for that type
-        # are lost (Redis SPOF mirror); count it so the loss is visible on /api/health.
-        global _backplane_subscription_failures
-        _backplane_subscription_failures += 1
-        logger.debug("Backplane event subscription skipped", exc_info=True)
+        except Exception as exc:
+            global _backplane_subscription_failures
+            _backplane_subscription_failures += 1
+            last_error = exc
+        else:
+            _missing_subscriptions.discard(event_type)
+    if last_error is not None:
+        # One line per attempt: with Redis down every type fails the same way, every retry.
+        logger.error(
+            "Backplane subscription failed for %s — will retry: %r",
+            ", ".join(sorted(_missing_subscriptions)), last_error,
+        )
+
+
+async def _retry_missing_subscriptions(retry_s: float) -> None:
+    while _missing_subscriptions:
+        await asyncio.sleep(retry_s)
+        await _subscribe_missing()
+    logger.warning("Backplane subscriptions restored — all event types are received again")

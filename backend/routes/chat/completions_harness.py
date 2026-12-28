@@ -51,7 +51,7 @@ from chat_auto_recall import (
     settle_query_embedding,
     start_query_embedding,
 )
-from chat_memory import build_memory_block, regimes_text
+from chat_memory import build_memory_block, states_text
 from chat_sessions.recall import CHAT_RECALL_SKILL
 from driver.client import (
     PERPLEXITY_SEARCH_PINS,
@@ -65,7 +65,6 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from persona_settings import skill_hidden_by_persona
 
-from config import count_tokens_approx
 from db import get_db
 from routes.chat.completions_turn import prepare_agent_turn
 from routes.chat.fanout import ensure_fanout
@@ -212,12 +211,12 @@ async def _stamp_origin_persona(session_id: str, persona_id: str | None) -> None
 def _memory_needs_build(stored: dict | None) -> bool:
     """True until the chat row records memory that carried chats.
 
-    WHY a record with `regimes > 0` counts as built: the plugin never replaces a
-    same-persona block, so a regimes-only block recorded as unbuilt would be
+    WHY a record with `regimes > 0` (the states carried) counts as built: the plugin never replaces a
+    same-persona block, so a states-only block recorded as unbuilt would be
     rebuilt (and its header docs rescanned) every turn while the model kept the
     first one.
     The twin of `_RECORD_REBUILDS["memory"]` (WHY there) — change both.
-    WHY `chats == []` rebuilds too (when no regime was carried): an empty block injected nothing (the
+    WHY `chats == []` rebuilds too (when no state was carried): an empty block injected nothing (the
     plugin skips ''), so a persona switched to mid-chat, or labelling that
     finished since, still brings memory at a later turn. A persona switch
     rebuilds via `_persona_switched`. The plugin keeps at most one
@@ -261,12 +260,13 @@ def _turn_warning(turn: "_AgentTurn", code: str, detail: str | None) -> None:
 
 #: The persona keys whose complaint is relayed as a turn warning, and its code.
 #: `chat_memory_budget` (invalid or above the ceiling — the turn runs on the layer
-#: below or the ceiling), `base_prompt`, `regimes_under`, `compass` and the skill lists every turn, the order only once
+#: below or the ceiling), `base_prompt`, `states_under` (and `regimes_under`, its former name), `compass` and the skill lists every turn, the order only once
 #: memory is on (_attach_chat_memory).
 _SETTING_WARNINGS = {
     "chat_memory_budget": "persona_memory_budget",
     "chat_memory_order": "persona_memory_order",
-    "regimes_under": "persona_regimes_under",
+    "states_under": "persona_states_under",
+    "regimes_under": "persona_states_under",
     "compass": "persona_compass",
     "base_prompt": "persona_base_prompt",
     "skills": "persona_skills",
@@ -324,9 +324,10 @@ async def _attach_chat_memory(turn: "_AgentTurn", plan) -> None:
     persona_id = turn.session.get("system_prompt_id") or ""
     off = {"message_id": turn.user_msg_id, "chats": [], "error": None, "persona_id": persona_id}
     sid = turn.session_id
-    # Every turn, memory on or off: a persona asking for auto-recall or regimes it cannot get says so.
+    # Every turn, memory on or off: a persona asking for auto-recall or states it cannot get says so.
     _turn_warning(turn, "persona_recall_budget", plan.persona.recall_error)
-    _relay_complaint(turn, plan, "base_prompt", "regimes_under", "compass", "chat_memory_budget", "skills", "allow", "deny")
+    _relay_complaint(turn, plan, "base_prompt", "states_under", "regimes_under", "compass",
+                     "chat_memory_budget", "skills", "allow", "deny")
     # Every turn, memory on or off: the plugin swaps the newest recall node on any switch.
     plan.recall_record = _recall_after_switch(turn.session.get("recall"), persona_id, turn.user_msg_id)
     if plan.persona.memory_error is not None:
@@ -370,7 +371,7 @@ async def _memory_then_recall(turn: "_AgentTurn", plan, db, persona_id: str,
         if start:
             await _build_chat_memory(turn, plan, db, persona_id, off, prep)
         else:
-            logger.info("chat memory kept session=%s persona=%r: already received %d chats, %d regimes",
+            logger.info("chat memory kept session=%s persona=%r: already received %d chats, %d states",
                         turn.session_id, persona_id, len(stored.get("chats") or []), stored.get("regimes") or 0)
             if isinstance(prep, _RecallPrep):
                 await _attach_auto_recall(turn, plan, db, persona_id, prep)
@@ -562,17 +563,17 @@ def _recall_after_switch(stored: dict | None, persona_id: str, message_id: str) 
 
 async def _build_chat_memory(turn: "_AgentTurn", plan, db, persona_id: str, off: dict,
                              prep: "_RecallPrep | str") -> None:
-    """The start turn: the persona's block — regimes, the exchanges close to the message,
-    recent chats, all inside `chat_memory_budget` — into `plan` with its pending record
+    """The start turn: the persona's block — the states on their own budget, then the exchanges
+    close to the message and recent chats inside `chat_memory_budget` — into `plan` with its pending record
     (`off` + the chats it carries and the exchanges it quotes). `prep` a string = no
-    search, and why; the block is then regimes and recent chats."""
+    search, and why; the block is then states and recent chats."""
     persona = plan.persona
-    regimes, regimes_count = await _regimes_section(turn, plan)
+    states, states_count = await _states_section(turn, plan)
     if isinstance(prep, _RecallPrep):
         # WHY memory=None: this block replaces the one those quotes sat in.
         recall = await _search_recall(
             turn, plan, db, persona_id, prep,
-            budget=persona.chat_memory_budget - count_tokens_approx(regimes),
+            budget=persona.chat_memory_budget,
             exclude=_recall_exclude(prep.stored, None, persona.keep_tool_trace))
     else:
         recall = no_recall(prep)
@@ -582,39 +583,48 @@ async def _build_chat_memory(turn: "_AgentTurn", plan, db, persona_id: str, off:
             user_id=turn.user.get("user_id", ""), project_id=turn.project_id or "",
             persona_id=persona_id, budget=persona.chat_memory_budget,
             order=persona.chat_memory_order, recall=recall,
-            regimes=regimes, regimes_count=regimes_count,
+            states=states, states_count=states_count,
         )
     except Exception:
         logger.exception("chat memory block failed session=%s", turn.session_id)
         return
-    plan.memory_record = off | record | {"regimes": regimes_count}
-    logger.info("chat memory built session=%s persona=%r chats=%d regimes=%d block_chars=%d",
+    # WHY the stored field keeps the name `regimes`: an internal counter nobody sees,
+    # and a rename costs a migration of every chat row.
+    plan.memory_record = off | record | {"regimes": states_count}
+    logger.info("chat memory built session=%s persona=%r chats=%d states=%d block_chars=%d",
                 turn.session_id, persona_id, len(record["chats"]),
-                regimes_count, len(plan.memory_block or ""))
+                states_count, len(plan.memory_block or ""))
 
 
-async def _regimes_section(turn: "_AgentTurn", plan) -> tuple[str, int]:
-    """The «In effect now» section for the persona's `regimes_under` ("", 0 = none).
+async def _states_section(turn: "_AgentTurn", plan) -> tuple[str, int]:
+    """The «In effect now» section for the persona's `states_under` ("", 0 = none).
+    A state too big to load whole is named to the person as a turn warning.
     WHY a missing / unreadable / unresolvable folder is a turn warning, not a
-    failure: the chat works without it, and silence would read as "no regimes"."""
-    under = plan.persona.regimes_under
+    failure: the chat works without it, and silence would read as "no states"."""
+    under = plan.persona.states_under
     if not under:
         return "", 0
     folder = doc_ref_id(under)
     try:
         if folder is None:
-            raise HTTPException(404, "regimes_under is not a document link or id")
-        return await regimes_text(turn.user, turn.project_id or "", folder, datetime.now(timezone.utc))
+            raise HTTPException(404, "states_under is not a document link or id")
+        text, count, over = await states_text(
+            turn.user, turn.project_id or "", folder, datetime.now(timezone.utc))
     except HTTPException as exc:
-        logger.warning("chat memory regimes skipped session=%s under=%r: %s",
+        logger.warning("chat memory states skipped session=%s under=%r: %s",
                        turn.session_id, under, exc)
-        _turn_warning(turn, "persona_regimes_under",
-                      "the regimes folder is not found or not readable — no regimes shown")
+        _turn_warning(turn, "persona_states_under",
+                      "the states folder is not found or not readable — no states shown")
         return "", 0
+    if over:
+        logger.warning("chat memory states over budget session=%s titles=%r", turn.session_id, over)
+        _turn_warning(turn, "persona_states_over",
+                      f"states over the size limit, only their titles are loaded: {', '.join(over)}")
+    return text, count
 
 
 # The chat row's block records and the states in which each is rewritten
-# beside a persona change. `memory`: an errored record, or one without chats and regimes — exactly
+# beside a persona change. `memory`: an errored record, or one without chats and states — exactly
 # the states that rebuild the block. `recall`: a compare-and-set on the landings
 # count read with the session (`$prev`) — a further same-persona landing records
 # only over the record it was built from.

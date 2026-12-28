@@ -131,24 +131,57 @@ class TestEventBusCounters:
         await asyncio.sleep(0)
 
 
-    async def test_backplane_subscription_failure_increments_counter(self, monkeypatch):
+    async def test_failed_subscription_is_reported_then_retried(self, monkeypatch):
+        """One failed SUBSCRIBE costs only its own event type, shows as degraded on
+        /api/health, and is retried until its channel has exactly one handler."""
         import backplane
+        from routes.health import _health_body
 
         import event_bus
 
-        class _BrokenBackplane:
-            async def subscribe(self, channel, handler):
-                raise RuntimeError("redis down")
+        class _FlakySub:
+            """Refuses one channel once, then takes everything."""
 
-        monkeypatch.setattr(backplane, "get_backplane", lambda: _BrokenBackplane())
+            def __init__(self):
+                self.channels = []
+                self.refused = False
+
+            async def subscribe(self, channel):
+                if channel == "evt:sub_a" and not self.refused:
+                    self.refused = True
+                    raise ConnectionError("redis blip")
+                self.channels.append(channel)
+
+            async def listen(self):
+                await asyncio.Event().wait()
+                yield
+
+        flaky = backplane.RedisBackplane()
+        conn = flaky._conn()
+        conn.pub, conn.sub = object(), _FlakySub()
+        monkeypatch.setattr(backplane, "get_backplane", lambda: flaky)
 
         def handler(**kw):
             pass
 
-        event_bus.on("counter_subscribe_test", handler)
+        for event_type in ("sub_a", "sub_b"):
+            event_bus.on(event_type, handler)
         try:
             before = event_bus.backplane_subscription_failures()
-            await event_bus.subscribe_backplane_events()
+            await event_bus.subscribe_backplane_events(retry_s=0.01)
             assert event_bus.backplane_subscription_failures() == before + 1
+            assert "evt:sub_b" in conn.sub.channels
+            body = _health_body(True, None, True)
+            assert body["status"] == "degraded"
+            assert body["event_bus_missing_subscriptions"] == ["sub_a"]
+
+            for _ in range(100):
+                if not event_bus.missing_backplane_subscriptions():
+                    break
+                await asyncio.sleep(0.01)
+            assert conn.sub.channels.count("evt:sub_a") == 1
+            assert len(conn.handlers["evt:sub_a"]) == 1
         finally:
-            event_bus.off("counter_subscribe_test", handler)
+            for event_type in ("sub_a", "sub_b"):
+                event_bus.off(event_type, handler)
+            conn.listener_task.cancel()

@@ -36,13 +36,14 @@ function deriveSchemePreset(scheme: string): SchemePreset {
 /** Create/edit form — one instance at a time (the create panel or one
  * expanded card); `key` at the mount site resets it per server. For a
  * moderator the subjects block is a fixed-scope hint (they may not pick
- * subjects; create sends their own group subject, edit sends none). */
+ * subjects; create sends their own group subject, edit sends none).
+ * `groups` null = the request failed: the choice is unknown, so saving is blocked. */
 function ServerForm({ initial, isAdmin, ownSubject, groups, disabled, error, onSave, onCancel }: {
   initial: AdminMcpServer | null;
   isAdmin: boolean;
   /** `mod:<uid>` — the only subject a moderator may create with. */
   ownSubject: string | null;
-  groups: AdminGroup[];
+  groups: AdminGroup[] | null;
   disabled: boolean;
   error: string | null;
   onSave: (body: AdminMcpServerBody) => void;
@@ -239,7 +240,8 @@ function ServerForm({ initial, isAdmin, ownSubject, groups, disabled, error, onS
       />
       <p className="text-xs text-text-dim -mt-1">{t('adminMcpOnDemandHint')}</p>
 
-      {isAdmin ? (
+      {isAdmin && !groups && <p className="text-xs text-red mt-1">{t('adminListLoadFailed')}</p>}
+      {isAdmin && groups && (
         <>
           <p className="text-xs text-text-dim mt-1">{t('adminMcpSubjectsHint')}</p>
           <div className="flex flex-col gap-1.5">
@@ -260,15 +262,14 @@ function ServerForm({ initial, isAdmin, ownSubject, groups, disabled, error, onS
             ))}
           </div>
         </>
-      ) : (
-        <p className="text-xs text-text-dim mt-1">{t('adminMcpModeratorScope')}</p>
       )}
+      {!isAdmin && <p className="text-xs text-text-dim mt-1">{t('adminMcpModeratorScope')}</p>}
 
       <div className="flex gap-2 items-center">
         <Button
           variant="primary"
           onClick={save}
-          disabled={disabled || !name.trim() || !url.trim()}
+          disabled={disabled || !groups || !name.trim() || !url.trim()}
         >
           {t('save')}
         </Button>
@@ -291,7 +292,7 @@ export function McpServersSection() {
   const isAdmin = currentUser?.is_admin ?? false;
   const ownSubject = isAdmin ? null : `mod:${currentUser?.user_id ?? ''}`;
   const [servers, setServers] = useState<AdminMcpServer[] | null>(null);
-  const [groups, setGroups] = useState<AdminGroup[]>([]);
+  const [groups, setGroups] = useState<AdminGroup[] | null>([]);
   const [loadFailed, setLoadFailed] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -308,7 +309,7 @@ export function McpServersSection() {
         try {
           setGroups(await listAdminGroups());
         } catch {
-          setGroups([]);
+          setGroups(null);
         }
       }
       setLoadFailed(false);

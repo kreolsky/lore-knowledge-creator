@@ -1,0 +1,234 @@
+/* ─── JetBrains Mono (self-hosted, OFL license) ─────────────────── */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../assets/fonts/JetBrainsMono-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../assets/fonts/JetBrainsMono-SemiBold.woff2') format('woff2');
+}
+
+/* ─── THEME VARIABLES ─────────────────── */
+:root {
+  /* Text column width; useTextWidthHotkey overrides it per project. */
+  --content-max-width: 52.75rem;
+  --bg: #ecebe7;
+  --surface: #e4e2dd;
+  /* Midpoint between --bg and --surface (transclusion band background). */
+  --surface-transclusion: color-mix(in srgb, var(--bg) 50%, var(--surface));
+  --surface2: #dbd8d2;
+  --surface3: #cccac4;
+  /* One step past surface3, away from the panel: hover of a control resting on surface3. */
+  --surface4: #bcbab4;
+  /* SYSTEM: ui-primitives — composer selector trigger bg. Must be DARKER than
+     the composer field (--surface) in BOTH themes so the model/mode/prompt
+     triggers read as controls sitting on the field. Light: surface2 < surface;
+     Dark: bg < surface. */
+  --composer-control-bg: var(--surface2);
+  /* Preview popup title plaque — must read apart from both the popup (--surface) and
+     the page (--bg): darker than the popup in light, lighter (--header-bg) in dark,
+     where --bg would merge with the page behind the popup. */
+  --preview-title-bg: var(--surface2);
+  --border: #cccac4;
+  --border-soft: var(--surface);
+  --header-bg: #d6d3cd;
+  --text: #1a1918;
+  --text-muted: #5a5855;
+  --text-dim: #a09e9a;
+  --text-strong: var(--text);
+  --accent: #6255e0;
+  /* INVARIANT: one width for every lit resize edge — the panel resizers' hover line and the
+     table edges a resize moves. Why: they drifted apart and were re-fixed by hand each time. */
+  --resize-edge: 4px;
+  /* INVARIANT: one width for every selection/focus frame — an image's, a table's, a focused
+     cell's. Why: same as --resize-edge, one place instead of per-rule literals. */
+  --select-edge: 2px;
+  --accent-glow: color-mix(in srgb, var(--accent) 20%, transparent);
+  --selection-bg: color-mix(in srgb, var(--accent) 32%, transparent);
+  --accent-soft: color-mix(in srgb, var(--accent) 7%, transparent);
+  /* Accent as TEXT/icon ink. Light: the fill itself reads fine on light surfaces. */
+  --accent-text: var(--accent);
+  /* Subtle button hover fill (warm-tint in light theme). */
+  --subtle-hover-bg: var(--warm-tint);
+  --green: #1aab4f;
+  --amber: #d97706;
+  --red: #ef4444;
+  /* WHY: solid fills under white text (Stop, rec, mic) — separate from the text tints. */
+  --red-fill: var(--red);
+  --green-fill: #22c55e;
+  /* Info/widget accent. Also the .toast--info border (its var(--blue, #3b82f6)
+     fallback was silently active before this was defined). */
+  --blue: #3b82f6;
+  /* Public-share accent (orange doc-tree icon, plan "orange-tree-icon"). */
+  --orange: #f97316;
+  --handle-bg: var(--surface4);
+  --handle-bg-hover: var(--accent);
+  --warm-tint: #F0E7C2;
+  --warm-strong: #F2DE9D;
+  --warm-mid: #F1E2AD;
+  --warm-sep: #D7CEAD;
+  /* Zero/ghost AI chat field: warm in light; dark overrides it. */
+  --zero-chat-field-bg: var(--warm-tint);
+  /* Sticky-yellow "ink": header/toolbar text on the yellow family
+     (text-warm-ink, ChatHeader). */
+  --warm-ink: #6b5e10;
+  --ref-tint: #C7DBEF;
+  --ref-strong: #A9CDF4;
+  --ref-solid: #5A8ECC;
+  --snapshot-tint: #C7FFC7;
+  --snapshot-strong: #91D89C;
+  --snapshot-solid: #53A166;
+
+  /* SYSTEM: inbox — the unread-arrival mark.
+   * ONE token pair for every inbox tint surface: the flagged list item
+   * (ListPill.module.css .pill.unread), the notes/refs right-tab and
+   * the .doc-item row. Alias, not a new colour — the warm family owns
+   * the yellows; the token exists so "inbox mark" greps to one definition.
+   * --inbox-mark = the flagged surface itself; --inbox-mark-muted = a collapsed
+   * tree ANCESTOR of a flagged doc (reads as "something inside", not "this"). */
+  --inbox-mark: var(--warm-strong);
+  --inbox-mark-muted: var(--warm-mid);
+
+  /* Code background: inline code + fenced blocks (editor) and chat code blocks. */
+  --code-bg: var(--surface2);
+  --code-key: #001080;
+  --code-string: #8a4a1a;
+  --code-plain-scalar: #a31515;
+  --code-number: #098658;
+  --code-keyword: #0000ff;
+  --code-comment: #008000;
+  --code-type: #2b91af;
+
+  /* Categorical chart slots (admin token-usage charts), fixed order 1..6 + a neutral
+   * "Other". WHY these steps: validated as a set for colour-blind separation against
+   * --bg in each theme; dark has its own steps, not a flip. Text never wears them. */
+  --viz-1: #2a78d6;
+  --viz-2: #eb6834;
+  --viz-3: #1baf7a;
+  --viz-4: #eda100;
+  --viz-5: #e87ba4;
+  --viz-6: #008300;
+  --viz-other: var(--text-dim);
+
+  /* SYSTEM: panel-fade — right-panel reveal. SINGLE SOURCE OF TRUTH for the
+   * simultaneous opacity fade shared by ListPill (chat / references / notes /
+   * search) and ImageGallery thumbnails. All items reveal at once; no per-item
+   * stagger. Any NEW right-panel list renderer applies this duration to an
+   * opacity-only keyframe — never re-declare it per component. */
+  --panel-fade-duration: 0.5s;
+
+  /* SYSTEM: pill-list — SINGLE SOURCE OF TRUTH for inter-pill gap in the
+   * right-panel lists (chat / references / notes / search). Referenced by
+   * .pill-list and by the NotesPanel note-group wrapper. Change it here only. */
+  --pill-gap: 0px;
+}
+
+html.dark {
+  /* WHY: native controls (checkbox, radio, scrollbars) otherwise paint with
+     the light UA palette — an unchecked checkbox is a white square on dark. */
+  color-scheme: dark;
+  --bg: #1e1e1e;
+  --surface: #262626;
+  /* Midpoint between --bg and --surface (transclusion band background). */
+  --surface-transclusion: color-mix(in srgb, var(--bg) 50%, var(--surface));
+  --surface2: #2e2e2e;
+  --surface3: #434343;
+  --surface4: #505050;
+  /* Dark theme: --bg (#1e1e1e) is darker than --surface (#262626). */
+  --composer-control-bg: var(--bg);
+  --preview-title-bg: var(--header-bg);
+  --border: #363636;
+  --border-soft: color-mix(in srgb, var(--border) 50%, var(--bg));
+  --viz-1: #3987e5;
+  --viz-2: #d95926;
+  --viz-3: #199e70;
+  --viz-4: #c98500;
+  --viz-5: #d55181;
+  --viz-6: #0ca30c;
+  --header-bg: #363636;
+  /* WHY: light-on-dark reads louder than its WCAG ratio — body text is dimmed
+     off near-white, and muted sits well below it so the chrome stays quiet. */
+  --text: #cacaca;
+  --text-muted: #929292;
+  /* WHY: bold and headings read by weight alone, and light-on-dark halation
+     erases the weight gap — in dark they are set apart by lightness instead. */
+  --text-strong: #f0f0f0;
+  --text-dim: #696969;
+  --accent: #5847d1;
+  --accent-glow: color-mix(in srgb, var(--accent) 30%, transparent);
+  /* WHY: --accent-glow barely separates from the dark canvas; selection needs a brighter, denser tint. */
+  --selection-bg: color-mix(in srgb, var(--accent-text) 55%, transparent);
+  --accent-soft: color-mix(in srgb, var(--accent) 7%, transparent);
+  /* WHY: the deep fill (#5847d1) is too dark as text on dark surfaces; links
+     and active icons use this lighter tint of the same hue. */
+  --accent-text: #8f84f5;
+  /* WHY: dark warm-tint IS --surface, darker than the subtle idle fill
+     (surface2) — hover must go lighter. */
+  --subtle-hover-bg: var(--surface3);
+  --green: #4ade80;
+  --amber: #f59e0b;
+  --red: #f87171;
+  /* WHY: the light tints above are text colours; under white text they wash out. */
+  --red-fill: #b91c1c;
+  --green-fill: #15803d;
+  /* Info/widget accent (see the light-theme note). */
+  --blue: #60a5fa;
+  /* Public-share accent (orange doc-tree icon, plan "orange-tree-icon"). */
+  --orange: #fb923c;
+  --handle-bg: var(--border);
+  --handle-bg-hover: var(--accent);
+  /* WHY: the warm accent is neutral in dark — a warm tint on dark surfaces was
+     rejected; only -strong keeps a warm hue. */
+  --warm-tint: var(--surface);
+  /* WHY: the one warm step in the dark warm family — the "amber" chat bubble
+     tone; opaque so the hover-reveal action plate does not stack with itself. */
+  --warm-strong: #44392A;
+  --warm-mid: var(--surface2);
+  --warm-sep: var(--border);
+  /* WHY: dark warm-tint IS --surface, the composer panel itself — the zero-chat
+     field would vanish into it; it keeps the regular field fill instead. */
+  --zero-chat-field-bg: var(--surface2);
+  /* Dark warm ink — plain text: the dark warm family is the neutral surface plus
+     one warm -strong step, not yellow. */
+  --warm-ink: var(--text);
+  --ref-tint: rgba(80, 160, 255, 0.18);
+  /* WHY: the -dark/-darkest fills are OPAQUE (the rgba tints composited over
+     --surface). They double as the hover-reveal action plate drawn OVER a pill
+     that already carries the same fill (RowActions, .doc-item-actions); a
+     translucent value stacks with itself there and the plate shows as a darker
+     strip under the buttons. Light theme's fills are opaque for the same reason. */
+  --ref-strong: #334d6b;
+  --ref-solid: #3d699d;
+  --snapshot-tint: rgba(60, 179, 113, 0.18);
+  --snapshot-strong: #2d533e;
+  --snapshot-solid: #32744f;
+
+  /* WHY: surface2 barely separates from --bg/--surface in dark — code needs
+     a clearer step up to read as a block. */
+  --code-bg: #383838;
+  --code-key: #9cdcfe;
+  --code-string: #ce9178;
+  --code-plain-scalar: #ec883c;
+  --code-number: #b5cea8;
+  --code-keyword: #569cd6;
+  --code-comment: #6a9955;
+  --code-type: #4ec9b0;
+
+  /* Dark fill + light ink for the five palette highlights (HIGHLIGHT_COLORS). */
+  --highlight-fill-1: #563820;
+  --highlight-ink-1: #ffdcb6;
+  --highlight-fill-2: #283f61;
+  --highlight-ink-2: #cde1ff;
+  --highlight-fill-3: #354829;
+  --highlight-ink-3: #deedbc;
+  --highlight-fill-4: #49365d;
+  --highlight-ink-4: #eddaff;
+  --highlight-fill-5: #514623;
+  --highlight-ink-5: #f8e8ae;
+}

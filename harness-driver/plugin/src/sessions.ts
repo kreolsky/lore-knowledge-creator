@@ -17,7 +17,7 @@ import { PROVIDER } from './ensure.ts'
 import { restoreActivatedSkills, type ResolvedSkill } from './skills.ts'
 import { authorized, readBody } from './http.ts'
 import type { DshEvent } from './map.ts'
-import { sessionAgentLive } from './session-agents.ts'
+import { sessionAgentLive, sessionOpenTurn } from './session-agents.ts'
 import type { SessionStreamBaselines } from './stream-baselines.ts'
 import { childSessions } from './ws-events.ts'
 
@@ -228,16 +228,19 @@ export async function sessionEntries(
     if (!(err instanceof Error && /not found/.test(err.message))) throw err
   }
   // The transport terminal rides the replay for the SAME session class the
-  // crash closers balance — NON-live (sessionAgentLive, a running turn). A
+  // crash closers balance — NON-live (sessionAgentLive, a running turn) — and
+  // only once no Lore turn is open: an agent idling for a subagent is not
+  // running, yet its reply goes on. A
   // live session's running turn is open (no terminal) and its previous turns'
   // terminals stay the live push's to deliver: a replayed one would be the
   // newer turn's registration to close.
-  const terminals = !sessionAgentLive(dshId)
+  const openTurn = sessionOpenTurn(dshId)
+  const terminals = !sessionAgentLive(dshId) && openTurn === null
   // The open turn's streamed-text baseline: the live-stream fold of the
   // session's CURRENT dsh id (stream-baselines.ts) — attached to the open
   // turn only, and only while an attempt is active (entries.ts's gate).
   const replay = projectSessionEntries(
-    events as any[], sinceSeq, baselines.snapshot(dshId), terminals, isPerCallAsk)
+    events as any[], sinceSeq, baselines.snapshot(dshId), terminals, isPerCallAsk, openTurn)
   res.writeHead(200, { 'Content-Type': 'application/json' })
   const selected = want ? selectTurns(replay, want) : replay
   res.end(JSON.stringify(body.light === true ? lightenReplay(selected) : selected))

@@ -60,7 +60,6 @@ from task_convention.common import doc_ref_id, refusal_text, row_parent_id
 from task_convention.header import (
     AGENT_NAME_RE,
     HeaderLineError,
-    build_claimed_block,
     splice_header_keys,
 )
 from task_convention.schema import governing_task_schema, resolve_task_schema
@@ -82,7 +81,6 @@ __all__ = [
     "AGENT_NAME_RE",
     "HeaderLineError",
     "TASK_CLAIM_LEASE",
-    "build_claimed_block",
     "check_target_status",
     "dependency_closed_lists",
     "doc_ref_id",

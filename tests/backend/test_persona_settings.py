@@ -173,20 +173,25 @@ async def test_skill_visibility_decides_the_preload_and_turns_memory_off():
     assert not skill_hidden_by_persona("chat-recall", ("main-*", "chat-recall"), ())
 
 
-# TEST-WHY: pure-logic-edge — regimes_under: a string is kept raw while memory is on, absent is None silently, a number / empty / a list ⇒ None plus ONE warning naming the key, and a valid one without chat_memory_budget ⇒ None plus the needs-memory warning.
-def test_regimes_under_parse():
+# TEST-WHY: pure-logic-edge — states_under: a string is kept raw while memory is on, absent is None silently, a number / empty / a list ⇒ None plus ONE warning naming the key, and a valid one without chat_memory_budget ⇒ None plus the needs-memory warning; the former name `regimes_under` sets nothing and says so, unless the new key is there too.
+def test_states_under_parse():
     on = "chat_memory_budget: 1500\n"
-    assert resolved(f"---\n{on}regimes_under: abc123\n---\nb").regimes_under == "abc123"
-    link = resolved(f'---\n{on}regimes_under: "[Op](doc:abc)"\n---\nb')
-    assert link.regimes_under == "[Op](doc:abc)" and link.warnings == ()
-    assert resolved("---\nchat_memory_order: recent\n---\nb").regimes_under is None
-    off = resolved("---\nregimes_under: abc123\n---\nb")
-    assert off.regimes_under is None
-    assert off.warnings == ("regimes_under needs chat_memory_budget — no regimes shown",)
+    assert resolved(f"---\n{on}states_under: abc123\n---\nb").states_under == "abc123"
+    link = resolved(f'---\n{on}states_under: "[Op](doc:abc)"\n---\nb')
+    assert link.states_under == "[Op](doc:abc)" and link.warnings == ()
+    assert resolved("---\nchat_memory_order: recent\n---\nb").states_under is None
+    off = resolved("---\nstates_under: abc123\n---\nb")
+    assert off.states_under is None
+    assert off.warnings == ("states_under needs chat_memory_budget — no states shown",)
     for bad in ("42", '""', "[a, b]"):
-        p = resolved(f"---\n{on}regimes_under: {bad}\n---\nb")
-        assert p.regimes_under is None
-        assert len(p.warnings) == 1 and p.warnings[0].startswith("regimes_under")
+        p = resolved(f"---\n{on}states_under: {bad}\n---\nb")
+        assert p.states_under is None
+        assert len(p.warnings) == 1 and p.warnings[0].startswith("states_under")
+    old = resolved(f"---\n{on}regimes_under: abc123\n---\nb")
+    assert old.states_under is None
+    assert old.complaint("regimes_under") == "regimes_under is now states_under — no states shown"
+    both = resolved(f"---\n{on}regimes_under: abc\nstates_under: abc123\n---\nb")
+    assert both.states_under == "abc123" and both.warnings == ()
 
 
 # TEST-WHY: pure-logic-edge — the auto-recall window and query keys: defaults (10 messages, the message as the query), 0 / a bad mode fall to the layer below with a named complaint, and the dropped chat_recall_max is inert, not an error.

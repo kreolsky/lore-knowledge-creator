@@ -44,12 +44,15 @@ import type { SessionAssistantStreamBaseline } from '@deepseek-ai/dsh-api-sessio
 
 import { mapEvent, newTurnMapState, type DshEvent } from './map.ts'
 
-/** One replayed turn: the frames the live stream sent, in log order, plus
- * the dsh log seq of its closing `turn/end` — the SAME id the backend stamps
- * on the turn's assistant row (messages.driver_seq), so the read path keys
- * rows to turns by stamp instead of position (a fork re-seeds the log to the
- * active lineage, breaking any positional pairing). `end_seq` ABSENT marks
- * an OPEN turn (no closing row — a mid-turn replay): the resync primitive;
+/** One replayed Lore turn: the frames the live stream sent, in log order.
+ * Usually one dsh turn; a delegation and the dsh turns that answer its
+ * settlement are joined into one (joinTurns). `end_seqs` lists the log seq of
+ * every closing `turn/end` in it, `end_seq` is the last — the SAME ids the
+ * backend stamps on the turn's assistant row (messages.driver_seq: the last
+ * one it saw, so a reply cut during the wait names an earlier end), so the
+ * read path keys rows to turns by stamp instead of position (a fork re-seeds
+ * the log to the active lineage, breaking any positional pairing). `end_seq`
+ * ABSENT marks an OPEN turn (no closing row — a mid-turn replay): the resync primitive;
  * which record a session renders for it, this open turn or the halt card, is
  * the consumer's split (the replay-split INVARIANT below). An open turn may
  * also carry `assistant_stream` — the live-stream fold's snapshot (see
@@ -57,6 +60,7 @@ import { mapEvent, newTurnMapState, type DshEvent } from './map.ts'
 export interface ReplayedTurn {
   frames: Record<string, unknown>[]
   end_seq?: number
+  end_seqs: number[]
   assistant_stream?: SessionAssistantStreamBaseline
 }
 
@@ -70,7 +74,7 @@ export interface ReplayedSession {
   tool_lists?: Record<string, unknown[]>
 }
 
-/** Which turns a caller needs: closed ones by their `end_seq`, or any turn
+/** Which turns a caller needs: closed ones by any of their `end_seqs`, or any turn
  * holding a frame at one of `anchorSeqs` (a halted turn's row knows no end). */
 export interface TurnSelection {
   endSeqs: ReadonlySet<number>
@@ -87,7 +91,7 @@ export function selectTurns(replay: ReplayedSession, want: TurnSelection): Repla
   return {
     ...replay,
     turns: replay.turns.filter((t) => t.end_seq === undefined
-      || want.endSeqs.has(t.end_seq)
+      || t.end_seqs.some((s) => want.endSeqs.has(s))
       || t.frames.some((f) => want.anchorSeqs.has((f as { seq?: number }).seq as number))),
   }
 }
@@ -131,10 +135,54 @@ export function lightenReplay(replay: ReplayedSession): ReplayedSession {
  * orders after a mint anchored at the same turn/end — the halt mint included. */
 const TURN_CLOSED_OFFSET = 0.9
 
+/** One dsh turn as the log holds it, before the join. */
+interface DshTurn {
+  frames: Record<string, unknown>[]
+  /** The dsh turn number its `turn/start` carries. */
+  turn: unknown
+  /** The turn/start row's seq — the coordinate the fold's active attempt
+   * must clear (startedAfterSeq at or above it) to seat on this turn while it
+   * is open. Undefined on a seq-less start row: unprovable, so nothing seats. */
+  startSeq: number | undefined
+  /** Absent while the dsh turn has no `turn/end`. */
+  endSeq?: number
+  /** It holds a person's own message. */
+  user: boolean
+  /** It holds a subagent's settlement notice. */
+  settled: boolean
+}
+
+/** Group dsh turns into Lore turns; `open` = the group holds the turn that
+ * opened the Lore turn still running (`openTurn`). */
+function joinTurns(
+  dshTurns: DshTurn[], openTurn: number | null | undefined,
+): { parts: [DshTurn, ...DshTurn[]]; open: boolean }[] {
+  const groups: { parts: [DshTurn, ...DshTurn[]]; open: boolean }[] = []
+  for (const t of dshTurns) {
+    const opens = openTurn != null && t.turn === openTurn
+    const prev = groups.at(-1)
+    // INVARIANT(corruption): a dsh turn continues the reply before it when it
+    // holds a `subagent-settled` message and no `user` message; behind the
+    // turn that opened the running Lore turn, any turn without a `user`
+    // message does.
+    // Why: the answer to a settlement belongs to the row that delegated, and
+    // that row names one end only — unjoined, the other part vanishes on
+    // reload. dsh logs `turn/start` well before the settlement message, so a
+    // running reply cannot wait for it; closed history must, or a person's
+    // turn stopped before its message was written would join the reply before.
+    if (prev && !opens && !t.user && (t.settled || prev.open)) prev.parts.push(t)
+    else groups.push({ parts: [t], open: opens })
+  }
+  return groups
+}
+
 /**
  * Group a session log into turns and map each turn's events to relay frames.
  *
- * A turn is `turn/start` … `turn/end`. Events OUTSIDE any turn — a fork seed's
+ * A dsh turn is `turn/start` … `turn/end`; joinTurns then groups them into
+ * Lore turns, before the `sinceSeq` filter and the terminals — a filtered-out
+ * settlement message would hide the relation, and a `turn_closed` between two
+ * parts would close the reply early. Events OUTSIDE any turn — a fork seed's
  * leading rows, the session-level bookkeeping dsh writes between turns — buffer
  * into the next turn that opens, so nothing is dropped for sitting BETWEEN two
  * turns. Events sitting after the LAST `turn/end` get no turn to flush into and
@@ -167,7 +215,7 @@ const TURN_CLOSED_OFFSET = 0.9
  * `assistantStream` (optional): the live-stream fold's snapshot
  * (stream-baselines.ts, dsh's SessionAssistantStreamAccumulator). It rides
  * the OPEN turn only, and only while it holds an ACTIVE attempt that BEGAN
- * inside that turn — `startedAfterSeq` at or above the open turn's own
+ * inside its unfinished dsh turn — `startedAfterSeq` at or above that dsh turn's own
  * `turn/start` seq, recorded in the same projection pass (one id space, one
  * log — never a boundary seq from outside it): a turn that died without a
  * stream `end` (a driver crash) leaves its attempt active in the fold, and
@@ -177,11 +225,16 @@ const TURN_CLOSED_OFFSET = 0.9
  * the surviving frames for the same reason the reload carries it: the
  * browser re-seats the transient tail from it.
  *
+ * `openTurn` (optional): the dsh turn that opened the Lore turn still running
+ * (session-agents.ts sessionOpenTurn). Its joined turn is emitted OPEN even
+ * when every dsh turn in it has ended — the agent is idle while a subagent
+ * works. One the log does not hold yet marks nothing.
+ *
  * `terminals` (optional, default off): append the transport terminal
  * `turn_closed` (seq-anchored at each closed turn's `end_seq` +
- * TURN_CLOSED_OFFSET) after the turn's last frame. The caller gates it on
- * liveness — the session's agent is NOT running a turn (the same
- * sessionAgentLive the crash closers branch on): a live session's running
+ * TURN_CLOSED_OFFSET) after the joined turn's last frame. The caller gates it
+ * on liveness — the session's agent is NOT running a turn (the same
+ * sessionAgentLive the crash closers branch on) and no Lore turn is open: a live session's running
  * turn is OPEN (no end_seq → no terminal) and its previous turns' terminals
  * are the LIVE push's to deliver, never the replay's. Why the replay carries
  * it at all: the plugin's live push is best-effort and NOT a log entry, so a
@@ -196,24 +249,20 @@ export function projectSessionEntries(
   assistantStream?: SessionAssistantStreamBaseline,
   terminals?: boolean,
   askPerCall?: (callId: string) => boolean,
+  openTurn?: number | null,
 ): ReplayedSession {
-  const turns: ReplayedTurn[] = []
+  const dshTurns: DshTurn[] = []
   let pending: DshEvent[] = []
-  let open: {
-    frames: Record<string, unknown>[]
-    state: ReturnType<typeof newTurnMapState>
-    /** The turn/start row's seq — the coordinate the fold's active attempt
-     * must clear (startedAfterSeq at or above it) to seat on this open
-     * turn. Undefined on a seq-less start row: unprovable, so nothing
-     * seats. */
-    startSeq: number | undefined
-  } | null = null
+  let open: (DshTurn & { state: ReturnType<typeof newTurnMapState> }) | null = null
   let tail: number | null = null
 
   for (const ev of events) {
     if (typeof ev.seq === 'number') tail = Math.max(tail ?? Number.NEGATIVE_INFINITY, ev.seq)
     if (ev.type === 'turn/start') {
-      open = { frames: [], state: newTurnMapState(), startSeq: ev.seq }
+      open = {
+        frames: [], state: newTurnMapState(), turn: ev.data?.turn, startSeq: ev.seq,
+        user: false, settled: false,
+      }
       for (const buffered of pending) {
         open.frames.push(...mapEvent(buffered, open.state, undefined, askPerCall))
       }
@@ -224,35 +273,47 @@ export function projectSessionEntries(
       continue
     }
     open.frames.push(...mapEvent(ev, open.state, undefined, askPerCall))
+    if (ev.type === 'user/message') {
+      const source = ev.data?.source?.kind
+      if (source === 'user') open.user = true
+      if (source === 'subagent-settled') open.settled = true
+    }
     if (ev.type === 'turn/end') {
-      // After mapEvent's own output (the verbatim turn/end relay + the halt
-      // mint when the reason mints one) — the terminal always orders last.
-      if (terminals) open.frames.push({
-        type: 'turn_closed', seq: ev.seq + TURN_CLOSED_OFFSET,
-      })
-      turns.push({ frames: open.frames, end_seq: ev.seq })
+      open.endSeq = ev.seq
+      dshTurns.push(open)
       open = null
     }
   }
-  // INVARIANT(replay-split): the still-open turn is EMITTED (frames verbatim,
+  if (open) dshTurns.push(open)
+  // INVARIANT(replay-split): the still-open Lore turn is EMITTED (frames verbatim,
   // no end_seq) and the projection never states death — a log cannot tell a
   // mid-turn read (the turn is alive) from a driver crash (it is dead), so it
   // must not render either verdict. The halt-vs-open split is the consumer's:
-  // Lore's reload keys rows by `end_seq` (backend/routes/chat/messages.py,
-  // _assign_frames_by_stamp), so an open turn pairs with NO row and a halted
+  // Lore's reload keys rows by `end_seqs` (backend/routes/chat/timeline_attach.py,
+  // _assign_frames_by_stamp), so an open turn pairs only with a row stamped by
+  // an earlier dsh turn of the same reply (cut during the wait) and a halted
   // row's `lore/halt` mint (whose qualifier is "frames is None") stays that
   // turn's ONE record; a resync consumer instead assembles the open turn by
   // seq and renders it live. Why: emitting the open turn AND letting the halt
   // mint land on the same turn would render two records for one dead turn.
-  if (open) turns.push({
-    frames: open.frames,
-    // The gate: only an attempt that began inside THIS open turn seats —
-    // startedAfterSeq at or above the turn's own start (see the param doc).
-    ...(assistantStream?.activeAttempt !== undefined
-      && open.startSeq !== undefined
-      && assistantStream.activeAttempt.startedAfterSeq >= open.startSeq
-      ? { assistant_stream: assistantStream }
-      : {}),
+  const turns = joinTurns(dshTurns, openTurn).map(({ parts, open: running }): ReplayedTurn => {
+    const last = parts.at(-1) ?? parts[0]
+    const frames = parts.flatMap((p) => p.frames)
+    const end_seqs = parts.flatMap((p) => p.endSeq === undefined ? [] : [p.endSeq])
+    if (last.endSeq !== undefined && !running) {
+      // After mapEvent's own output (the verbatim turn/end relay + the halt
+      // mint when the reason mints one) — the terminal always orders last.
+      if (terminals) frames.push({ type: 'turn_closed', seq: last.endSeq + TURN_CLOSED_OFFSET })
+      return { frames, end_seq: last.endSeq, end_seqs }
+    }
+    // The gate: only an attempt that began inside the dsh turn that is really
+    // open seats — startedAfterSeq at or above THAT turn's start, never the
+    // joined turn's (see the param doc).
+    const seats = last.endSeq === undefined
+      && assistantStream?.activeAttempt !== undefined
+      && last.startSeq !== undefined
+      && assistantStream.activeAttempt.startedAfterSeq >= last.startSeq
+    return { frames, end_seqs, ...(seats ? { assistant_stream: assistantStream } : {}) }
   })
   if (sinceSeq === undefined) return { turns, tail_seq: tail }
   return {

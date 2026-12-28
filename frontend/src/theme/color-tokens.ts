@@ -1,7 +1,7 @@
 /** Curated registry of user-recolorable theme tokens — the one source for the cabinet Colors UI, the backup import allowlist and the DOM application.
  *
  * WHY: entries carry names and i18n keys only, never color literals — the defaults live in
- * `index.css` (:root / html.dark), so a later palette change reaches every token the user
+ * `styles/tokens.css` (:root / html.dark), so a later palette change reaches every token the user
  * did not touch. Every token here is opaque, so a hex-only native color input suffices.
  */
 import type { TranslationKey } from '../i18n';

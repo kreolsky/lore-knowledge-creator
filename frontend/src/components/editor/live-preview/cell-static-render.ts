@@ -9,7 +9,7 @@
  * WHY not the whole `.cm-editor` clone: thousands of cloned editor wrappers (editor →
  * scroller → content → line) made the browser's style recalc dominate opening a large table;
  * the inline marks are already styled by the host document editor's theme, and the cell box
- * (padding, wrapping) comes from `.cm-table-block-cell-lazy` in index.css.
+ * (padding, wrapping) comes from `.cm-table-block-cell-lazy` in styles/editor-tables-math.css.
  */
 import { EditorView } from '@codemirror/view';
 import { EditorState } from '@codemirror/state';

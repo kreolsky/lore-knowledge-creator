@@ -49,7 +49,7 @@ from pycrdt import Map, Text
 # render a different width than the editor authored. Guarded by table-serialize.test.ts.
 DEFAULT_COLUMN_WIDTH = 160
 # WHY: the px width a new table is born at. MUST equal the frontend `BIRTH_TABLE_WIDTH`
-# (table-widths.ts) and the document text column max width (index.css
+# (table-widths.ts) and the document text column max width (styles/center.css
 # `.cm-content { max-width: 844px }`). Why: an all-px table renders at its sum, so a
 # new table fills a full-width document; a drift makes server-born and editor-born
 # tables differ in width.

@@ -1,0 +1,199 @@
+/* Scroll wrapper — both edit and preview modes */
+.editor-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.editor-scroll::-webkit-scrollbar { width: 10px; }
+.editor-scroll::-webkit-scrollbar-track { background: transparent; }
+.editor-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+.editor-scroll::-webkit-scrollbar-thumb:hover { background: var(--text-dim); }
+
+.editor-scroll:has(.cm-focused) { cursor: text; }
+
+.collab-status-dot {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  z-index: 5;
+  opacity: 0.8;
+}
+.collab-status-dot--connected { background: #4ade80; opacity: 0; pointer-events: none; }
+.collab-status-dot--connecting { background: #facc15; }
+.collab-status-dot--reconnecting { background: #facc15; animation: pulse-dot 1.5s ease-in-out infinite; }
+.collab-status-dot--offline { background: #f87171; }
+.collab-status-dot--outdated { background: #60a5fa; }
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+
+/* WHY: the chat scroll-to-bottom button is round by operator decision — the one
+   exception to the square rule outside Modal. A class, because --radius-full is 0
+   in @theme (so `rounded-full` is square) and the styling gate bars `rounded-[`. */
+.scroll-to-bottom-btn { border-radius: 50%; }
+/* WHY: the phone composer's floating mic is round by operator request (voice-first
+   composer), sized as a thumb target; a live take shows as its level ring. */
+.voice-fab { position: relative; touch-action: none; }
+/* The level ring: each bar's bottom sits on the button's centre and is rotated +
+   pushed outward by VoiceFab (runtime transform); scaleY grows it away from the button. */
+.voice-fab-ring { position: absolute; inset: 0; pointer-events: none; }
+.voice-fab-bar {
+  position: absolute; left: 50%; top: 50%; width: 3px;
+  margin-left: -1.5px; transform-origin: 50% 100%;
+  background: var(--red);
+}
+.voice-fab > button { width: 56px; height: 56px; border-radius: 50%; }
+/* WHY: the phone composer's send is a fixed 60px square (= VOICE_ROW_PX in
+   ChatComposer), bottom-aligned while the field grows — operator request; a slot
+   layout, since Button has closed props. */
+.composer-send-square { display: flex; flex-shrink: 0; }
+.composer-send-square > button { width: 40px; height: 60px; }
+/* WHY: doubled class outranks IconButton's accent fill; colour matches the own-message bubble. */
+.scroll-to-bottom-btn.scroll-to-bottom-btn {
+  background-color: var(--warm-strong);
+  color: var(--text);
+}
+
+/* WHY: the chat prompt rail's left corners are rounded by operator decision — an edge
+   tab flush with the screen's right side. A class for the same reason as above. */
+.prompt-rail { border-radius: 12px 0 0 12px; }
+
+.snapshot-preview-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  /* WHY 4px + min-height 40px: 30px buttons, and the banner lines up with the
+     tab header bars beside it (same min-h-[40px] py-1 shape). */
+  padding: 4px 16px;
+  min-height: 40px;
+  background: var(--surface2);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  gap: 12px;
+  position: relative;
+  z-index: 13;
+}
+
+.reference-viewer-banner {
+  background: var(--ref-strong);
+  border-bottom-color: var(--ref-strong);
+}
+.reference-viewer-banner button { background: transparent; }
+.reference-viewer-banner button:hover {
+  background: var(--ref-solid);
+  color: #fff;
+}
+
+.snapshot-viewer-banner {
+  background: var(--snapshot-strong);
+  border-bottom-color: var(--snapshot-strong);
+}
+.snapshot-viewer-banner button { background: transparent; }
+.snapshot-viewer-banner button:hover {
+  background: var(--snapshot-solid);
+  color: #fff;
+}
+
+/* WHY: muted grey on the tinted banners reads too dim in dark — one step up,
+   to the body-text tone the reference title uses. */
+html.dark .reference-viewer-banner button:not(:hover),
+html.dark .snapshot-viewer-banner button:not(:hover),
+html.dark .download-menu[data-theme="green"] > button:not(:hover),
+html.dark .download-menu[data-theme="blue"] > button:not(:hover) { color: var(--text); }
+
+.chat-selection ::selection { background: var(--selection-bg); }
+
+/* DownloadMenu theming — green when a snapshot is open (mirrors the green
+   SnapshotPreviewBanner for through-indication), blue panel for references.
+   Default theme keeps the standard gray trigger + surface panel. */
+.download-menu[data-theme="green"] > button {
+  background: var(--snapshot-strong);
+  color: var(--text-muted);
+}
+.download-menu[data-theme="green"] > button:hover {
+  background: var(--snapshot-solid);
+  color: #fff;
+}
+.download-menu[data-theme="green"] .download-menu__panel {
+  background: var(--snapshot-strong);
+}
+.download-menu[data-theme="green"] .download-menu__item:hover {
+  background: var(--snapshot-solid);
+  color: #fff;
+}
+.download-menu[data-theme="blue"] .download-menu__panel {
+  background: var(--ref-strong);
+}
+.download-menu[data-theme="blue"] .download-menu__item:hover {
+  background: var(--ref-solid);
+  color: #fff;
+}
+
+.editor-content {
+  width: clamp(720px, 100%, 864px);
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 0 10px 0;
+  box-sizing: border-box;
+}
+
+/* Restore cursor for interactive children */
+.editor-content a,
+.editor-content button { cursor: pointer; }
+
+/* CodeMirror inside .editor-content: transparent bg, fills container, no focus ring.
+   height: 100% fills .editor-content when CM is the active editor (CodeMirror only
+   renders when viewMode='edit' & no snapshotPreview, so 100% is always correct here). */
+/* ─── EDITOR LAYOUT (ancestor selectors required — cannot use EditorView.theme) ── */
+/* → see editor/theme.ts for CM6-scoped styles */
+/* → see editor/CSS-MAP.md for full navigation */
+
+.editor-cm { height: 100%; }
+.editor-cm .cm-editor { height: 100%; }
+.editor-cm .cm-scroller { height: 100%; }
+/* Hidden until the editor reports ready and the saved scroll is restored (Editor.tsx). */
+.editor-cm--pending { visibility: hidden; }
+.editor-content .cm-editor {
+  background: transparent;
+}
+.editor-content:has(.cm-focused),
+.editor-content .cm-editor.cm-focused {
+  cursor: text;
+}
+.editor-content .cm-editor.cm-focused {
+  outline: none;
+  box-shadow: none;
+}
+.editor-content .cm-editor .cm-scroller {
+  font-family: inherit;
+}
+/* WHY: on a phone-width viewport the theme's 2rem side gutter eats ~20% of the line;
+   cut it to a quarter. Gated on the store's compactLayout (single source: COMPACT_LAYOUT_QUERY). */
+.editor-content--compact .cm-editor .cm-scroller {
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
+}
+/* WHY: the Refs-tab quick preview and chat mode's document panel are narrow side
+   columns; the theme's 2rem side gutter is roughly halved there. Centre and split
+   editors keep the full gutter. */
+.refs-panel-preview .editor-content .cm-editor .cm-scroller,
+.chat-mode-doc .editor-content .cm-editor .cm-scroller {
+  padding-left: 15px;
+  padding-right: 15px;
+}
+.editor-content .cm-editor .cm-content {
+  padding: 0;
+  max-width: var(--content-max-width);
+  margin-left: auto;
+  margin-right: auto;
+}

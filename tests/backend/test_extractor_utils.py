@@ -166,7 +166,7 @@ def test_render_title_template_bad_tz_falls_back_to_utc():
 async def test_parse_pipeline_config_from_doc_malformed_yaml_raises():
     mock_doc = {"content": "```yaml\n: : not a dict\n```"}
     with patch("pipeline.core.config.docs.fetch_one", return_value=mock_doc):
-        with pytest.raises((ValueError, Exception)):
+        with pytest.raises(ValueError, match="YAML parse error"):
             await parse_pipeline_config_from_doc("cfg-bad")
 
 

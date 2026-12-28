@@ -59,7 +59,7 @@ HOME_PROPS = {
 # ─── Pure edges: selection, schema resolve, the header write ──────────────────
 
 
-# select_next_task / resolve_task_schema / build_claimed_block are pure
+# select_next_task / resolve_task_schema / splice_header_keys are pure
 # functions over (rows, schema, now) / rows / the block; each edge here is
 # decided by exactly one branch of one of them, with no DB in the way.
 # TEST-WHY: pure-logic-edge — the convention table, one branch per edge.
@@ -69,7 +69,6 @@ def test_convention_pure_edges():
 
     from task_convention import (
         HeaderLineError,
-        build_claimed_block,
         resolve_task_schema,
         select_next_task,
         splice_header_keys,
@@ -295,40 +294,40 @@ def test_convention_pure_edges():
     # The header write: replace status, upsert the two lease keys (always
     # double-quoted), insert before the closing fence, keep the block's
     # trailing shape, and REFUSE a non-scalar under a claim key.
-    out = build_claimed_block(
+    out = splice_header_keys(
         "type: task\nstatus: todo\npriority: urgent\n",
-        status="doing", agent_name="bot.one@example",
-        claimed_until="2026-11-22T16:00:00+00:00",
+        {"status": "doing", "assignee": '"bot.one@example"',
+         "claimed_until": '"2026-11-22T16:00:00+00:00"'},
     )
     assert out == (
         'type: task\nstatus: doing\npriority: urgent\n'
         'assignee: "bot.one@example"\n'
         'claimed_until: "2026-11-22T16:00:00+00:00"\n'
     )
-    # A non-Latin name is written verbatim, not \u-escaped.
-    out = build_claimed_block(
+    # Keys already present are replaced in place, never repeated.
+    out = splice_header_keys(
         'type: task\nstatus: doing\nassignee: "old"\n'
         'claimed_until: "2026-11-22T10:00:00+00:00"\n',
-        status="doing", agent_name="Ола",
-        claimed_until="2026-11-22T20:00:00+00:00",
+        {"status": "doing", "assignee": '"Ола"',
+         "claimed_until": '"2026-11-22T20:00:00+00:00"'},
     )
     assert out.count("assignee:") == 1 and 'assignee: "Ола"' in out
     assert out.count("claimed_until:") == 1
     assert '"2026-11-22T20:00:00+00:00"' in out
-    assert build_claimed_block(
+    assert splice_header_keys(
         "type: task\nstatus: todo",
-        status="doing", agent_name="a",
-        claimed_until="2026-11-22T16:00:00+00:00",
+        {"status": "doing", "assignee": '"a"',
+         "claimed_until": '"2026-11-22T16:00:00+00:00"'},
     ) == (
         'type: task\nstatus: doing\nassignee: "a"\n'
         'claimed_until: "2026-11-22T16:00:00+00:00"'
     )
     # An indented (nested-mapping) key is NOT the convention's key: it stays,
     # and the real top-level key is inserted.
-    out = build_claimed_block(
+    out = splice_header_keys(
         "type: task\nstatus: todo\nmeta:\n  status: nested\n",
-        status="doing", agent_name="a",
-        claimed_until="2026-11-22T16:00:00+00:00",
+        {"status": "doing", "assignee": '"a"',
+         "claimed_until": '"2026-11-22T16:00:00+00:00"'},
     )
     assert "  status: nested" in out and "\nstatus: doing" in out
     for block in (
@@ -337,9 +336,10 @@ def test_convention_pure_edges():
         "type: task\nstatus: todo\nclaimed_until: |\n  soon\n",
     ):
         with pytest.raises(HeaderLineError):
-            build_claimed_block(
-                block, status="doing", agent_name="a",
-                claimed_until="2026-11-22T16:00:00+00:00",
+            splice_header_keys(
+                block,
+                {"status": "doing", "assignee": '"a"',
+                 "claimed_until": '"2026-11-22T16:00:00+00:00"'},
             )
     # The status transition's splice: replace status, DROP claimed_until,
     # keep assignee and every other line.

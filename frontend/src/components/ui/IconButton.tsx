@@ -1,5 +1,5 @@
 /**
- * ARCH: Closed props — no className/style passthrough.
+ * ARCH: the look comes from props; `className` is for placement and state classes only, no `style`.
  * size="sm" (22px) for list-item actions, "md" (30px, default) elsewhere.
  * filled — solid background with white text (e.g. armed-delete confirmation).
  * pressed — a toggle in its ON state: held at the hover background, aria-pressed set.

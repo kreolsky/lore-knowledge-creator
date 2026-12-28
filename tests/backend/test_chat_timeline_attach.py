@@ -22,7 +22,7 @@ ones, so the browser's ONE replaceWindow input carries both.
 
 
 import pytest
-from routes.chat.timeline_attach import _assign_frames_by_stamp
+from routes.chat.timeline_attach import _assign_frames_by_stamp, _mark_open_turn
 
 
 def row(mid, role="assistant", seq=None, created="t"):
@@ -105,6 +105,19 @@ async def test_dead_turn_card_carries_the_rows_reason_not_the_stop_closers():
     halts = [(f["seq"], f["data"]["reason"]) for f in dead["frames"] if f.get("type") == "lore/halt"]
     assert halts == [(9.7, "turn_timeout")]
     assert [f["seq"] for f in dead["frames"]] == [9, 9.7, 10]
+
+
+# TEST-WHY: cross-process-contract — the driver joins a delegation and its settlement answer into one turn with several end_seqs; the row may be stamped with any of them.
+def test_row_cut_during_the_subagent_wait_keeps_the_whole_open_turn():
+    """A reply cut by the time limit while its subagent works is stamped with
+    the first dsh turn's end; the turn still open is that row's alone."""
+    old, cut = row("old", created="1"), row("cut", seq=9, created="2")
+    frames = [_dsh(7, "tool/call"), _dsh(9, "turn/end"), _dsh(10, "turn/start")]
+    turns = [{"end_seqs": [9], "frames": frames}]
+    _assign_frames_by_stamp([old, cut], turns)
+    _mark_open_turn([old, cut], turns, running=True)
+    assert cut["frames"] == frames
+    assert "frames" not in old and "open_turn" not in old
 
 
 @pytest.mark.asyncio

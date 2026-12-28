@@ -1,0 +1,151 @@
+/* ─── INLINE LINKS (preview) ─────────── */
+/* Persistent (non-overlay) scrollbar for list popups — visible only when the
+   list overflows, hidden when it fits. Mirrors .editor-scroll / .cm-scroller. */
+.list-scroll::-webkit-scrollbar { width: 10px; }
+.list-scroll::-webkit-scrollbar-track { background: transparent; }
+.list-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 0; }
+.list-scroll::-webkit-scrollbar-thumb:hover { background: var(--text-dim); }
+/* Opt-in override for a PillList that scrolls (chat list): .pill-list hides its
+   scrollbar by default, so both properties must be re-enabled explicitly. */
+.pill-list.list-scroll { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.pill-list.list-scroll::-webkit-scrollbar { display: block; width: 10px; }
+/* ─── LINK SUGGEST POPUP ────────────── */
+.link-suggest-popup {
+  position: fixed;
+  z-index: 50;
+  background: var(--surface);
+  border-radius: 0;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.25);
+  border: none;
+  padding: 8px;
+  width: 340px;
+  max-height: 280px;
+  display: flex;
+  flex-direction: column;
+}
+.link-suggest-item {
+  width: 100%;
+  text-align: left;
+  padding: 6px 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: inherit;
+  display: flex;
+  align-items: center;
+}
+.link-suggest-item:hover,
+.link-suggest-item.selected {
+  background: var(--surface2);
+  color: var(--text);
+}
+.link-suggest-popup .nav-keyboard .link-suggest-item:hover:not(.selected) {
+  background: transparent;
+  color: var(--text-muted);
+}
+.link-suggest-empty {
+  font-size: 12px;
+  color: var(--text-dim);
+  text-align: center;
+  padding: 8px;
+}
+/* ─── ANIMATIONS ─────────────────────── */
+@keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.spin { animation: spin 1s linear infinite; }
+
+/* ─── SELECTION TOOLBAR ──────────────── */
+.selection-toolbar {
+  position: fixed;
+  z-index: 45;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 32px rgba(0,0,0,0.25);
+  border-radius: 0;
+  display: flex;
+  align-items: center;
+  padding: 2px 4px;
+  gap: 1px;
+}
+.selection-toolbar .separator {
+  width: 1px;
+  align-self: stretch;
+  margin: 4px 3px;
+  background: var(--border);
+}
+.sel-toolbar-btn {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  height: 30px;
+  min-width: 30px;
+  padding: 0 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--text-muted);
+  border-radius: 0;
+  transition: background 0.1s, color 0.1s;
+}
+.sel-toolbar-btn:hover {
+  background: var(--surface2);
+  color: var(--text);
+}
+.sel-toolbar-btn.active {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+.sel-toolbar-btn.active:hover {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.sel-toolbar-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 32px rgba(0,0,0,0.25);
+  border-radius: 0;
+  min-width: 180px;
+  z-index: 50;
+  padding: 4px 0;
+}
+.sel-toolbar-color-picker {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-top: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 32px rgba(0,0,0,0.25);
+  border-radius: 0;
+  z-index: 50;
+  padding: 4px;
+  display: flex;
+  gap: 4px;
+}
+.sel-toolbar-color-swatch {
+  width: 22px;
+  height: 22px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  border-radius: 0;
+  transition: border-color 0.1s;
+}
+.sel-toolbar-color-swatch:hover {
+  border-color: var(--text-muted);
+}
+.sel-toolbar-color-swatch.active {
+  border-color: var(--text);
+}

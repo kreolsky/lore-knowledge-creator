@@ -32,7 +32,7 @@ that works as a persona can never disagree with the props grammar.
 # setting names it declares (config/agent_defaults.py) and the profile endpoint
 # (routes/cabinet_agent.py) all read it. Every number is clamped to its admin
 # ceiling whatever layer set it. The body, `base_prompt`, the skill lists and
-# `regimes_under` are persona-only.
+# `states_under` are persona-only.
 
 # WHY a module of its own under the agent-config split (ARCH in agent_config.py):
 # PURE over strings, beside agent_skills — no DB, no loader import — so the
@@ -67,9 +67,9 @@ class PersonaSettings:
     # The memory block's chat order: "recent" (newest first) or "document"
     # (chats under the current document's subtree first, then newest).
     chat_memory_order: str = "recent"
-    # The regimes folder (`regimes_under`): a Lore link or bare id, kept raw —
-    # resolved to an id where the regimes are read (chat_memory.regimes_text).
-    regimes_under: str | None = None
+    # The states folder (`states_under`): a Lore link or bare id, kept raw —
+    # resolved to an id where the states are read (chat_memory.states_text).
+    states_under: str | None = None
     # The compass (`compass`): one short line repeated in every turn's ground
     # (completions_turn.prepare_agent_turn), stripped. None = no line.
     compass: str | None = None
@@ -118,8 +118,8 @@ def parse_persona(content: str) -> PersonaSettings:
     """Split a persona document's optional frontmatter off its text.
 
     Persona-only keys: `skills` (preloaded skill names or masks), `allow` (the catalog whitelist), `deny`
-    (hidden skills), `base_prompt` (`false` = the base persona prompt is dropped), `regimes_under` (link
-    or id of the regimes folder) and `compass` (one line repeated on every turn). The cascaded keys
+    (hidden skills), `base_prompt` (`false` = the base persona prompt is dropped), `states_under` (link
+    or id of the states folder) and `compass` (one line repeated on every turn). The cascaded keys
     (AGENT_KEYS) land in `overrides` when present and valid; resolve_agent_settings merges them over the
     admin and profile layers. Other keys are ignored silently. Malformed YAML or a non-mapping block ⇒ the WHOLE content is the body (the pre-frontmatter
     behaviour) + a warning; a bad key ⇒ dropped (persona-only: its fallback) + a warning.
@@ -146,13 +146,17 @@ def parse_persona(content: str) -> PersonaSettings:
     skills = _persona_skills(data.get("skills"), warnings, "skills")
     skill_allow = _persona_skills(data.get("allow"), warnings, "allow")
     skill_deny = _persona_skills(data.get("deny"), warnings, "deny")
-    regimes_under = _read(data, warnings, "regimes_under")
+    states_under = _read(data, warnings, "states_under")
+    # The key's former name does nothing — it must say so, or the persona loses its
+    # states silently.
+    if "regimes_under" in data and "states_under" not in data:
+        warnings.append("regimes_under is now states_under — no states shown")
     base_prompt = _read(data, warnings, "base_prompt")
     compass = _read(data, warnings, "compass")
     overrides = _read_overrides(data, warnings)
     settings = PersonaSettings(
         body=raw[match.end():].strip(), skills=skills, base_prompt=base_prompt,
-        regimes_under=regimes_under.strip() if regimes_under else None,
+        states_under=states_under.strip() if states_under else None,
         compass=compass.strip() if compass else None,
         skill_allow=skill_allow, skill_deny=skill_deny, overrides=overrides,
         warnings=tuple(warnings),
@@ -204,11 +208,11 @@ def resolve_agent_settings(
         if "chat_recall_budget" in persona.overrides:
             recall_error = "chat_recall_budget needs chat_memory_budget — auto-recall off"
             warnings.append(recall_error)
-    regimes_under = persona.regimes_under
-    if regimes_under is not None and not memory_on:
-        warnings.append("regimes_under needs chat_memory_budget — no regimes shown")
-        regimes_under = None
-    return replace(persona, **values, regimes_under=regimes_under,
+    states_under = persona.states_under
+    if states_under is not None and not memory_on:
+        warnings.append("states_under needs chat_memory_budget — no states shown")
+        states_under = None
+    return replace(persona, **values, states_under=states_under,
                    warnings=tuple(warnings), recall_error=recall_error)
 
 
@@ -338,8 +342,8 @@ COMPASS_MAX_CHARS = 400
 
 #: The persona-only scalar keys: `key → (default, valid, complaint)`, same complaint rule.
 _KEYS: dict[str, tuple[object, Callable[[object], bool], str]] = {
-    "regimes_under": (None, lambda value: isinstance(value, str) and bool(value.strip()),
-                      "regimes_under must be a document link or id, got {value!r} — no regimes shown"),
+    "states_under": (None, lambda value: isinstance(value, str) and bool(value.strip()),
+                      "states_under must be a document link or id, got {value!r} — no states shown"),
     # WHY a cap: the line repeats on every turn — its length × turns is its cost, and a long
     # line becomes the loudest instruction in the context.
     "compass": (None, lambda value: isinstance(value, str) and 0 < len(value.strip()) <= COMPASS_MAX_CHARS,

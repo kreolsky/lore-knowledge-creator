@@ -5,6 +5,7 @@
 # (visible_sessions, live_rows). The caller is the agent key's owning user, the
 # project the key's project — neither ever comes from a tool argument.
 """
+import asyncio
 from datetime import datetime
 from typing import Literal, NamedTuple
 
@@ -315,20 +316,27 @@ async def search_chats(
     sessions = await _scoped_sessions(
         db, user_id, project_id, exclude, scope, siblings, under_document_id,
         viewer_doc_id, include_doc_unindexed)
-    qvec = await _embed_query(query)
-    picked = await _ranked(db, user_id, project_id, sessions, qvec, window)
-    parents = await live_rows(db, {
-        p["message"]["parent_id"] for p in picked
-        if p["message"]["role"] == "assistant" and p["message"].get("parent_id")
-    }, sessions)
-    hits = [_hit(p, sessions, parents, siblings or set()) for p in picked]
-    result: dict = {"hits": hits}
     # WHY only_chat_ids for EVERY scope: `indexed: N of M` must count what THIS
     # caller can see — for scope=project `sessions` is already the full visible
     # set, so an unfiltered count would report chats the subtree hide removed.
-    indexed, total = await index_coverage(
+    # WHY a task: the count reads the whole message corpus and nothing in the
+    # search needs it, so it runs beside the embedding call and the ranking.
+    coverage = asyncio.create_task(index_coverage(
         db, user_id, project_id, await settings.get("EMBEDDING_MODEL"), exclude,
-        only_chat_ids=set(sessions))
+        only_chat_ids=set(sessions)))
+    try:
+        qvec = await _embed_query(query)
+        picked = await _ranked(db, user_id, project_id, sessions, qvec, window)
+        parents = await live_rows(db, {
+            p["message"]["parent_id"] for p in picked
+            if p["message"]["role"] == "assistant" and p["message"].get("parent_id")
+        }, sessions)
+        indexed, total = await coverage
+    finally:
+        # A failed search raises its own error (the 503 of _embed_query), never the count's.
+        coverage.cancel()
+        await asyncio.gather(coverage, return_exceptions=True)
+    result: dict = {"hits": [_hit(p, sessions, parents, siblings or set()) for p in picked]}
     if indexed < total:
         result["indexed"] = f"{indexed} of {total}"
     return result
