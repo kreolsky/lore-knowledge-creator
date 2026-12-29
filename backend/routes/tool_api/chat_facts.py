@@ -1,33 +1,66 @@
-"""Tool-API — saving facts from THIS chat to project memory, and their placements (save_chat_facts / set_fact_anchor)."""
+"""Tool-API — facts of chats for project memory: the candidates of the user's other chats, saving from THIS chat or by
+candidate id, and placements (list_memory_candidates / save_chat_facts / set_fact_anchor)."""
+import logging
+
 from agent.context import get_agent_context, owned_session_row
 from agent_tools.presentation import card, doc_refs, ref_block, text_block
+from chat_sessions.recall import CHAT_RECALL_SKILL
 from doc_edit_lock import edit_lock
 from fastapi import Body, Depends, HTTPException
 from surrealdb import AsyncSurreal
 
 from access import get_document_access, require_full_project_access
 from db import get_db
-from models import ToolSaveChatFacts, ToolSetFactAnchor
+from models import (
+    ChatMemoryVerdict,
+    ToolListMemoryCandidates,
+    ToolSaveChatFacts,
+    ToolSetFactAnchor,
+)
 from routes.tool_api._common import (
     _refuse_memory_disabled,
+    _refuse_skill_disabled,
     _refuse_unconfirmable,
     _require_in_app_agent,
     _resolve_apply_or_force,
 )
 from routes.tool_api_telemetry import track_agent_tool
 
-# ─── save: facts from THIS chat, and their placements ─────────────────────────
+logger = logging.getLogger(__name__)
+
+# ─── save: facts from chats, and their placements ─────────────────────────
 
 
 async def _admit_pack_write(ctx: dict) -> AsyncSurreal:
     """The WRITE admission every save-side tool opens with: the external-key
     wall, then the `memory` off-switch (the same gate as every consolidation
-    write). The `chat-recall` switch does not gate saving — it governs reading
-    the user's other chats, not memory writes."""
+    write). The `chat-recall` switch governs reading the user's other chats, so it is
+    checked by the calls that do: the candidate list and a save by candidate id."""
     _require_in_app_agent(ctx)
     db = await get_db()
     await _refuse_memory_disabled(db)
     return db
+
+
+@track_agent_tool("list_memory_candidates")
+async def tool_list_memory_candidates(
+    body: ToolListMemoryCandidates = Body(...),
+    ctx: dict = Depends(get_agent_context),
+):
+    """The facts the caller's other chats established, for the person to decide on
+    (memory.chat_candidates). A read, behind the SAVE's caller gates: whoever cannot
+    save would get a list that leads nowhere. It reads the user's other chats, so the
+    `chat-recall` off-switch stops it too."""
+    db = await _admit_pack_write(ctx)
+    await _refuse_skill_disabled(db, CHAT_RECALL_SKILL, "chat-recall")
+    session = await _admit_save_caller(ctx, "list_memory_candidates", "list memory candidates")
+
+    from memory.chat_candidates import list_candidates
+
+    return await list_candidates(
+        db, session_id=ctx["session_id"], session=session,
+        user_id=ctx["user"]["user_id"], project_id=ctx["project_id"],
+    )
 
 
 @track_agent_tool("save_chat_facts")
@@ -35,13 +68,13 @@ async def tool_save_chat_facts(
     body: ToolSaveChatFacts = Body(...),
     ctx: dict = Depends(get_agent_context),
 ):
-    """Save facts distilled from THIS conversation to project memory.
+    """Save facts to project memory: distilled from THIS conversation, or approved from the
+    user's other chats by `candidate_ids` (memory.chat_candidates).
 
-    Moderated capture: the agent proposes one
-    verdict per fact, the user moderates on the approval card. In `confirm`
-    (the default) one batch produces ONE card — a rejection with text is
-    per-fact moderation and the agent re-emits the corrected batch; in `auto`
-    there is no card and the facts are written directly.
+    Moderated capture: the agent proposes one verdict per fact, the user moderates on the
+    approval card. In `confirm` (the default) one batch produces ONE card — a rejection with
+    text is per-fact moderation and the agent re-emits the corrected batch; in `auto` there is
+    no card and the facts are written directly.
 
     The order of gates follows the consolidation pack's reopen path
     (routes/tool_api/memory.py `_propose_or_apply_reopen`): full-access check,
@@ -50,16 +83,15 @@ async def tool_save_chat_facts(
     no key. The run key is the same Memory-scoped wall as a consolidation run;
     `record_active_run` is NOT called — the save is one shot and must not
     hijack a session's active consolidation run. The chat source is STAMPED
-    from the session id server-side (memory.apply.apply_chat_verdicts); the
-    model never supplies it.
+    server-side (memory.apply.apply_chat_verdicts): the chats the candidate ids
+    resolve to, else the calling session; the model never supplies it.
 
     The response carries a `presentation` card — each written fact's title as
     a link, its full text as the body — when at least one fact was written
     (see SYSTEM: tool-presentation).
     """
     db = await _admit_pack_write(ctx)
-    user = ctx["user"]
-    await _admit_save_caller(ctx)
+    source_chats = await _admit_save(db, ctx, body.verdicts)
     if (await _resolve_apply_or_force(
         ctx, ui_preference=body.apply.value, is_system=False,
     )).mode != "auto":
@@ -73,14 +105,53 @@ async def tool_save_chat_facts(
     )
     result = await apply_chat_verdicts(
         project_id=ctx["project_id"], run_id=run.run_id,
-        verdicts=[v.model_dump() for v in body.verdicts],
-        session_id=ctx["session_id"], user=user,
+        verdicts=[v.model_dump(exclude={"candidate_ids"}) for v in body.verdicts],
+        session_id=ctx["session_id"], source_chats=source_chats, user=ctx["user"],
     )
-    response = {"status": "applied", **result}
+    decided = await _record_decisions(db, ctx, body.verdicts, result["rejected"])
+    response = {"status": "applied", **result, **decided}
     presentation = await _saved_facts_card(db, ctx["project_id"], result)
     if presentation:
         response["presentation"] = presentation
     return response
+
+
+async def _admit_save(db, ctx: dict, verdicts: list[ChatMemoryVerdict]) -> list[list[str]]:
+    """The save's caller gates, then per verdict the chats its candidate ids came from (empty
+    without ids). With any id present the `chat-recall` off-switch applies too. It runs
+    BEFORE the confirm gate, so a stale id is refused without asking the user."""
+    id_lists = [v.candidate_ids or [] for v in verdicts]
+    if any(id_lists):
+        await _refuse_skill_disabled(db, CHAT_RECALL_SKILL, "chat-recall")
+    session = await _admit_save_caller(ctx, "save_chat_facts", "save chat facts")
+    if not any(id_lists):
+        return id_lists
+
+    from memory.chat_candidates import resolve_candidate_chats
+
+    return await resolve_candidate_chats(
+        db, id_lists, session_id=ctx["session_id"], session=session,
+        user_id=ctx["user"]["user_id"], project_id=ctx["project_id"])
+
+
+async def _record_decisions(
+    db, ctx: dict, verdicts: list[ChatMemoryVerdict], rejected: list[dict],
+) -> dict:
+    """Record the person's decision on the candidates of every verdict that was applied;
+    returns `{decisions_error}` for the answer when that failed, else `{}`."""
+    from memory.chat_candidates import record_decisions
+
+    refused = {r["index"] for r in rejected}
+    try:
+        await record_decisions(
+            db, [(v.action, v.candidate_ids or []) for i, v in enumerate(verdicts) if i not in refused],
+            user_id=ctx["user"]["user_id"], project_id=ctx["project_id"])
+    except Exception:  # noqa: BLE001 — the facts are stored: failing the call would make the agent save them again
+        logger.exception("memory candidates: decisions not recorded session=%s", ctx["session_id"])
+        return {"decisions_error": (
+            "The facts are saved, but the decisions on their candidates were not recorded: "
+            "list_memory_candidates will show these candidates again. Do not save them twice.")}
+    return {}
 
 
 async def _saved_facts_card(db, project_id: str, result: dict) -> dict | None:
@@ -98,21 +169,22 @@ async def _saved_facts_card(db, project_id: str, result: dict) -> dict | None:
     return card("; ".join(b["ref"]["title"] for b in blocks), blocks)
 
 
-async def _admit_save_caller(ctx: dict) -> None:
-    """The save-side caller gates, in the plan's fixed order: FULL project
+async def _admit_save_caller(ctx: dict, tool: str, action: str) -> dict:
+    """The save-side caller gates, in a fixed order: FULL project
     access first (saving publishes project-wide memory), then the caller's
-    OWN live session (no own session ⇒ 400 — nothing to save from)."""
-    await require_full_project_access(ctx["project_id"], ctx["user"],
-                                      "save chat facts")
+    OWN live session (no own session ⇒ 400 — nothing to save from), which is
+    returned. `tool` and `action` name the call in the refusals."""
+    await require_full_project_access(ctx["project_id"], ctx["user"], action)
     session = await owned_session_row(ctx) if ctx.get("session_id") else None
     if not session:
         raise HTTPException(
             status_code=400,
             detail=(
-                "save_chat_facts saves from the calling chat session — this "
+                f"{tool} works from the calling chat session — this "
                 "key has no own live session for this project"
             ),
         )
+    return session
 
 
 @track_agent_tool("set_fact_anchor")

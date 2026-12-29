@@ -16,7 +16,7 @@ import { DEFAULT_SOUND_PRESET, isSoundChoice, type SoundChoice } from '../../uti
 
 export type ThemeSlice = Pick<
   UIState,
-  | 'theme' | 'colorOverrides' | 'language' | 'panelWidths' | 'splitRatio' | 'globalPrefsLoaded'
+  | 'theme' | 'colorOverrides' | 'language' | 'panelWidths' | 'splitRatio' | 'globalPrefsLoaded' | 'globalPrefsFailed'
   | 'showArchived' | 'adminSectionTab' | 'cabinetSectionTab' | 'sidebarPinned' | 'chatsSidebarPinned'
   | 'setTheme' | 'setLanguage' | 'setPanelWidth' | 'setSplitRatio' | 'loadGlobalPrefs'
   | 'setShowArchived' | 'setAdminSectionTab' | 'setCabinetSectionTab' | 'setSidebarPinned' | 'setChatsSidebarPinned'
@@ -130,6 +130,20 @@ function cacheTheme(theme: GlobalPrefs['theme']): void {
   }
 }
 
+const PREFS_LOAD_RETRIES = 2;
+
+/** A dropped connection (fetch's TypeError) is retried; an answer from the server is final. */
+export async function fetchPrefs<T>(projectId: string): Promise<Partial<T>> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await apiClient.get(`/preferences/${projectId}`) as Partial<T>;
+    } catch (err) {
+      if (!(err instanceof TypeError) || attempt > PREFS_LOAD_RETRIES) throw err;
+      await new Promise(resolve => setTimeout(resolve, attempt * 1000));
+    }
+  }
+}
+
 // In-flight loadGlobalPrefs promise — dedup gate (AuthGuard's mount effect runs twice
 // under StrictMode, doubling GET /api/preferences/_global).
 let _globalPrefsPromise: Promise<void> | null = null;
@@ -150,7 +164,9 @@ export function createThemeSlice(set: UISet, get: UIGet): ThemeSlice {
     // WHY: same reason as theme above — keep what theme-boot.js painted until prefs load.
     colorOverrides: readCachedColors(),
     soundPreset: DEFAULT_SOUND_PRESET,
-    globalPrefsLoaded: false,    setTheme: (theme) => { set({ theme }); cacheTheme(theme); get().saveGlobalPrefsNow(); },
+    globalPrefsLoaded: false,
+    globalPrefsFailed: false,
+    setTheme: (theme) => { set({ theme }); cacheTheme(theme); get().saveGlobalPrefsNow(); },
     setLanguage: (language) => { set({ language }); get().saveGlobalPrefsNow(); },
     setPanelWidth: (side, width) => {
       set(prev => ({ panelWidths: { ...prev.panelWidths, [side]: width } }));
@@ -192,9 +208,10 @@ export function createThemeSlice(set: UISet, get: UIGet): ThemeSlice {
     },
     loadGlobalPrefs: () => {
       if (_globalPrefsPromise) return _globalPrefsPromise;
+      set({ globalPrefsLoaded: false, globalPrefsFailed: false });
       _globalPrefsPromise = (async () => {
         try {
-          const data: Partial<GlobalPrefs> = await apiClient.get('/preferences/_global');
+          const data = await fetchPrefs<GlobalPrefs>('_global');
           if (!data || Object.keys(data).length === 0) {
             // Empty prefs = a fresh account: drop everything a previous one left in this tab,
             // except theme and language, which may be chosen before sign-in.
@@ -224,7 +241,9 @@ export function createThemeSlice(set: UISet, get: UIGet): ThemeSlice {
             globalPrefsLoaded: true,
           });
         } catch {
-          set({ globalPrefsLoaded: true });
+          // Defaults, not what the tab held: it may be the previous person's layout.
+          // AuthGuard tells the person; triggerSaveGlobalPrefs refuses to save.
+          set({ ...GLOBAL_DEFAULTS, theme: get().theme, language: get().language, globalPrefsFailed: true });
         } finally {
           // Null out so a later genuine reload (e.g. re-login) can refetch.
           _globalPrefsPromise = null;

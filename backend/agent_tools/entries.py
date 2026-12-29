@@ -41,6 +41,7 @@ from agent_tools.specs.media import (
 from agent_tools.specs.memory import (
     APPLY_MEMORY_VERDICTS_TOOL,
     CONSOLIDATE_MEMORY_TOOL,
+    LIST_MEMORY_CANDIDATES_TOOL,
     NEXT_REFERENCE_TOOL,
     REOPEN_CONSOLIDATION_TOOL,
     SAVE_CHAT_FACTS_TOOL,
@@ -103,6 +104,7 @@ from models import (
     ToolImportFile,
     ToolImportSubtreeMd,
     ToolListDocumentVersions,
+    ToolListMemoryCandidates,
     ToolListMyChats,
     ToolListPipelines,
     ToolListSecrets,
@@ -499,6 +501,12 @@ register(ToolEntry(
 register(ToolEntry(
     spec=EXPORT_CHAT_TOOL, request_model=ToolExportChat,
     handler_path="routes.tool_api.chat_recall:tool_export_chat",
+    surfaces=_AGENT_HTTP,
+))
+# The candidates list: agent-only — a person's own chats are never served over MCP.
+register(ToolEntry(
+    spec=LIST_MEMORY_CANDIDATES_TOOL, request_model=ToolListMemoryCandidates,
+    handler_path="routes.tool_api.chat_facts:tool_list_memory_candidates",
     surfaces=_AGENT_HTTP,
 ))
 # The fact-saving pair: agent-only, the memory skill's capture from THIS

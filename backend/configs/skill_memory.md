@@ -1,6 +1,6 @@
 ---
 name: memory
-description: Use when the user asks to remember something in project memory, or to consolidate, clean up or verify it — from this conversation or from a document's references — or to attach a fact to a document. «запомни это», «добавь в память», «сохрани обсуждение», «консолидируй память», «почисти память», «привяжи факт к документу»; remember this, consolidate memory, attach this fact to a document.
+description: Use when the user asks to remember something in project memory, or to consolidate, clean up or verify it — from this conversation, from their other chats or from a document's references — or to attach a fact to a document. «запомни это», «добавь в память», «сохрани обсуждение», «разбери, что стоит запомнить из чатов», «консолидируй память», «почисти память», «привяжи факт к документу»; remember this, consolidate memory, attach this fact to a document.
 tools:
   - consolidate_memory
   - get_memory_facts
@@ -8,6 +8,7 @@ tools:
   - next_reference
   - get_fact_history
   - reopen_consolidation
+  - list_memory_candidates
   - save_chat_facts
   - set_fact_anchor
 ---
@@ -15,7 +16,7 @@ tools:
 # Memory
 
 Project memory is a set of **facts**: one document per fact, its body IS the fact, the
-same facts `search_materials` serves later. Two ways in, one set of rules for writing a
+same facts `search_materials` serves later. Three ways in, one set of rules for writing a
 fact and for verdicts (below).
 
 ## Which way
@@ -26,6 +27,8 @@ name either way.
 - **Object is this conversation** («это», «обсуждение», «что мы обсудили», «что
   решили», «итоги», "this chat") ⇒ `save_chat_facts`. «Сконсолидируй то, что мы
   обсудили» is a save from this conversation, not a run.
+- **Object is the user's chats in general** («разбери, что стоит запомнить из чатов»,
+  "what from my chats is worth keeping") ⇒ `list_memory_candidates`, below.
 - **Object is material** (a document, its references, files, a transcript) ⇒ the run
   over that document's references.
 - **No object, and this chat holds a substantive discussion** ⇒ before any tool call ask
@@ -41,7 +44,7 @@ name either way.
 Read back what was said, pick what is worth keeping, and check `search_materials` for
 the same fact already stored (a restatement is a `merge`). Then ONE `save_chat_facts`
 call with the verdicts — no `reference_id`, no loop; the server stamps this chat as the
-source.
+source of every verdict without `candidate_ids`.
 
 - In confirm mode a rejection with text is the user's moderation: fix or drop the named
   verdicts and re-emit only those.
@@ -49,6 +52,39 @@ source.
   `set_fact_anchor(fact_id, document_ids)` places a fact under other documents instead;
   `document_ids: []` makes it follow the chat again.
 - Saving is publishing to the project. Say what you saved and where it is attached.
+
+## From the user's other chats
+
+`list_memory_candidates` gives the facts their chats established. The user decides on each;
+you present and ask.
+
+1. **Check the source.** `user_message` is the message the fact was noted under, not a
+   proof: the fact may come from the assistant's answer. When it does not state the fact —
+   a bare «да», empty, cut — load the `chat-recall` skill and open the exchange with
+   `search_my_chats` (`message_id`) first. A fact only the assistant said is offered as
+   such: «this was my answer, you did not confirm it».
+2. **Show the list** in the user's language, numbered: the fact, its date, the chat, their
+   message in short, and «came up in N chats» when `chats` is above 1 — never «you said it
+   N times».
+3. **Ask where it is not plain.** A `similar` row or a `near_fact` that restates or
+   contradicts the candidate is shown beside it as a question: the same fact, a newer value,
+   or two facts? Read a `near_fact` with `get_memory_facts` before you ask. An unrelated one
+   is not mentioned.
+4. **Save their decisions** as ONE `save_chat_facts` batch, by the verdict rules below, each
+   verdict with the `candidate_ids` it decides on; leave `apply` out. The same fact in several
+   rows is one verdict with all their ids. Send only ids whose text you showed.
+   - They declined a row ⇒ `skip` with its ids, no `text`, and the fact named in `reason`:
+     «Не сохраняем: <fact> — <why>», in their language. It is not offered again.
+   - They have not decided ⇒ leave the row out; it stays in the list.
+   - Two similar facts kept as two ⇒ word each with what sets it apart (date, period,
+     condition). If one is still refused as a restatement, never `merge` it, whatever the
+     refusal suggests: the differing value would be lost. Tell the user and offer a
+     `supersede` of the stored one whose text states both with their dates, with the
+     `candidate_ids` of the refused row only.
+   - An id refused as not open ⇒ list again; the chat changed or the row is decided.
+
+Say how many candidates remain (`total`). `similarity: "unavailable"` ⇒ say that repeats could
+not be checked.
 
 ## From a document's references
 

@@ -43,15 +43,15 @@ logger = logging.getLogger(__name__)
 
 
 async def _resolve_apply_inputs(
-    *, project_id: str, run_id: str, source: dict,
+    *, project_id: str, run_id: str, sources: list[list[dict]],
     verdicts: list[dict], user: dict | None,
 ) -> tuple[str, dict, dict[int, str]]:
     """Resolve the run context and the pre-lock refusal map (read-only gates only).
 
-    `source` is the ALREADY-VALIDATED typed provenance entry — `{kind:
-    "reference", id}` from `_portion_source` for a consolidation batch,
-    `{kind: "chat", id}` stamped from the server-side session id for a chat
-    save (apply_chat_verdicts). It is never caller-supplied (see
+    `sources` holds, per verdict, the ALREADY-VALIDATED typed provenance entries —
+    `{kind: "reference", id}` from `_portion_source` for a consolidation batch,
+    `{kind: "chat", id}` from server-side ids for a chat save
+    (apply_chat_verdicts). They are never caller-supplied (see
     `_stamp_provenance`).
 
     Both refusal sources only READ, so they run BEFORE the project lock — holding it
@@ -75,7 +75,7 @@ async def _resolve_apply_inputs(
         from api_key_auth import resolve_key_principal
 
         user = await resolve_key_principal(run.user_id, internal=True)
-    _stamp_provenance(verdicts, source)
+    _stamp_provenance(verdicts, sources)
     dup_errors = await duplicate_fact_errors(verdicts, project_id=project_id)
     stale_errors = await _unresolvable_fact_errors(verdicts, project_id=project_id)
     # Disjoint by construction (the duplicate gate judges `new` verdicts, the
@@ -106,22 +106,24 @@ async def apply_memory_verdicts(
     """
     source = await _portion_source(project_id, reference_id)
     return await _apply_verdict_batch(
-        project_id=project_id, run_id=run_id, verdicts=verdicts, source=source,
-        reference_id=reference_id, user=user,
+        project_id=project_id, run_id=run_id, verdicts=verdicts,
+        sources=[[source] for _ in verdicts], reference_id=reference_id, user=user,
     )
 
 
 async def apply_chat_verdicts(
     *, project_id: str, run_id: str, verdicts: list[dict], session_id: str,
-    user: dict | None = None,
+    source_chats: list[list[str]], user: dict | None = None,
 ) -> dict:
-    """Apply a batch of facts saved from ONE chat — the chat-sourced twin of
-    `apply_memory_verdicts`.
+    """Apply a batch of facts saved from chats — the chat-sourced twin of
+    `apply_memory_verdicts`. `source_chats` names, per verdict, the chats its
+    candidates came from; an empty entry means the calling chat, `session_id`.
 
-    # ARCH: the source is STAMPED from the server-side session id, exactly like
+    # ARCH: the source is STAMPED from server-side chat ids, exactly like
     # the reference entry stamps its portion — the model never supplies it (see
     # `_stamp_provenance`). The session's existence/ownership is the TOOL
-    # route's gate (owned_session_row); here the id is already trusted input.
+    # route's gate (owned_session_row), the candidates' chats are resolved by
+    # chat_candidates.resolve_candidate_chats; here the ids are already trusted input.
     A chat source has no per-reference shape (`_reference_shape` is skipped,
     `reference_id=None`), and the fact's narrow follows the chat's
     `chat_sessions.document_id` at query time (retrieval._allowed_fact_ids) —
@@ -129,18 +131,19 @@ async def apply_chat_verdicts(
     """
     return await _apply_verdict_batch(
         project_id=project_id, run_id=run_id, verdicts=verdicts,
-        source={"kind": "chat", "id": session_id},
+        sources=[[{"kind": "chat", "id": sid} for sid in chats or [session_id]]
+                 for chats in source_chats],
         reference_id=None, user=user,
     )
 
 
 async def _apply_verdict_batch(
-    *, project_id: str, run_id: str, verdicts: list[dict], source: dict,
+    *, project_id: str, run_id: str, verdicts: list[dict], sources: list[list[dict]],
     reference_id: str | None, user: dict | None,
 ) -> dict:
     """The shared apply body: pre-lock gates, one project lock, post-lock embeds."""
     scope_root, user, extra_errors = await _resolve_apply_inputs(
-        project_id=project_id, run_id=run_id, source=source,
+        project_id=project_id, run_id=run_id, sources=sources,
         verdicts=verdicts, user=user,
     )
     # Namespaced key in the shared Redis edit-lock keyspace — a uuid doc id can
@@ -165,17 +168,18 @@ async def _apply_verdict_batch(
     return result
 
 
-def _stamp_provenance(verdicts: list[dict], source: dict) -> None:
+def _stamp_provenance(verdicts: list[dict], sources: list[list[dict]]) -> None:
     """# INVARIANT: provenance is STAMPED from the validated portion, never taken from
     # the verdict.
     # Why: `sources` is the only thread from a fact back to the material it came from
     # (D8 recoverability), and as an agent-filled field it was wrong in every record
     # ever written — two sessions invented two vocabularies for ids that were in fact
     # references. The server knows what it served; the agent only names WHICH portion,
-    # in one typed field it cannot mistype.
+    # in one typed field it cannot mistype. For a chat save that field is `candidate_ids`:
+    # the server resolves each id to its chat, and a verdict without ids gets the calling chat.
     """
-    for v in verdicts:
-        v["sources"] = [dict(source)]
+    for v, own in zip(verdicts, sources, strict=True):
+        v["sources"] = [dict(s) for s in own]
 
 
 async def _portion_source(project_id: str, reference_id: str) -> dict:

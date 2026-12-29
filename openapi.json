@@ -527,6 +527,98 @@
         "title": "ChatFile",
         "type": "object"
       },
+      "ChatMemoryVerdict": {
+        "additionalProperties": false,
+        "description": "A verdict of `save_chat_facts`: it may also name the memory candidates it decides on.\n\nWHY a subclass: `apply_memory_verdicts` consolidates a reference and knows no candidates,\nso its `extra=\"forbid\"` keeps refusing the field.",
+        "properties": {
+          "absorb_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Absorb Id"
+          },
+          "action": {
+            "enum": [
+              "new",
+              "merge",
+              "supersede",
+              "skip"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "candidate_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Ids"
+          },
+          "fact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fact Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "ChatMemoryVerdict",
+        "type": "object"
+      },
       "ChatMessage": {
         "properties": {
           "content": {
@@ -4177,6 +4269,12 @@
         "title": "ToolListDocumentVersions",
         "type": "object"
       },
+      "ToolListMemoryCandidates": {
+        "description": "`list_memory_candidates` body — no parameters: deciding on rows brings the next ones up.",
+        "properties": {},
+        "title": "ToolListMemoryCandidates",
+        "type": "object"
+      },
       "ToolListMyChats": {
         "description": "`list_my_chats` body — the caller's visible chats of the key's project,\npaged. Same visible-session predicate as `search_my_chats`; a hidden\n(`unindexed`) chat is invisible here too.",
         "properties": {
@@ -4840,7 +4938,7 @@
         "type": "object"
       },
       "ToolSaveChatFacts": {
-        "description": "`save_chat_facts` body — save facts distilled from THIS chat.\n\n`{kind: \"chat\", id}`), never from these fields — a verdict cannot name its\norigin. No `reference_id` / run loop here: capture is explicit and\none-shot.",
+        "description": "`save_chat_facts` body — save facts distilled from THIS chat, or approved from the\nuser's other chats by candidate id.\n\nthe verdict's `candidate_ids` resolve to, the calling session without them.\nA verdict never names a chat itself. No `reference_id` / run loop here:\ncapture is explicit and one-shot.",
         "properties": {
           "apply": {
             "$ref": "#/components/schemas/ToolApply",
@@ -4848,7 +4946,7 @@
           },
           "verdicts": {
             "items": {
-              "$ref": "#/components/schemas/MemoryVerdict"
+              "$ref": "#/components/schemas/ChatMemoryVerdict"
             },
             "maxItems": 100,
             "minItems": 1,
@@ -20474,6 +20572,137 @@
         ]
       }
     },
+    "/api/tool/list_memory_candidates": {
+      "post": {
+        "description": "The facts the caller's other chats established, for the person to decide on\n(memory.chat_candidates). A read, behind the SAVE's caller gates: whoever cannot\nsave would get a list that leads nowhere. It reads the user's other chats, so the\n`chat-recall` off-switch stops it too.",
+        "operationId": "tool_list_memory_candidates_api_tool_list_memory_candidates_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Call-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Call-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Session-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Message-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Message-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agent-Verdict",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agent-Verdict"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Driver-Secret",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Driver-Secret"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolListMemoryCandidates"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Tool List Memory Candidates",
+        "tags": [
+          "tool-api"
+        ]
+      }
+    },
     "/api/tool/list_my_chats": {
       "post": {
         "description": "List the caller's other chats of the key's project — the whole pack, not\nonly the indexed ones. Refused while the admin disabled the `chat-recall`\nskill, for the same reason as the search.",
@@ -23613,7 +23842,7 @@
     },
     "/api/tool/save_chat_facts": {
       "post": {
-        "description": "Save facts distilled from THIS conversation to project memory.\n\nModerated capture: the agent proposes one\nverdict per fact, the user moderates on the approval card. In `confirm`\n(the default) one batch produces ONE card — a rejection with text is\nper-fact moderation and the agent re-emits the corrected batch; in `auto`\nthere is no card and the facts are written directly.\n\nThe order of gates follows the consolidation pack's reopen path\n(routes/tool_api/memory.py `_propose_or_apply_reopen`): full-access check,\nthe caller's OWN live session (no session ⇒ 400), the confirm-gate refusal\n— and ONLY THEN `mint_memory_run_key`, so an asked or rejected call mints\nno key. The run key is the same Memory-scoped wall as a consolidation run;\n`record_active_run` is NOT called — the save is one shot and must not\nhijack a session's active consolidation run. The chat source is STAMPED\nfrom the session id server-side (memory.apply.apply_chat_verdicts); the\nmodel never supplies it.\n\nThe response carries a `presentation` card — each written fact's title as\na link, its full text as the body — when at least one fact was written\n(see SYSTEM: tool-presentation).",
+        "description": "Save facts to project memory: distilled from THIS conversation, or approved from the\nuser's other chats by `candidate_ids` (memory.chat_candidates).\n\nModerated capture: the agent proposes one verdict per fact, the user moderates on the\napproval card. In `confirm` (the default) one batch produces ONE card — a rejection with\ntext is per-fact moderation and the agent re-emits the corrected batch; in `auto` there is\nno card and the facts are written directly.\n\nThe order of gates follows the consolidation pack's reopen path\n(routes/tool_api/memory.py `_propose_or_apply_reopen`): full-access check,\nthe caller's OWN live session (no session ⇒ 400), the confirm-gate refusal\n— and ONLY THEN `mint_memory_run_key`, so an asked or rejected call mints\nno key. The run key is the same Memory-scoped wall as a consolidation run;\n`record_active_run` is NOT called — the save is one shot and must not\nhijack a session's active consolidation run. The chat source is STAMPED\nserver-side (memory.apply.apply_chat_verdicts): the chats the candidate ids\nresolve to, else the calling session; the model never supplies it.\n\nThe response carries a `presentation` card — each written fact's title as\na link, its full text as the body — when at least one fact was written\n(see SYSTEM: tool-presentation).",
         "operationId": "tool_save_chat_facts_api_tool_save_chat_facts_post",
         "parameters": [
           {

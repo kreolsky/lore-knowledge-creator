@@ -105,9 +105,11 @@ async def call_llm_text(
     user_prompt: str,
     model: str | None = None,
     max_tokens: int | None = None,
+    thinking: bool = True,
 ) -> str:
     """Plain chat-completions call at temperature 0, NO response_format; returns
     the answer text as the model wrote it. Raises LLMHTTPError on an HTTP error.
+    `thinking=False` asks the model to answer without reasoning first.
 
     WHY beside call_llm_structured: a caller whose prompt was measured as a
     free-text answer (chat_topics: a bare JSON array parsed out of the text)
@@ -123,6 +125,11 @@ async def call_llm_text(
     }
     if max_tokens:
         payload["max_tokens"] = max_tokens
+    if not thinking:
+        # WHY this field: it is the one the harness sends on every chat turn, so a
+        # router that serves chats accepts it; ours translates it per provider and
+        # drops it where the provider has no such switch.
+        payload["thinking"] = {"type": "disabled"}
     async with httpx.AsyncClient(timeout=CHAT_LLM_TIMEOUT_S) as client:
         resp = await client.post(
             f"{api_url}/chat/completions",

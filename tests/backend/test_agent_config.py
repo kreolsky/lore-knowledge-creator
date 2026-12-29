@@ -145,7 +145,7 @@ async def test_build_prompt_and_skill_docs_wires_all_three_layers(
     assert set(meta["tools"]) == {
         "consolidate_memory", "get_memory_facts",
         "apply_memory_verdicts", "next_reference", "get_fact_history",
-        "reopen_consolidation", "save_chat_facts", "set_fact_anchor",
+        "reopen_consolidation", "list_memory_candidates", "save_chat_facts", "set_fact_anchor",
     }
     assert _front(shipped["web-search"]["content"])["tools"] == [
         "web_search", "web_fetch", "sandbox_bash",

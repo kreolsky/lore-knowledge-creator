@@ -194,7 +194,7 @@ async def _refuse_skill_disabled(db, skill: str, label: str) -> None:
 async def _refuse_memory_disabled(db) -> None:
     """The `memory` skill's off-switch — each memory handler (consolidate,
     apply verdicts, next_reference, reopen, get_memory_facts,
-    get_fact_history, save_chat_facts, set_fact_anchor) opens with it."""
+    get_fact_history, list_memory_candidates, save_chat_facts, set_fact_anchor) opens with it."""
     await _refuse_skill_disabled(db, MEMORY_SKILL, "memory")
 
 

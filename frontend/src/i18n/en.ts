@@ -1409,6 +1409,7 @@ export const en = {
   accessMoveFailed: 'Failed to move the document',
   accessMoveRootLabel: 'Project root (no parent)',
   documentMovedToProject: 'This document was moved to "{project}"',
+  globalPrefsNotLoaded: 'Your settings did not load. Defaults are shown, and changes to settings are not saved until you reload the page.',
   treeFoldsNotLoaded: 'Your settings did not load. All folders are shown open, and layout changes are not saved.',
   failedToLoadTree: 'Failed to load the document tree',
   artifactUserPage: 'User page',

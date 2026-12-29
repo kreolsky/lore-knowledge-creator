@@ -61,6 +61,9 @@ export function AuthGuard({ user, fallback, children }: Props) {
       if (cancelled) return;
       await useUIStore.getState().loadGlobalPrefs();
       if (cancelled) return;
+      if (useUIStore.getState().globalPrefsFailed) {
+        useAppStore.getState().showToast(t('globalPrefsNotLoaded'), 'error', { persistent: true });
+      }
       // ARCH: client owns timezone detection — browsers expose IANA tz directly via
       // Intl.DateTimeFormat, while server-side guessing (Accept-Language, IP geoip)
       // is unreliable. Synced once per session if it drifts from the stored value.

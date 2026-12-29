@@ -1,8 +1,10 @@
 """Project-memory agent tool CONSTANTS: the consolidation loop surface
 (consolidate_memory / next_reference / apply_memory_verdicts) and the capture
-from THIS conversation (save_chat_facts / set_fact_anchor). Pure data —
+from chats (list_memory_candidates / save_chat_facts / set_fact_anchor). Pure data —
 imports only `config` (leaf).
 """
+from copy import deepcopy
+
 from config import MEMORY_VERDICTS_MAX_PER_BATCH
 
 # ARCH: CONSOLIDATE_MEMORY_TOOL is agent-only — appended in
@@ -306,46 +308,109 @@ REOPEN_CONSOLIDATION_TOOL: dict = {
 }
 
 # The verdict shape is DERIVED from the consolidation tool's parameter (the
-# one source of the verdict schema) — only the description is capture-specific.
+# one source of the verdict schema) — only the description and `candidate_ids`
+# are capture-specific. WHY deepcopy: the added field must not reach the
+# consolidation tool, whose model forbids it.
 _CHAT_VERDICTS_PARAM = dict(
-    APPLY_MEMORY_VERDICTS_TOOL["function"]["parameters"]["properties"]["verdicts"],
+    deepcopy(APPLY_MEMORY_VERDICTS_TOOL["function"]["parameters"]["properties"]["verdicts"]),
     description=(
-        "One verdict per fact you are saving from this conversation. Invalid "
+        "One verdict per fact you are saving or declining. Invalid "
         "verdicts are NOT fatal to the batch: valid ones apply, invalid ones "
         "come back in `rejected` with the correction to make — fix ONLY those "
         "and re-emit just them."
     ),
 )
 
-# ARCH: the two WRITE tools of the `memory` skill's pack for THIS conversation
+_CHAT_VERDICTS_PARAM["items"]["properties"]["candidate_ids"] = {
+    "type": ["array", "null"],
+    "items": {"type": "string"},
+    "minItems": 1,
+    "maxItems": 20,
+    "description": (
+        "The rows of `list_memory_candidates` this verdict decides on: their "
+        "`candidate_id`s, only of rows whose text the user was shown. Several ids = "
+        "ONE fact that came up several times. The server records the chats they came "
+        "from as the fact's sources and stops listing them: `skip` = declined, any "
+        "other action = accepted. One id goes into one verdict. Omit for a fact of "
+        "THIS conversation."
+    ),
+}
+
+# WHY agent-only and never MCP: it reads the person's own chats, as the chat-recall pack does.
+LIST_MEMORY_CANDIDATES_TOOL: dict = {
+    "type": "function",
+    "mutating": False,
+    "function": {
+        "name": "list_memory_candidates",
+        "description": (
+            "List the facts the user's OTHER chats of this project established and "
+            "shared memory may not hold yet, for the user to go through and decide "
+            "on («разбери, что стоит запомнить из чатов»). Only chats of personas "
+            "with conversation memory on; nothing is saved by this call. Up to 20 "
+            "rows, those that came up in the most chats first, then the newest. A "
+            "row: `text` (the fact, worded by a background model), `date`, "
+            "`chat_id` + `chat_title`, `message_id`, and `user_message` — the "
+            "user's message that opened the exchange the fact was noted in, "
+            "without quoted lines, cut at 500 characters. The fact may come from "
+            "the ASSISTANT's answer to that message, so when `user_message` does "
+            "not state the fact (a bare «да», an empty or a cut one) open the "
+            "exchange before presenting it: load the `chat-recall` skill, then "
+            "`search_my_chats` with this `message_id`. `chats` — in how many "
+            "conversations the fact or a close one came up, not how many times "
+            "the user said it. `similar` — other candidates close in meaning, at "
+            "most the 19 closest: the same fact again, a newer value that "
+            "replaces it, or a different fact; the server does not know which. "
+            "`near_fact` — the nearest fact already in memory (`fact_id`, "
+            "`title`, `score`), often unrelated: read it with `get_memory_facts` "
+            "when the titles suggest the same subject, ignore it otherwise. "
+            "`total` counts all candidates; `not_compared` of them are older and "
+            "were left out of the comparison. `similarity: \"unavailable\"` means "
+            "repeats could not be looked for — say so, it does not mean there are "
+            "none. `total: 0` means no such chat has undecided facts: they are "
+            "noted in the background a few minutes after a chat pauses. For facts "
+            "of THIS conversation use `save_chat_facts` directly. Decide on rows with "
+            "`save_chat_facts`, passing their `candidate_ids`: a decided row is not "
+            "listed again, and the next ones come up."
+        ),
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+}
+
+# ARCH: the two WRITE tools of the `memory` skill's pack for facts of chats
 # (mutating, both holdable through the `apply` field — one approval card per
 # call). Listed under `tools:` in backend/configs/skill_memory.md: the driver
 # prunes pack tools from the core surface until the skill loads. The server-side
 # gate is the `memory` off-switch (routes/tool_api/_common.py
 # _refuse_memory_disabled), the same one every consolidation write passes —
-# disabling `chat-recall` does not stop saving from chats.
+# disabling `chat-recall` does not stop saving from THIS chat; it does stop a save
+# by `candidate_ids`, which reads the user's other chats.
 SAVE_CHAT_FACTS_TOOL: dict = {
     "type": "function",
     "mutating": True,
     "function": {
         "name": "save_chat_facts",
         "description": (
-            "Save facts distilled from THIS conversation to project memory — "
+            "Save facts to project memory: distilled from THIS conversation — "
             "the moderated capture the user asks for with «запомни это» / "
-            "\"remember this\". One verdict per fact, exactly as "
+            "\"remember this\" — or approved by the user from "
+            "`list_memory_candidates` (`candidate_ids` on the verdict). One verdict per fact, exactly as "
             "`apply_memory_verdicts` takes them: `new` (title + text) creates "
             "a fact, `merge` folds into a stored fact (`fact_id`, optional "
             "`absorb_id`), `supersede` corrects one in place, `skip` declines "
             "with a `reason`. There is no `reference_id` and no run loop — "
-            "capture is one shot, and the server stamps every fact with THIS "
-            "chat as its source (never a field you send). In confirm mode one "
+            "capture is one shot, and the server stamps the source (never a "
+            "field you send): the chats its `candidate_ids` came from, THIS "
+            "chat without them. An id that is unknown, already decided or "
+            "whose chat changed refuses the whole call — list again. In confirm mode one "
             "batch produces ONE approval card: a rejection with text is "
             "per-fact moderation — drop or fix the named verdicts and re-emit "
             "the corrected batch ONLY. The result names every fact written "
             "(`created` / `touched`) — take ids from there for "
             "`set_fact_anchor`. Saved facts are found project-wide by "
-            "`search_materials`, and under a document narrow they follow this "
-            "chat's parent document until anchored otherwise."
+            "`search_materials`, and under a document narrow they follow their "
+            "source chat's parent document until anchored otherwise. "
+            "`decisions_error` = the facts ARE saved, only the decisions on "
+            "the candidates were not recorded."
         ),
         "parameters": {
             "type": "object",

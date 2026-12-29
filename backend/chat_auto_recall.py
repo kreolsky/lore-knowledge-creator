@@ -293,7 +293,7 @@ async def _recall(
     # see INVARIANT in chat_memory.persona_chats
     picked, _, _ = await persona_chats(
         db, session_id=session_id, session=session, user_id=user_id,
-        project_id=project_id, persona_id=persona_id)
+        project_id=project_id, persona_ids={persona_id})
     # `{sid: candidate}` — the KNN predicate and live_rows key on its ids; every
     # later read runs over them, never as a selection of its own.
     sessions = {c["sid"]: c for c in picked}

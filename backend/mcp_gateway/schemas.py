@@ -416,7 +416,7 @@ _ID_PROPERTIES: frozenset[str] = frozenset({
     "document_id", "document_ids", "parent_id", "reference_id",
     "completed_reference_id", "config_doc_id", "target_doc_id",
     "source_doc_id", "under_document_id", "start_id", "after_id", "fact_id",
-    "absorb_id", "fact_ids", "table_id", "message_id", "chat_id", "run_id",
+    "absorb_id", "fact_ids", "candidate_ids", "table_id", "message_id", "chat_id", "run_id",
     "config_id", "staged_id", "checkpoint_id", "from_checkpoint_id",
     "before_checkpoint_id", "subject_user_ids", "project_id", "persona_id",
 })

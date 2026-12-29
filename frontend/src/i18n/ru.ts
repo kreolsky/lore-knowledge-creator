@@ -1405,6 +1405,7 @@ export const ru: Record<TranslationKey, string> = {
   accessMoveFailed: 'Не удалось перенести документ',
   accessMoveRootLabel: 'Корень проекта (без родителя)',
   documentMovedToProject: 'Этот документ перенесён в «{project}»',
+  globalPrefsNotLoaded: 'Ваши настройки не загрузились. Показаны стандартные, изменения настроек не сохранятся, пока вы не обновите страницу.',
   treeFoldsNotLoaded: 'Ваши настройки не загрузились. Все папки показаны открытыми, изменения вида не сохраняются.',
   failedToLoadTree: 'Не удалось загрузить дерево документов',
   artifactUserPage: 'Пользовательская страница',

@@ -54,15 +54,20 @@ def window_count(exchanges: list[dict]) -> int:
 # ─── marks: the user's own words ─────────────────────────────────────────────
 
 
-def own_words(text: str) -> str:
-    """A user message without its quoted lines, whitespace and case folded.
+def without_quoted(text: str) -> str:
+    """A user message without its quoted lines.
 
     WHY quoted lines go: the clarify button puts the ASSISTANT's text into the
     user's message as `> …` lines."""
-    return _fold("\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith(">")))
+    return "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith(">"))
 
 
-def _fold(text: str) -> str:
+def own_words(text: str) -> str:
+    """without_quoted with whitespace and case folded."""
+    return fold(without_quoted(text))
+
+
+def fold(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
@@ -91,7 +96,7 @@ def verified_marks(marks: list, message_ids: list[str], said: dict[str, str]) ->
     # its message would keep text the user edited away; no instruction to the model is a wall.
     texts = [said[m] for m in message_ids if m in said]
     clean = [m for m in map(_clean_mark, marks) if m]
-    return [m for m in clean if any(_stands_in(_fold(m["quote"]), t) for t in texts)]
+    return [m for m in clean if any(_stands_in(fold(m["quote"]), t) for t in texts)]
 
 
 # Words that turn what follows into its opposite when the quote starts right after them.
@@ -120,7 +125,7 @@ def _join_synopsis(earlier: str, later: str) -> str:
     """Equal (folded) ⇒ the earlier; else both, or the later alone when the two together
     exceed SYNOPSIS_JOIN_MAX — it carries how the topic ended, and the earlier
     specifics live on in the facts."""
-    if not earlier or not later or _fold(earlier) == _fold(later):
+    if not earlier or not later or fold(earlier) == fold(later):
         return earlier or later
     joined = f"{earlier} {later}"
     return later if len(joined) > SYNOPSIS_JOIN_MAX else joined
@@ -136,8 +141,8 @@ def _join(earlier: dict, later: dict) -> dict:
     joined["synopsis"] = _join_synopsis(earlier["synopsis"], later["synopsis"])
     if earlier.get("kind", "other") in ("other", "smalltalk"):
         joined["kind"] = later["kind"]
-    known = {_fold(f["text"]) for f in earlier.get("facts") or []}
-    added = [f for f in later.get("facts") or [] if _fold(f["text"]) not in known]
+    known = {fold(f["text"]) for f in earlier.get("facts") or []}
+    added = [f for f in later.get("facts") or [] if fold(f["text"]) not in known]
     facts = (list(earlier.get("facts") or []) + added)[-FACTS_MAX:]
     if facts:
         joined["facts"] = facts

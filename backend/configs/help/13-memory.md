@@ -23,6 +23,15 @@ Mid-conversation, say "save this to memory" (or "remember this"). The agent prop
 
 A saved fact cites the chat as its source and belongs to the chat's parent document: a search narrowed to that document finds it. If the chat has no parent document, the card warns that the facts will be found only by a project-wide search. The agent can also place a fact on other documents you name. A commentator cannot save facts.
 
+## Going through your other chats
+
+Ask "go through what is worth remembering from my chats". The agent lists the facts your chats in this project established: each with its date, the chat, your message it came up under and in how many chats it came up, the most repeated first. Facts close to one another, or to one already in memory, are shown together so you can say whether it is the same fact, a newer value or two different facts. Only what you approve is saved, with the chats it came from as its sources. A fact you decided on, either way, is not offered again; one you left undecided stays in the list.
+
+- Only your own chats count, and only those with a persona whose [conversation memory](help:personas-rules-knowledge) is on. Deleted chats, "Unindexed" chats and messages you edited or deleted are left out. The chat you ask in is left out too.
+- Facts are noted in the background, a few minutes after a chat pauses, so a chat you have just left may not be there yet. An old chat may have no facts until you continue it.
+- Personal facts (life, tastes, feelings) are offered only when the persona's settings allow it with `memory_candidates_personal: true`.
+- A fact may come from the agent's answer, not from your words; the agent checks the chat and says so.
+
 ## Tips
 
 - Gather one call's or discussion's materials under one document before consolidating: facts are tied to their sources.

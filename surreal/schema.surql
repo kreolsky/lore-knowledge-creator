@@ -1380,6 +1380,19 @@ DEFINE FIELD IF NOT EXISTS topics[*].facts[*].message_id ON chat_tocs TYPE optio
 DEFINE FIELD IF NOT EXISTS version       ON chat_tocs TYPE option<int>;
 DEFINE INDEX IF NOT EXISTS idx_chat_tocs_user_project ON chat_tocs FIELDS user_id, project_id;
 
+-- ARCH: what a person decided about one memory candidate (memory/chat_candidates.py). A
+-- candidate is computed from chat_tocs and never stored, so the row holds its id alone —
+-- no fact text, no message, no vector: this table must not keep the words of a deleted chat.
+-- An accepted fact lives on as its own memory document.
+DEFINE TABLE IF NOT EXISTS memory_candidate_decisions SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS user_id       ON memory_candidate_decisions TYPE string;
+DEFINE FIELD IF NOT EXISTS project_id    ON memory_candidate_decisions TYPE string;
+DEFINE FIELD IF NOT EXISTS candidate_id  ON memory_candidate_decisions TYPE string;
+DEFINE FIELD IF NOT EXISTS decision      ON memory_candidate_decisions TYPE string ASSERT $value IN ['accepted', 'rejected'];
+DEFINE FIELD IF NOT EXISTS created_at    ON memory_candidate_decisions TYPE datetime DEFAULT time::now();
+DEFINE INDEX IF NOT EXISTS idx_memory_candidate_decisions_key ON memory_candidate_decisions
+  FIELDS user_id, project_id, candidate_id UNIQUE;
+
 -- ARCH: the embedded `proposal` (singular) and `proposals` (plural array)
 -- fields + their nested sub-field definitions USED to live here. They are
 -- GONE by design, and the `tool_proposals` rows table is DROPPED with them

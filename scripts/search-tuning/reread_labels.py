@@ -120,8 +120,11 @@ def _arg_diff(a: dict, b: dict) -> dict:
     return {k: [x.get(k), y.get(k)] for k in sorted(set(x) | set(y)) if x.get(k) != y.get(k)}
 
 
-def _offset0(args) -> bool:
-    return not (args or {}).get("offset")
+def _reads_text_from_start(args) -> bool:
+    """A read that delivers the document's text from offset 0. `table_id` without
+    `limit` returns one table's grid and no text, so it is neither half of a pair."""
+    args = args or {}
+    return not args.get("offset") and not (args.get("table_id") and not args.get("limit"))
 
 
 def _pairs(calls: list[dict], root_of: dict[str, str]):
@@ -138,7 +141,7 @@ def _pairs(calls: list[dict], root_of: dict[str, str]):
             if c["tool"] in MUTATING:
                 last_read.pop(doc, None)
                 continue
-            if c["tool"] != "read_document" or not _offset0(c.get("args")):
+            if c["tool"] != "read_document" or not _reads_text_from_start(c.get("args")):
                 continue
             if doc in last_read:
                 yield root, last_read[doc], i, seq

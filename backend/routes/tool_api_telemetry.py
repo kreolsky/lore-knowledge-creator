@@ -119,8 +119,11 @@ def hit_ids_of(result: Any) -> dict:
     """The document ids a search returned, in rank order, deduped, ≤MAX_HIT_IDS.
 
     Derived from the handler's own return value, like result_shape_of. Memory
-    hits are not documents and are left out. A result without `hits` contributes
-    nothing.
+    hits are not documents and are left out of `hit_ids`; `memory_ranks` holds
+    their 1-based places in the full ranking, `hits_shown` the length of the
+    answer — a rank above it is a fact the cut dropped. Takes `_memory_ranks`
+    OUT of the result: the model never sees it. A result without `hits`
+    contributes nothing.
     """
     if not isinstance(result, dict) or not isinstance(result.get("hits"), list):
         return {}
@@ -129,7 +132,11 @@ def hit_ids_of(result: Any) -> dict:
         did = h.get("document_id") if isinstance(h, dict) else None
         if did and h.get("kind") != "memory" and did not in ids:
             ids.append(did)
-    return {"hit_ids": ids[:MAX_HIT_IDS]}
+    row: dict = {"hit_ids": ids[:MAX_HIT_IDS]}
+    ranks = result.pop("_memory_ranks", None)
+    if ranks is not None:
+        row |= {"memory_ranks": ranks[:MAX_HIT_IDS], "hits_shown": len(result["hits"])}
+    return row
 
 
 def access_rows_of(detail: dict, ctx: dict) -> list[dict]:

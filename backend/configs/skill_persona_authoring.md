@@ -71,6 +71,9 @@ change a document". The safety rules are NOT in it — they stay whatever this k
   search window or query (defaults 10 / `message`), `chat_memory_order: document` when
   chats under the current document should come first. Omit the keys to keep the defaults
   (4000 at the start, 8000 for the rest of the chat).
+- `memory_candidates_personal: true` only when the user wants personal facts from chats with
+  this persona (life, tastes, feelings) offered for the project's shared memory, which every
+  member reads. Off by default; work facts are offered without it.
 - Reworking a persona that has `chat_recall_max`: remove the key, it no longer does
   anything. `chat_recall_budget` used to be per recall and is now the total for the chat,
   so to keep the old amount set it to the old budget × the old `chat_recall_max` (the

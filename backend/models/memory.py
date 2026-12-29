@@ -143,20 +143,36 @@ class ToolApplyMemoryVerdicts(BaseModel):
     )
 
 
+class ToolListMemoryCandidates(BaseModel):
+    """`list_memory_candidates` body — no parameters: deciding on rows brings the next ones up."""
+
+
+class ChatMemoryVerdict(MemoryVerdict):
+    """A verdict of `save_chat_facts`: it may also name the memory candidates it decides on.
+
+    WHY a subclass: `apply_memory_verdicts` consolidates a reference and knows no candidates,
+    so its `extra="forbid"` keeps refusing the field.
+    """
+
+    # Ids from `list_memory_candidates`; several = one fact that came up several times.
+    candidate_ids: list[str] | None = Field(default=None, min_length=1, max_length=20)
+
+
 class ToolSaveChatFacts(BaseModel):
-    """`save_chat_facts` body — save facts distilled from THIS chat.
+    """`save_chat_facts` body — save facts distilled from THIS chat, or approved from the
+    user's other chats by candidate id.
 
     # ARCH: the memory pack's moderated capture. `apply` makes the call
     # holdable: in confirm mode one batch produces ONE approval card (rejecting
     # with text is per-fact moderation — the agent re-emits the corrected
     # batch); in auto mode facts are written directly. The source is stamped
-    # from the calling session SERVER-side (`mem.provenance.sources` gets
-    `{kind: "chat", id}`), never from these fields — a verdict cannot name its
-    origin. No `reference_id` / run loop here: capture is explicit and
-    one-shot.
+    # SERVER-side (`mem.provenance.sources` gets `{kind: "chat", id}`): the chats
+    the verdict's `candidate_ids` resolve to, the calling session without them.
+    A verdict never names a chat itself. No `reference_id` / run loop here:
+    capture is explicit and one-shot.
     """
 
-    verdicts: list[MemoryVerdict] = Field(
+    verdicts: list[ChatMemoryVerdict] = Field(
         min_length=1, max_length=MEMORY_VERDICTS_MAX_PER_BATCH,
     )
     apply: ToolApply = ToolApply.confirm

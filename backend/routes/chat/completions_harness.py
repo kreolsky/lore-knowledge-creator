@@ -260,7 +260,7 @@ def _turn_warning(turn: "_AgentTurn", code: str, detail: str | None) -> None:
 
 #: The persona keys whose complaint is relayed as a turn warning, and its code.
 #: `chat_memory_budget` (invalid or above the ceiling — the turn runs on the layer
-#: below or the ceiling), `base_prompt`, `states_under` (and `regimes_under`, its former name), `compass` and the skill lists every turn, the order only once
+#: below or the ceiling), `base_prompt`, `states_under` (and `regimes_under`, its former name), `compass`, `memory_candidates_personal` and the skill lists every turn, the order only once
 #: memory is on (_attach_chat_memory).
 _SETTING_WARNINGS = {
     "chat_memory_budget": "persona_memory_budget",
@@ -269,6 +269,7 @@ _SETTING_WARNINGS = {
     "regimes_under": "persona_states_under",
     "compass": "persona_compass",
     "base_prompt": "persona_base_prompt",
+    "memory_candidates_personal": "persona_memory_candidates_personal",
     "skills": "persona_skills",
     "allow": "persona_skill_allow",
     "deny": "persona_skill_deny",
@@ -327,7 +328,7 @@ async def _attach_chat_memory(turn: "_AgentTurn", plan) -> None:
     # Every turn, memory on or off: a persona asking for auto-recall or states it cannot get says so.
     _turn_warning(turn, "persona_recall_budget", plan.persona.recall_error)
     _relay_complaint(turn, plan, "base_prompt", "states_under", "regimes_under", "compass",
-                     "chat_memory_budget", "skills", "allow", "deny")
+                     "chat_memory_budget", "memory_candidates_personal", "skills", "allow", "deny")
     # Every turn, memory on or off: the plugin swaps the newest recall node on any switch.
     plan.recall_record = _recall_after_switch(turn.session.get("recall"), persona_id, turn.user_msg_id)
     if plan.persona.memory_error is not None:

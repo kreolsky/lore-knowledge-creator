@@ -24,7 +24,7 @@ import { createSearchSlice } from './ui-store/search-slice';
 import { createSidebarSlice } from './ui-store/sidebar-slice';
 import type { ColorOverrides, ThemeName } from '../theme/color-tokens';
 import type { SoundChoice } from '../utils/sound-presets';
-import { createThemeSlice, type GlobalPrefs, type AdminSectionTab, type CabinetSectionTab } from './ui-store/theme-slice';
+import { createThemeSlice, fetchPrefs, type GlobalPrefs, type AdminSectionTab, type CabinetSectionTab } from './ui-store/theme-slice';
 export type { AdminSectionTab, CabinetSectionTab };
 import { createDocumentsSlice, DEFAULT_DOC_STATE, ORPHAN_KEY, repairStoredTab } from './ui-store/documents-slice';
 import type { DocumentUIState, MainEntity, RefOpenMode, RememberedTab, RightTab, TabOverlay } from './ui-store/documents-slice';
@@ -248,6 +248,13 @@ function triggerSaveGlobalPrefs(state: UIState) {
   // Theme/language/panelWidth/splitRatio still apply in-session via their setters
   // (they write store state before calling this function); only persistence is skipped.
   if (state.isPublicShare) return;
+  // INVARIANT(data-loss): after a failed load nothing is saved to /preferences/_global.
+  // Why: the PUT replaces the whole row, so one panel move would write the defaults on
+  // screen over the person's stored language, colors, sound and widths.
+  if (state.globalPrefsFailed) {
+    _appBridge.showToast('Settings not saved', 'error');
+    return;
+  }
   const blob: GlobalPrefs = {
     theme: state.theme,
     panelWidths: state.panelWidths,
@@ -293,6 +300,7 @@ export interface UIState {
   adminSectionTab: AdminSectionTab | null;
   cabinetSectionTab: CabinetSectionTab | null;
   globalPrefsLoaded: boolean;
+  globalPrefsFailed: boolean; // defaults are on screen and nothing is saved until a load succeeds
   // WHY: false until the current project's prefs have hydrated. The right
   // panel renders a loading state (not content) while false. Why: DEFAULT_DOC_STATE
   // would otherwise mount the default tab's panel — a wasted load and a visible
@@ -422,20 +430,6 @@ export interface UIState {
   markPublicFallback: (ids: string[]) => void;
 }
 
-const PREFS_LOAD_RETRIES = 2;
-
-/** A dropped connection (fetch's TypeError) is retried; an answer from the server is final. */
-async function fetchProjectPrefs(projectId: string): Promise<Partial<PersistedUIState>> {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await apiClient.get(`/preferences/${projectId}`) as Partial<PersistedUIState>;
-    } catch (err) {
-      if (!(err instanceof TypeError) || attempt > PREFS_LOAD_RETRIES) throw err;
-      await new Promise(resolve => setTimeout(resolve, attempt * 1000));
-    }
-  }
-}
-
 function hydrateProjectPrefs(
   userId: string, projectId: string, set: (partial: Partial<UIState>) => void, get: () => UIState,
 ): void {
@@ -443,7 +437,7 @@ function hydrateProjectPrefs(
   if (_projectPrefsPromises.has(projectId)) return;
   set({ projectPrefsLoaded: false, projectPrefsFailed: false, prefsProjectId: null });
   let failed = false;
-  const promise = fetchProjectPrefs(projectId)
+  const promise = fetchPrefs<PersistedUIState>(projectId)
     .then((serverPrefs: Partial<PersistedUIState>) => {
       if (!_appBridge) return;
       const appCtx = _appBridge.getAppContext();

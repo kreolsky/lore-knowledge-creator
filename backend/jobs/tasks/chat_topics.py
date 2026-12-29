@@ -18,9 +18,8 @@
 # and a size (next_window), a full window freezes, a partial one only labels. A
 # toc of an older TOC_VERSION is re-labelled whole, after every due tail, and
 # stays readable until its replacement is complete. The model is CHAT_TOPICS_MODEL
-# when set, else the one the chat ran on (_labeller_model). The exchange rendering is the bench's chunk-v8
-# (scripts/chat-topics-bench/bench.py); the prompt is NOT the measured chunk-v8 —
-# the bench's numbers do not describe it until it is re-run.
+# when set, else the one the chat ran on (_labeller_model). The served prompt and the exchange
+# rendering are the bench's chunk-v10 (scripts/chat-topics-bench/bench.py).
 """
 from __future__ import annotations
 
@@ -212,20 +211,24 @@ async def _light_chats(
 ) -> dict[str, dict]:
     """The chat dicts of the `rows` (by session id) that hold a live message,
     each with its light exchanges."""
-    if not rows:
-        return {}
-    light = await db.query(_LIGHT_SQL, {"ids": sorted(rows)}) or []
-    by_chat: dict[str, list[dict]] = {}
-    for m in light:
-        by_chat.setdefault(m["chat_id"], []).append(m)
     chats = {}
-    for sid, msgs in by_chat.items():
+    for sid, (exchanges, model) in (await light_exchanges(db, sorted(rows))).items():
         r = rows[sid]
-        exchanges, model = group_exchanges(msgs)
         chats[sid] = {"sid": sid, "persona_id": r["origin_persona_id"],
                       "forked_from": r.get("forked_from_session"),
                       "last_at": last_at.get(sid), "model": model, "exchanges": exchanges}
     return chats
+
+
+async def light_exchanges(db, ids: list[str]) -> dict[str, tuple[list[dict], str]]:
+    """group_exchanges of every chat among `ids` that holds a live message, by chat
+    id, in one query and without message text."""
+    if not ids:
+        return {}
+    by_chat: dict[str, list[dict]] = {}
+    for m in await db.query(_LIGHT_SQL, {"ids": ids}) or []:
+        by_chat.setdefault(m["chat_id"], []).append(m)
+    return {sid: group_exchanges(msgs) for sid, msgs in by_chat.items()}
 
 
 # ─── exchanges and the model answer ─────────────────────────────────────────
@@ -296,8 +299,10 @@ async def _ask(model: str, window: list[dict], earlier: list[str]) -> list[dict]
     body = "\n".join(render_exchange(n, e) for n, e in enumerate(window))
     stitch = _STITCH.format(titles=", ".join(f"«{t}»" for t in earlier)) if earlier else ""
     async with _llm_slot:
+        # WHY no thinking: reasoning counts against max_tokens, and on a long window
+        # glm/flash spends the whole budget on it and answers with nothing.
         text = await call_llm_text(_PROMPT + stitch + body, model=model,
-                                   max_tokens=ANSWER_MAX_TOKENS)
+                                   max_tokens=ANSWER_MAX_TOKENS, thinking=False)
     found, returned, kept, facts_returned, facts_kept = parse_topics(text, window)
     if not found:
         raise ValueError(f"no parseable topic array in the answer: {text[:300]!r}")

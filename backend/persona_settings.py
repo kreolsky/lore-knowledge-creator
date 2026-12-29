@@ -92,6 +92,9 @@ class PersonaSettings:
     # False = once a turn is over, its tool results leave the model view (the
     # calls and the loaded skills stay); the chat still shows them all.
     keep_tool_trace: bool = True
+    # True = facts of `personal` topics may be offered for the project's shared memory
+    # (memory/chat_candidates.py).
+    memory_candidates_personal: bool = False
     # The catalog whitelist: skill names or prefix masks. Empty = everything.
     skill_allow: tuple[str, ...] = ()
     # Hidden skills: names or masks. A hidden skill is not in the catalog.
@@ -119,7 +122,8 @@ def parse_persona(content: str) -> PersonaSettings:
 
     Persona-only keys: `skills` (preloaded skill names or masks), `allow` (the catalog whitelist), `deny`
     (hidden skills), `base_prompt` (`false` = the base persona prompt is dropped), `states_under` (link
-    or id of the states folder) and `compass` (one line repeated on every turn). The cascaded keys
+    or id of the states folder), `compass` (one line repeated on every turn) and `memory_candidates_personal`
+    (`true` = personal facts may be offered for shared memory). The cascaded keys
     (AGENT_KEYS) land in `overrides` when present and valid; resolve_agent_settings merges them over the
     admin and profile layers. Other keys are ignored silently. Malformed YAML or a non-mapping block ⇒ the WHOLE content is the body (the pre-frontmatter
     behaviour) + a warning; a bad key ⇒ dropped (persona-only: its fallback) + a warning.
@@ -153,11 +157,12 @@ def parse_persona(content: str) -> PersonaSettings:
         warnings.append("regimes_under is now states_under — no states shown")
     base_prompt = _read(data, warnings, "base_prompt")
     compass = _read(data, warnings, "compass")
+    personal = _read(data, warnings, "memory_candidates_personal")
     overrides = _read_overrides(data, warnings)
     settings = PersonaSettings(
         body=raw[match.end():].strip(), skills=skills, base_prompt=base_prompt,
         states_under=states_under.strip() if states_under else None,
-        compass=compass.strip() if compass else None,
+        compass=compass.strip() if compass else None, memory_candidates_personal=personal,
         skill_allow=skill_allow, skill_deny=skill_deny, overrides=overrides,
         warnings=tuple(warnings),
     )
@@ -349,6 +354,9 @@ _KEYS: dict[str, tuple[object, Callable[[object], bool], str]] = {
     "compass": (None, lambda value: isinstance(value, str) and 0 < len(value.strip()) <= COMPASS_MAX_CHARS,
                 f"compass must be non-empty text of at most {COMPASS_MAX_CHARS} characters, got {{value!r}}"
                 " — no compass line"),
+    # Only `true` turns it on: absent or invalid ⇒ off.
+    "memory_candidates_personal": (False, _is_bool, "memory_candidates_personal must be true or false, got {value!r}"
+                                   " — personal facts are not offered for shared memory"),
     # Only `false` turns it off: absent or invalid ⇒ on.
     "base_prompt": (True, _is_bool, "base_prompt must be true or false, got {value!r} — the base persona prompt is kept"),
 }

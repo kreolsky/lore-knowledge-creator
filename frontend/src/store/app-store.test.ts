@@ -1445,14 +1445,17 @@ describe('loadGlobalPrefs', () => {
     expect(s.globalPrefsLoaded).toBe(true);
   });
 
-  it('falls back to defaults on error', async () => {
-    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Network'));
+  it('a failed load shows defaults and saves nothing over the stored settings', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Network'));
 
     useUIStore.setState({ theme: 'light', globalPrefsLoaded: false });
     await useUIStore.getState().loadGlobalPrefs();
 
     expect(useUIStore.getState().theme).toBe('light');
-    expect(useUIStore.getState().globalPrefsLoaded).toBe(true);
+    expect(useUIStore.getState().globalPrefsFailed).toBe(true);
+    fetchSpy.mockClear();
+    useUIStore.getState().setPanelWidth('left', 300);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('falls back to defaults on empty response', async () => {

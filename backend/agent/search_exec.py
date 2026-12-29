@@ -494,7 +494,15 @@ async def _assemble_search_result(
         # re-running it in other words cannot change that. Switching mode or
         # searching for a different thing can.
         warnings.append("exact_no_hits")
-    result: dict = {"query": query, "hits": merged}
+    result: dict = {
+        "query": query, "hits": merged,
+        # WHY before the cut: a fact pushed out of the answer is visible only here.
+        # Telemetry only — hit_ids_of (routes/tool_api_telemetry.py) takes the key
+        # out before the answer leaves for the model.
+        "_memory_ranks": [
+            i for i, h in enumerate(accessible, start=1) if h.get("kind") == "memory"
+        ],
+    }
     if warnings:
         # Surface the degradation explicitly (no-silent-degradation), in the
         # RESULT the tool returns — the model reads it here and the chip renders

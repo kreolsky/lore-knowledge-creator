@@ -378,29 +378,30 @@ async def _newest_chat(db, picked: list[dict], quoted: frozenset[str]) -> dict |
 
 
 async def _persona_candidates(
-    db, visible: dict[str, dict], user_id: str, project_id: str, persona_id: str,
+    db, visible: dict[str, dict], user_id: str, project_id: str, persona_ids: set[str],
 ) -> list[dict]:
-    """The visible sessions bound to `persona_id` (by default the start persona;
-    the owner may re-bind), with their topics and last message time — every
+    """The visible sessions bound to one of `persona_ids` (by default the start
+    persona; the owner may re-bind), with their toc and last message time — every
     read runs over `visible`'s ids only (INVARIANT in persona_chats)."""
     meta = await db.query(
         "SELECT meta::id(id) AS sid, origin_persona_id "
         "FROM $ids.map(|$x| type::record('chat_sessions', $x))",
         {"ids": sorted(visible)},
     ) or []
-    mine = {m["sid"]: m for m in meta if m.get("origin_persona_id") == persona_id}
+    mine = {m["sid"]: m for m in meta if m.get("origin_persona_id") in persona_ids}
     if not mine:
         return []
     tocs = await db.query(
-        "SELECT chat_id, topics FROM chat_tocs WHERE user_id = $uid "
+        "SELECT chat_id, topics, labelled_ids, labelled_hashes FROM chat_tocs WHERE user_id = $uid "
         "AND project_id = $pid AND chat_id IN $ids",
         {"uid": user_id, "pid": project_id, "ids": sorted(mine)},
     ) or []
-    topics = {t["chat_id"]: t.get("topics") or [] for t in tocs}
+    toc = {t["chat_id"]: t for t in tocs}
     last_at = await last_message_at(db, sorted(mine))
     return [
         {"sid": sid, "root": visible[sid]["root"], "title": visible[sid]["title"],
-         "document_id": visible[sid]["document_id"], "topics": topics.get(sid, []),
+         "document_id": visible[sid]["document_id"], "origin_persona_id": mine[sid]["origin_persona_id"],
+         **{k: toc.get(sid, {}).get(k) or [] for k in ("topics", "labelled_ids", "labelled_hashes")},
          "created_at": visible[sid]["created_at"], "last_at": last_at.get(sid)}
         for sid in mine
     ]
@@ -420,9 +421,9 @@ async def visible_for_chat(
 
 
 async def persona_chats(
-    db, *, session_id: str, session: dict, user_id: str, project_id: str, persona_id: str,
+    db, *, session_id: str, session: dict, user_id: str, project_id: str, persona_ids: set[str],
 ) -> tuple[list[dict], str | None, int]:
-    """The chats seen FROM this chat that are bound to `persona_id`, one per
+    """The chats seen FROM this chat that are bound to one of `persona_ids`, one per
     thread — its newest branch (newest_branch_per_thread, the labeller's pick) —
     the viewer's document and how many chats were visible at all. Logs nothing:
     each caller logs its own exits."""
@@ -432,7 +433,7 @@ async def persona_chats(
     # unindexed and hidden-subtree chats — a direct chat_tocs selection would
     # bypass it, and a synopsis restates the chat's text.
     visible, viewer_doc = await visible_for_chat(db, session_id, session, user_id, project_id)
-    candidates = await _persona_candidates(db, visible, user_id, project_id, persona_id) if visible else []
+    candidates = await _persona_candidates(db, visible, user_id, project_id, persona_ids) if visible else []
     last_at = {c["sid"]: c["last_at"] for c in candidates if c["last_at"]}
     return newest_branch_per_thread(candidates, last_at), viewer_doc, len(visible)
 
@@ -459,7 +460,7 @@ async def build_memory_block(
     # see INVARIANT in chat_memory.persona_chats
     picked, viewer_doc, visible = await persona_chats(
         db, session_id=session_id, session=session, user_id=user_id,
-        project_id=project_id, persona_id=persona_id)
+        project_id=project_id, persona_ids={persona_id})
     for chat in picked:
         chat["date"] = chat["last_at"].date().isoformat() if chat["last_at"] else ""
     similar = frozenset(recall.quoted)
