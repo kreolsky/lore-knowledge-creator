@@ -1,4 +1,4 @@
-"""Full table-state in checkpoints — unified writer + restore (plan: snapshot-tables-full-state).
+"""Full table-state in checkpoints — unified writer + restore.
 
 Covers the DB-integration half of the feature (the pure capture/apply logic lives in
 test_table_capture.py):
@@ -38,7 +38,7 @@ async def test_writer_persists_full_field_set(test_db):
     row = row[0]
     assert row["content_ref"]
     assert row["content_hash"]
-    assert row["tables_json"] == TABLES_PAYLOAD
+    assert json.loads(row["tables_json"]) == json.loads(TABLES_PAYLOAD)
     assert row["tables_hash"]
     # writer returns the serialized row (no user_name attached).
     assert cp["document_id"] == "doc-1"

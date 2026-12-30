@@ -20,12 +20,14 @@ async def auto_backup_loss_task(
     new_content: str,
     baseline_content: str | None,
     baseline_tables_json: str | None,
+    new_tables_json: str | None = None,
 ) -> None:
     from auto_backup import maybe_backup_on_content_loss
     await maybe_backup_on_content_loss(
         document_id, new_content,
         baseline_content=baseline_content,
         baseline_tables_json=baseline_tables_json,
+        new_tables_json=new_tables_json,
     )
 
 

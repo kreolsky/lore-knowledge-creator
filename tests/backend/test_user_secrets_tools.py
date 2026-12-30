@@ -1034,7 +1034,8 @@ async def test_http_request_lan_http_upload(client, test_db, project_with_doc, m
     await _store_secret(test_db, uid, name, [f"127.0.0.1:{port}", "127.0.0.1", "93.184.215.14:8080"])
     upload = {
         "secret": name, "url": f"http://127.0.0.1:{port}/api/v1/book-dock/upload",
-        "method": "POST", "file": {"path": "out/book.epub"},
+        "method": "POST",
+        "file": {"path": "out/book.epub", "form": {"model": "stt/speakers"}},
         "headers": {"Content-Type": "application/json"},
     }
     try:
@@ -1048,6 +1049,7 @@ async def test_http_request_lan_http_upload(client, test_db, project_with_doc, m
         assert b'name="file"; filename="book.epub"' in got["body"]
         assert b"Content-Type: application/epub+zip" in got["body"]
         assert epub in got["body"]
+        assert b'name="model"\r\n\r\nstt/speakers\r\n' in got["body"]
         assert SECRET_VALUE not in resp.text
         dials = len(log)
 

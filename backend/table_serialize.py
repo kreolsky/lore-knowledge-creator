@@ -509,6 +509,8 @@ def capture_tables_json(doc) -> str:
     drops column widths on restore (the widget renders a default-width table).
     ``test_table_capture.py`` + ``table-serialize.test.ts`` share one fixture.
 
+    Tables are ordered by id (see ``_dump_tables``).
+
     Capture is LOSSLESS (unlike ``expand_tables``): cell text is read verbatim, no GFM
     escaping — ``|`` and ``\\n`` survive intact so restore rebuilds identical cells.
     A table in an unreadable format is OMITTED, never emitted empty.
@@ -526,7 +528,32 @@ def capture_tables_json(doc) -> str:
         if merges := [[a["r0"], a["c0"], a["r1"], a["c1"]] for a in resolve_merges(table)]:
             entry["merges"] = merges
         out[str(tid)] = entry
-    return json.dumps(out, separators=(",", ":"), ensure_ascii=False)
+    return _dump_tables(out)
+
+
+def _dump_tables(tables: dict) -> str:
+    """Compact JSON of a captured tables dict, tables ordered by id."""
+    # INVARIANT: equal tables give an equal string.
+    # Why: backups compare its hash, and a Y.Map lists its keys in a different order
+    # after every load, so an unchanged document would look changed on each open.
+    return json.dumps(dict(sorted(tables.items())), separators=(",", ":"), ensure_ascii=False)
+
+
+def canonical_tables_json(tables_json: str) -> str:
+    """The same tables in the string form ``capture_tables_json`` gives; unreadable input as is.
+
+    The browser serializes its own capture in insertion order (``serializeTables``).
+    """
+    try:
+        tables = json.loads(tables_json)
+        if not isinstance(tables, dict):
+            return tables_json
+        canonical = _dump_tables(tables)
+        # WHY: JSON may escape half of a surrogate pair; unescaped it cannot be stored or hashed.
+        canonical.encode("utf-8")
+    except ValueError:
+        return tables_json
+    return canonical
 
 
 def apply_tables_json(doc, tables_json: str | None) -> None:

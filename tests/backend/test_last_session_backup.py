@@ -6,7 +6,7 @@
 Design (plan info-adaptive-boot.md):
 - Reuses the `checkpoints` table with label `last-session`. NOT in AUTO_LABELS, so
   the GFS thinner never touches it (self-bounded to one row per user).
-- Excluded from the adjacent-dup dedup scan (_latest_checkpoint_hash), so a freshly
+- Excluded from the adjacent-dup dedup scan (_latest_hashed_checkpoint), so a freshly
   upserted last-session row cannot mask a genuine editor-handoff/content-loss backup.
 - Written off the hot path via auto_backup_last_session_task.
 - Triggered at editor-handoff, explicit leave, and idle-reap — gated on the leaving

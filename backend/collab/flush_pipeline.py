@@ -154,7 +154,7 @@ class FlushPipeline:
                 # WHY before the first await: same moment as the baseline read above.
                 persisted_content = expand_tables(self.session.ydoc)
                 db = await get_db()
-                await self._flush_content_to_db(db, current_content, persisted_content)
+                await self._flush_content_to_db(db, current_content, current_tables, persisted_content)
                 await self._rebuild_mentions_if_needed(db, persisted_content)
                 recovery_msg = await self._handle_flush_success(current_content, current_tables)
                 saved = True
@@ -170,7 +170,9 @@ class FlushPipeline:
         if degraded_msg:
             await self.session.broadcast(degraded_msg)
 
-    async def _flush_content_to_db(self, db, content: str, persisted_content: str) -> None:
+    async def _flush_content_to_db(
+        self, db, content: str, tables_json: str, persisted_content: str,
+    ) -> None:
         """Persist content + CRDT snapshot to DB."""
         if not self.session.is_reference:
             try:
@@ -188,7 +190,12 @@ class FlushPipeline:
                 # distinct from None ("unknown, derive on the worker"). Why: see INVARIANT
                 # (#6) below — the baseline is ALWAYS the raw anchor-form text.
                 baseline = self._last_flushed_content
-                job_id = f"backup:{self.session.entity_id}:{_compute_hash(baseline or '')}"
+                # WHY both hashes: a cell edit leaves the text as it was, so a text-only id
+                # would skip every later table-only save as "unchanged".
+                job_id = (
+                    f"backup:{self.session.entity_id}:{_compute_hash(baseline or '')}"
+                    f":{_compute_hash(self._last_flushed_tables_json)}"
+                )
                 # INVARIANT: skip the enqueue roundtrip when the job_id is unchanged
                 # since the last real enqueue. Why: arq already dedups on job_id, but a
                 # failing/retrying flush re-derives the same baseline → same job_id every
@@ -205,6 +212,7 @@ class FlushPipeline:
                         self.session.entity_id, content,
                         baseline_content=baseline,
                         baseline_tables_json=self._last_flushed_tables_json,
+                        new_tables_json=tables_json,
                         job_id=job_id,
                     )
                     self._last_backup_job_id = job_id
@@ -426,7 +434,8 @@ class FlushPipeline:
                 self.session.entity_id, pre_content,
                 from_user_id=prev_id, from_user_name=prev_name,
                 tables_json=tables_json,
-                job_id=f"handoff:{self.session.entity_id}:{_compute_hash(pre_content)}",
+                job_id=f"handoff:{self.session.entity_id}:{_compute_hash(pre_content)}"
+                       f":{_compute_hash(tables_json)}",
             )
         except Exception:
             # WHY: handoff backup is best-effort — a failure must not break the first-edit

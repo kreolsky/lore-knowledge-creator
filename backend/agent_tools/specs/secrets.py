@@ -59,7 +59,9 @@ HTTP_REQUEST_TOOL: dict = {
             "«don't ask» setting; a write they reject comes back as rejected "
             "with their words. To upload a file from your sandbox workspace (e.g. a "
             "built EPUB) send `file` instead of `body`: it goes as a "
-            "multipart/form-data part, up to 50 MB. "
+            "multipart/form-data part, up to 50 MB. Fields the service "
+            "expects next to the file, such as a transcription `model`, go "
+            "in `file.form`, not in the URL. "
             "The text body returns inline (truncated when long); "
             "`save: true` writes the response to your sandbox workspace "
             "instead and returns the path. Response download is capped at "
@@ -137,6 +139,14 @@ HTTP_REQUEST_TOOL: dict = {
                         "filename": {
                             "type": "string",
                             "description": "Filename sent to the service; defaults to the path's last part.",
+                        },
+                        "form": {
+                            "type": ["object", "null"],
+                            "additionalProperties": {"type": "string"},
+                            "description": (
+                                "Text form fields sent next to the file, "
+                                "e.g. `{\"model\": \"…\"}`."
+                            ),
                         },
                     },
                     "required": ["path"],

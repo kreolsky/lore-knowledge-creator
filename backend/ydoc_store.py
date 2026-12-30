@@ -212,7 +212,7 @@ async def maybe_compact(entity_id: str) -> None:
     # Capture the EXACT row ids that will be replayed into the snapshot, so the
     # prune below deletes only those rows (mirrors the query inside load()).
     # created_at is selected because SurrealDB requires the ORDER BY column to be
-    # present in the projection (see auto_backup._latest_checkpoint_hash note).
+    # present in the projection (see auto_backup._latest_hashed_checkpoint note).
     replayed = await db.query(
         "SELECT meta::id(id) AS rid, created_at FROM ydoc_updates "
         "WHERE document_id = $id ORDER BY created_at ASC",

@@ -81,7 +81,7 @@ async def _enqueue_open_backup(session: CollabSession) -> None:
         await jobs_pool.enqueue(
             "auto_backup_open_task",
             session.entity_id, content, session.is_reference, content_hash, tables_json,
-            job_id=f"open:{session.entity_id}:{content_hash}",
+            job_id=f"open:{session.entity_id}:{content_hash}:{_compute_hash(tables_json)}",
         )
     except Exception:
         logger.warning("Failed to enqueue open backup for %s", session.entity_id, exc_info=True)

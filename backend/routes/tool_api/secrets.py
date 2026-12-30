@@ -69,7 +69,11 @@ from routes.tool_api_telemetry import track_agent_tool
 logger = logging.getLogger(__name__)
 
 #: One exchange's whole-life budget: resolve, connect, send, read to the end.
-REQUEST_TIMEOUT_S = 30.0
+REQUEST_TIMEOUT_S = 30
+#: The same budget when the call carries a file: a service may work on it for
+#: minutes (transcription). WHY 240: a turn silent for TURN_PROGRESS_GRACE_S
+#: (300 s) is stopped, and the sandbox read is spent before this clock starts.
+UPLOAD_TIMEOUT_S = 240
 #: Agent-supplied request body ceiling (utf-8 bytes).
 MAX_REQUEST_BODY_BYTES = 1024 * 1024
 #: Sandbox file sent as a multipart part — held in memory for one call.
@@ -463,7 +467,7 @@ async def _resolve_secret(db, user_id: str, name: str) -> tuple[dict, str, str]:
 async def _exchange(
     *, method: str, scheme: str, host: str, port: int | None, path: str,
     headers: dict[str, str], body_bytes: bytes | None, files: dict | None,
-    max_bytes: int,
+    form: dict[str, str] | None, timeout_s: int, max_bytes: int,
 ) -> tuple[httpx.Response, bytes]:
     """One request + its whole body, at an address the egress guard approved.
 
@@ -489,10 +493,11 @@ async def _exchange(
     netloc = f"[{ip}]" if ":" in ip else ip
     if port is not None:
         netloc += f":{port}"
-    async with http_clients.isolated_client(timeout=REQUEST_TIMEOUT_S) as client:
+    async with http_clients.isolated_client(timeout=timeout_s) as client:
         request = client.build_request(
             method, f"{scheme}://{netloc}{path}", headers=headers,
-            content=body_bytes, files=files, extensions={"sni_hostname": host},
+            content=body_bytes, data=form, files=files,
+            extensions={"sni_hostname": host},
         )
         # stream=True: the body is read by _read_capped chunk-by-chunk, so the
         # download cap can abort mid-transfer — a non-stream send buffers the
@@ -504,8 +509,8 @@ async def _exchange(
 async def _read_capped(resp: httpx.Response, max_bytes: int) -> bytes:
     """Stream the response, refusing the MOMENT the cap is crossed — a cap
     checked after a full read is no cap at all: the bytes are already in
-    backend memory, and only the 30 s timeout stands between an agent-pointed
-    huge response and the process."""
+    backend memory, and only the exchange's time budget stands between an
+    agent-pointed huge response and the process."""
     chunks: list[bytes] = []
     size = 0
     async for chunk in resp.aiter_bytes():
@@ -541,17 +546,19 @@ async def _dial(
             status_code=413,
             detail=f"request body over the {MAX_REQUEST_BODY_BYTES}-byte cap",
         )
+    timeout_s = REQUEST_TIMEOUT_S if body.file is None else UPLOAD_TIMEOUT_S
     try:
-        async with asyncio.timeout(REQUEST_TIMEOUT_S):
+        async with asyncio.timeout(timeout_s):
             return await _exchange(
                 method=body.method, scheme=scheme, host=host, port=port,
                 path=path, headers=headers, body_bytes=body_bytes, files=files,
-                max_bytes=max_bytes,
+                form=body.file.form if body.file else None,
+                timeout_s=timeout_s, max_bytes=max_bytes,
             )
     except (httpx.TimeoutException, TimeoutError) as exc:
         raise HTTPException(
             status_code=504,
-            detail=f"the host did not finish answering within {REQUEST_TIMEOUT_S}s",
+            detail=f"the host did not finish answering within {timeout_s}s",
         ) from exc
     except (httpx.LocalProtocolError, httpx.InvalidURL, UnicodeError) as exc:
         raise HTTPException(

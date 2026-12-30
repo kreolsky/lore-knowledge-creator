@@ -21,4 +21,5 @@ async def test_auto_backup_loss_task_no_baseline():
 
     mock_backup.assert_awaited_once_with(
         "doc-2", "new content", baseline_content=None, baseline_tables_json=None,
+        new_tables_json=None,
     )

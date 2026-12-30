@@ -4040,6 +4040,26 @@
             ],
             "title": "Filename"
           },
+          "form": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "maxLength": 10000,
+                  "type": "string"
+                },
+                "maxProperties": 32,
+                "propertyNames": {
+                  "maxLength": 128,
+                  "minLength": 1
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Form"
+          },
           "path": {
             "maxLength": 1024,
             "minLength": 1,

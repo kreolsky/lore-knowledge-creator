@@ -45,7 +45,7 @@ class TestFlushPipelineCounters:
         with patch("jobs.pool.enqueue", side_effect=RuntimeError("arq down")):
             before = fp.flush_pipeline_failures()
             # No tables on this doc → the GFM read-model form equals the anchor text.
-            await session._flush_pipeline._flush_content_to_db(db_mock, "hello", "hello")
+            await session._flush_pipeline._flush_content_to_db(db_mock, "hello", "{}", "hello")
         assert fp.flush_pipeline_failures() == before + 1
 
     async def test_compact_failure_increments_counter(self):

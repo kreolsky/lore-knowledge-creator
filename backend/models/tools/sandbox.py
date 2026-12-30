@@ -1,7 +1,7 @@
 """Tool-argument models: the sandbox, secrets and workspace-file tools."""
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -43,6 +43,11 @@ class ToolHttpFile(BaseModel):
     path: str = Field(min_length=1, max_length=1024)
     field: str = Field(default="file", min_length=1, max_length=128)
     filename: str | None = Field(default=None, min_length=1, max_length=255)
+    # Text fields sent beside the file in the same multipart body.
+    form: dict[
+        Annotated[str, Field(min_length=1, max_length=128)],
+        Annotated[str, Field(max_length=10_000)],
+    ] | None = Field(default=None, max_length=32)
 
 
 class ToolHttpRequest(BaseModel):

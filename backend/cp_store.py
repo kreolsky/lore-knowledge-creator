@@ -26,6 +26,7 @@ from db import (
     get_db,
     serialize_record,
 )
+from table_serialize import canonical_tables_json
 
 logger = logging.getLogger(__name__)
 
@@ -177,6 +178,9 @@ async def _checkpoint_blob_fields(content: str, tables_json: str | None) -> dict
     content_ref = await put_content(content)
     fields: dict = {"content_ref": content_ref, "content_hash": content_ref}
     if tables_json is not None:
+        # WHY: a manual snapshot carries the browser's own table order; without one order for
+        # every writer an identical automatic backup would be stored right next to it.
+        tables_json = canonical_tables_json(tables_json)
         fields["tables_json"] = tables_json
         fields["tables_hash"] = hash_content(tables_json)
     return fields

@@ -4,7 +4,7 @@
 # ARCH: Single authority for all automatic checkpoint creation.
 # INVARIANT: every auto-backup stores content_hash for integrity and dedup.  Why: the hash keys both integrity checks (detect a changed/corrupt payload) and dedup (skip a backup equal to the latest checkpoint) — without it every trigger would write a duplicate row.
 # INVARIANT: no adjacent-duplicate auto-backup — both loss and handoff skip CREATE
-#   when the content hash equals the latest existing checkpoint (any label).
+#   when the text and the tables both equal the latest existing checkpoint (any label).
 #   Why: user rule — two identical adjacent backups must not both be stored. Manual
 #   named checkpoints (created via the checkpoints route) are exempt.
 
@@ -15,6 +15,7 @@ are the only writer without a BackupLabel row, by design: a registry of FIXED la
 is the wrong place to describe arbitrary user labels.
 """
 
+import json
 import logging
 import re
 from collections import Counter
@@ -35,6 +36,7 @@ from config import (
 from db import fetch_one, get_db
 from deps import json_safe
 from models import is_ref_row
+from table_serialize import canonical_tables_json, extract_table_labels
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +63,8 @@ class BackupLabel:
 SAFETY_OPEN = BackupLabel(
     "safety-open", thinnable=True,
     trigger="Session-start safety copy — maybe_backup_on_open: fires on FULL-access "
-            "open when the current content hash differs from the newest checkpoint's "
-            "hash (any label, last-session included). Enqueued from "
+            "open when the current text or tables differ from the newest checkpoint's "
+            "(any label, last-session included). Enqueued from "
             "collab/join.py → auto_backup_open_task.",
 )
 EDITOR_HANDOFF = BackupLabel(
@@ -75,8 +77,8 @@ EDITOR_HANDOFF = BackupLabel(
 AUTO_BACKUP = BackupLabel(
     "auto-backup", thinnable=True,
     trigger="Content loss (large delta) — maybe_backup_on_content_loss: fires on big "
-            "delete/replace (BACKUP_DANGEROUS_RATIO / _ABSOLUTE). Enqueued from "
-            "session flush → auto_backup_loss_task; also written inline by the REST "
+            "delete/replace in text or table cells (BACKUP_DANGEROUS_RATIO / _ABSOLUTE). "
+            "Enqueued from session flush → auto_backup_loss_task; also written inline by the REST "
             "PATCH path.",
 )
 AGENT_AUTO = BackupLabel(
@@ -133,8 +135,23 @@ _LOSS_TOKEN = re.compile(r'\w+|[^\w\s]')
 _WORD = re.compile(r'\w')
 
 
-async def _latest_checkpoint_hash(db, document_id: str) -> str | None:
-    """Return content_hash of the most recent non-deleted checkpoint for dedup check."""
+def _tables_hash(tables_json: str | None) -> str:
+    """Hash of the captured tables as cp_store stores it; not captured = no tables."""
+    return _compute_hash(canonical_tables_json(tables_json or "{}"))
+
+
+def _row_holds_state(row: dict, content_hash: str, tables_json: str | None) -> bool:
+    """True when a checkpoint row holds this text AND these tables."""
+    # INVARIANT: "same state" is equal text AND equal tables; a row without tables_hash
+    # counts as having no tables. Why: a cell edit leaves the text as it was, so a
+    # text-only check calls the copy redundant and the cells are lost.
+    if row.get("content_hash") != content_hash:
+        return False
+    return (row.get("tables_hash") or _tables_hash(None)) == _tables_hash(tables_json)
+
+
+async def _latest_hashed_checkpoint(db, document_id: str) -> dict | None:
+    """The most recent non-deleted checkpoint that has a content_hash, for the dedup check."""
     # WHY: SurrealDB parser rejects `AND content_hash IS NOT NONE` combined with
     # `ORDER BY created_at` ("Missing order idiom" Validation error). Filter
     # null/missing hashes in Python instead — scan recent rows and pick first
@@ -164,38 +181,40 @@ async def _latest_checkpoint_hash(db, document_id: str) -> str | None:
     # Note: SurrealDB requires the ORDER BY column (created_at) to be in the SELECT when
     # an extra AND predicate is present, hence the explicit column list.
     rows = await db.query(
-        "SELECT content_hash, created_at FROM checkpoints "
+        "SELECT content_hash, tables_hash, created_at FROM checkpoints "
         "WHERE document_id = $did AND deleted_at IS NONE "
         "AND label != $ls "
         "ORDER BY created_at DESC LIMIT 5",
         {"did": document_id, "ls": LABEL_LAST_SESSION},
     )
     for row in rows or []:
-        h = row.get("content_hash")
-        if h:
-            return h
+        if row.get("content_hash"):
+            return row
     return None
 
 
-async def _is_dup_of_latest(db, document_id: str, content_hash: str) -> bool:
-    """True when content_hash matches the latest checkpoint (adjacent-duplicate guard).
+async def _is_dup_of_latest(
+    db, document_id: str, content_hash: str, tables_json: str | None,
+) -> bool:
+    """True when the latest checkpoint holds this text and these tables.
 
-    INVARIANT: no adjacent-duplicate auto-backup — skip CREATE when content hash ==
+    INVARIANT: no adjacent-duplicate auto-backup — skip CREATE when text and tables ==
     latest checkpoint. Why: user rule, two identical adjacent backups must not both
     be stored.
     """
-    return await _latest_checkpoint_hash(db, document_id) == content_hash
+    latest = await _latest_hashed_checkpoint(db, document_id)
+    return latest is not None and _row_holds_state(latest, content_hash, tables_json)
 
 
 async def _latest_checkpoint(db, document_id: str) -> dict | None:
-    """Return the truly most recent non-deleted checkpoint row with created_at + content_hash.
+    """Return the truly most recent non-deleted checkpoint row with its hashes.
 
-    Unlike _latest_checkpoint_hash (which skips null-hash rows AND excludes
+    Unlike _latest_hashed_checkpoint (which skips null-hash rows AND excludes
     last-session for the adjacent-dup guard), this returns the ACTUAL latest row of
     ANY label — the session-start dedup compares the opened content against the
     newest preserved state, whatever label holds it.
 
-    # WHY (paired scan): includes last-session, while _latest_checkpoint_hash
+    # WHY (paired scan): includes last-session, while _latest_hashed_checkpoint
     # excludes it — the divergence is load-bearing in BOTH directions and must not
     # be "consolidated". Why: the session-start snapshot exists to preserve the doc
     # as this session found it; a last-session row holding exactly that content
@@ -204,7 +223,7 @@ async def _latest_checkpoint(db, document_id: str) -> dict | None:
     # see last-session or a fresh upsert would mask a genuine safety backup.
     """
     rows = await db.query(
-        "SELECT created_at, content_hash FROM checkpoints "
+        "SELECT created_at, content_hash, tables_hash FROM checkpoints "
         "WHERE document_id = $did AND deleted_at IS NONE "
         "ORDER BY created_at DESC LIMIT 1",
         {"did": document_id},
@@ -224,10 +243,10 @@ async def maybe_backup_on_open(
 ) -> dict | None:
     """Create the session-start safety backup on document open.
 
-    Fires on FULL-access open (gated in join.py) whenever the current content hash
-    differs from the newest checkpoint's hash (ANY label — including last-session:
-    a last-session row holding exactly this content already IS the session-start
-    copy; see the paired-scan INVARIANT on _latest_checkpoint). There is NO age
+    Fires on FULL-access open (gated in join.py) whenever the current text or tables
+    differ from the newest checkpoint's (ANY label — including last-session: a
+    last-session row holding exactly this state already IS the session-start copy;
+    see the paired-scan WHY on _latest_checkpoint). There is NO age
     gate: the previous ≥3-day staleness gate was permanently held "fresh" by
     last-session / agent-auto / auto-backup rows on active documents, so it stopped
     firing at all — hash equality is the exact test for "is this state already
@@ -239,17 +258,15 @@ async def maybe_backup_on_open(
     """
     if is_reference:
         return None
-    if len(content) < BACKUP_MIN_CONTENT:
+    if _protected_length(content, tables_json) < BACKUP_MIN_CONTENT:
         return None
 
     content_hash = _precomputed_hash or _compute_hash(content)
     db = await get_db()
     latest = await _latest_checkpoint(db, document_id)
 
-    if latest is not None:
-        stored_hash = latest.get("content_hash")
-        if stored_hash is not None and stored_hash == content_hash:
-            return None
+    if latest is not None and _row_holds_state(latest, content_hash, tables_json):
+        return None
     # WHY: safety-open backup stores content_hash for integrity. Author
     # is not tracked — the trigger fires purely on doc-state divergence, not on
     # who opened it. Why: any full-access user opening triggers the check; the
@@ -295,11 +312,11 @@ async def maybe_backup_on_editor_handoff(
     """
     content_hash = _compute_hash(content)
 
-    if len(content) < HANDOFF_MIN_CONTENT:
+    if _protected_length(content, tables_json) < HANDOFF_MIN_CONTENT:
         return None, content_hash
 
     db = await get_db()
-    if await _is_dup_of_latest(db, document_id, content_hash):
+    if await _is_dup_of_latest(db, document_id, content_hash, tables_json):
         return None, content_hash
 
     # WHY: SELECT-then-CREATE is not atomic. Two parallel handoff triggers can
@@ -390,13 +407,13 @@ async def maybe_backup_on_content_loss(
     document_id: str, new_content: str, *,
     baseline_content: str | None = None,
     baseline_tables_json: str | None = None,
+    new_tables_json: str | None = None,
     is_reference: bool = False,
 ) -> dict | None:
-    """Create auto-backup when valuable existing content is about to be lost.
+    """Create auto-backup when valuable existing text or table cells are about to be lost.
 
     Three gates: baseline must be long enough to matter, then count the
     chars lost by the words that disappeared, then check danger thresholds.
-
     When baseline_content is provided (from collab session cache), skips the DB read.
 
     INVARIANT: the baseline is ALWAYS the raw anchor-form text + its paired
@@ -424,17 +441,16 @@ async def maybe_backup_on_content_loss(
     baseline = await _loss_baseline(document_id, baseline_content, baseline_tables_json)
     if baseline is None:
         return None
-    baseline_content, baseline_tables_json = baseline
 
-    chars_lost = _dangerous_chars_lost(baseline_content, new_content)
-    if chars_lost is None:
+    loss = _dangerous_loss(*baseline, new_content, new_tables_json)
+    if loss is None:
         return None
-    if await _is_redundant_loss_backup(db, document_id, baseline_content):
+    chars_lost, shrank = loss
+    if await _is_redundant_loss_backup(db, document_id, *baseline):
         return None
 
     return await _write_loss_backup(
-        document_id, baseline_content, baseline_tables_json,
-        chars_lost=chars_lost, shrank=len(baseline_content) > len(new_content),
+        document_id, *baseline, chars_lost=chars_lost, shrank=shrank,
     )
 
 
@@ -453,29 +469,71 @@ async def _loss_baseline(
     return derived_content, baseline_tables_json
 
 
-def _dangerous_chars_lost(baseline_content: str, new_content: str) -> int | None:
-    """Chars lost when the change crosses a danger threshold, else None."""
-    baseline_len = len(baseline_content)
+def _protected_parts(content: str, tables_json: str | None) -> dict[str, str]:
+    """What a person can lose: the text under "", the cell text of each table under its id."""
+    parts = {"": content}
+    tables = json.loads(tables_json or "{}")
+    if not tables:
+        return parts
+    # WHY only anchored tables: a model can outlive its anchor in the text, and the
+    # person no longer sees that table. Widths and merges are not a loss.
+    for table_id in extract_table_labels(content):
+        if table := tables.get(table_id):
+            parts[table_id] = "\n".join(cell for row in table["rows"] for cell in row if cell)
+    return parts
+
+
+def _parts_length(parts: dict[str, str]) -> int:
+    return sum(map(len, parts.values()))
+
+
+def _protected_length(content: str, tables_json: str | None) -> int:
+    """Length of the text plus the cells of the tables it shows."""
+    return _parts_length(_protected_parts(content, tables_json))
+
+
+def _dangerous_loss(
+    baseline_content: str, baseline_tables_json: str | None,
+    new_content: str, new_tables_json: str | None,
+) -> tuple[int, bool] | None:
+    """(chars lost, did it shrink) when the change crosses a danger threshold, else None.
+
+    ``new_tables_json`` None = the change left the tables as they were (the REST PATCH
+    writes only text).
+    """
+    if new_tables_json is None:
+        new_tables_json = baseline_tables_json
+    old_parts = _protected_parts(baseline_content, baseline_tables_json)
+    new_parts = _protected_parts(new_content, new_tables_json)
+    baseline_len = _parts_length(old_parts)
     if baseline_len < BACKUP_MIN_CONTENT:
         return None
-    chars_lost = _count_chars_lost(baseline_content, new_content)
+    # WHY: a part equal on both sides cannot change the count; leaving it out keeps a
+    # cell edit from rescanning a large text. The rest is counted together, so a row
+    # moved to another table, or text moved into one, is not a loss.
+    chars_lost = _count_chars_lost(
+        "\n".join(part for key, part in old_parts.items() if new_parts.get(key) != part),
+        "\n".join(part for key, part in new_parts.items() if old_parts.get(key) != part),
+    )
     if chars_lost is None:
         return None
     loss_ratio = chars_lost / baseline_len
     if chars_lost < BACKUP_DANGEROUS_ABSOLUTE and loss_ratio < BACKUP_DANGEROUS_RATIO:
         return None
-    return chars_lost
+    return chars_lost, baseline_len > _parts_length(new_parts)
 
 
-async def _is_redundant_loss_backup(db, document_id: str, baseline_content: str) -> bool:
+async def _is_redundant_loss_backup(
+    db, document_id: str, baseline_content: str, baseline_tables_json: str | None,
+) -> bool:
     """True when the dedup window or the latest checkpoint already holds this state."""
     if await _has_recent_auto_backup(db, document_id):
         return True
     content_hash = _compute_hash(baseline_content)
-    # INVARIANT: no adjacent-duplicate auto-backup — skip CREATE when content hash ==
+    # INVARIANT: no adjacent-duplicate auto-backup — skip CREATE when text and tables ==
     # latest checkpoint. Why: user rule — an identical backup that fell OUTSIDE the
     # time window above must still not be stored twice in a row.
-    return await _is_dup_of_latest(db, document_id, content_hash)
+    return await _is_dup_of_latest(db, document_id, content_hash, baseline_tables_json)
 
 
 async def _derive_loss_baseline(document_id: str) -> tuple[str, str | None] | None:
@@ -522,8 +580,8 @@ def _count_chars_lost(baseline_content: str, new_content: str) -> int | None:
         count * (len(token) + 1 if _WORD.match(token) else 1)
         for token, count in missing.items() if count > 0
     )
-    # INVARIANT: loss is counted by the words that disappeared, never by the first…last-diff
-    # span; whitespace-only reformatting is not a loss, and neither is moved text.
+    # INVARIANT: loss is counted by the words that disappeared from text and tables, never by
+    # the first…last-diff span; whitespace-only reformatting is not a loss, and neither is moved text.
     # Why: the span over-counts scattered indent edits and fired spurious 41 KB backups
     # (doc 9b73b302); text that only changed its place is still in the document.
     return max(chars_lost, words_lost)
